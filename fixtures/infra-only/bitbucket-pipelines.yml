@@ -1,0 +1,9 @@
+image: alpine:3.21
+
+pipelines:
+  default:
+    - step:
+        name: Validate infrastructure manifests
+        script:
+          - test -f terraform/main.tf
+          - test -f charts/edge-gateway/Chart.yaml

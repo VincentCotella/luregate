@@ -1,0 +1,106 @@
+# Include this template in your .gitlab-ci.yml:
+# include:
+#   - local: 'kits/gitlab-ci/.gitlab-ci.luregate.yml'
+#
+# Distribution note: @luregate/cli is not published on public npm yet.
+# Provide a pinned 0.1.0 CLI binary before running (e.g. a lockfile-installed
+# ./node_modules/.bin/luregate, a pre-installed 'luregate' binary on PATH, or
+# the LUREGATE_CLI_BIN CI variable).
+
+variables:
+  LUREGATE_CLI_VERSION: "0.1.0"
+
+stages:
+  - security
+  - verify-staging
+
+.luregate_base:
+  image: node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+  before_script:
+    - &luregate_cli_helper |
+      run_luregate() {
+        CLI_USE_NODE="false"
+        CHECK_LOCAL_NODE_MODULES="false"
+        if [ -n "${LUREGATE_CLI_BIN:-}" ]; then
+          if [ -f "$LUREGATE_CLI_BIN" ] && [ -x "$LUREGATE_CLI_BIN" ]; then
+            CLI_TARGET="$LUREGATE_CLI_BIN"
+          elif [ -f "$LUREGATE_CLI_BIN" ]; then
+            CLI_TARGET="$LUREGATE_CLI_BIN"
+            CLI_USE_NODE="true"
+          else
+            echo "Configured LUREGATE_CLI_BIN not found: $LUREGATE_CLI_BIN (expected pinned @luregate/cli@${LUREGATE_CLI_VERSION})." >&2
+            return 2
+          fi
+        elif [ -f "./node_modules/.bin/luregate" ] && [ -x "./node_modules/.bin/luregate" ]; then
+          CLI_TARGET="./node_modules/.bin/luregate"
+          CHECK_LOCAL_NODE_MODULES="true"
+        elif command -v luregate >/dev/null 2>&1; then
+          CLI_TARGET="$(command -v luregate)"
+        else
+          echo "Pinned Luregate CLI v${LUREGATE_CLI_VERSION} is required. Unpinned 'npx --yes @luregate/cli' is disabled (@luregate/cli is not published on public npm yet)." >&2
+          echo "Provide a lockfile-pinned install (./node_modules/.bin/luregate), a pre-installed 'luregate' binary, or set LUREGATE_CLI_BIN." >&2
+          return 2
+        fi
+
+        node --input-type=module -e '
+          import { existsSync, readFileSync, realpathSync } from "node:fs";
+          import { dirname, resolve } from "node:path";
+          const [binPath, expected, checkLocal] = process.argv.slice(1);
+          const resolved = realpathSync(binPath);
+          const candidates = [
+            resolve(dirname(resolved), "..", "package.json"),
+            resolve(dirname(resolved), "package.json"),
+          ];
+          if (checkLocal === "true") {
+            candidates.push(resolve("node_modules/@luregate/cli/package.json"));
+          }
+          for (const pkgPath of candidates) {
+            if (!existsSync(pkgPath)) continue;
+            let pkg;
+            try {
+              pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+            } catch {
+              continue;
+            }
+            if (pkg?.name === "@luregate/cli") {
+              if (pkg.version !== expected) {
+                console.error(`Luregate CLI version mismatch (${pkgPath}): found ${pkg.version}, expected pinned ${expected}.`);
+                process.exit(2);
+              }
+              process.exit(0);
+            }
+          }
+          console.error("Cannot verify Luregate CLI version: missing or invalid @luregate/cli package metadata.");
+          process.exit(2);
+        ' "$CLI_TARGET" "$LUREGATE_CLI_VERSION" "$CHECK_LOCAL_NODE_MODULES" || return 2
+
+        if [ "$CLI_USE_NODE" = "true" ]; then
+          node "$CLI_TARGET" "$@"
+        else
+          "$CLI_TARGET" "$@"
+        fi
+      }
+
+luregate_gate:
+  stage: security
+  image: node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+  script:
+    - *luregate_cli_helper
+    - run_luregate check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - luregate.sarif
+      - luregate-report.md
+
+luregate_staging_self_test:
+  stage: verify-staging
+  image: node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+  rules:
+    - if: '$LUREGATE_DECOY_URL && $LUREGATE_TEST_SECRET'
+      when: on_success
+    - when: never
+  script:
+    - *luregate_cli_helper
+    - run_luregate self-test --url "$LUREGATE_DECOY_URL" --expect-version "$CI_COMMIT_SHORT_SHA"

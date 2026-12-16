@@ -1,0 +1,28 @@
+{
+  "name": "luregate-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source continuous security gate & interactive AI decoy for modern stacks (CI/CD, vibe coding, staging)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --noEmit",
+    "generate:workflows": "npm run build && node scripts/generate-workflows.mjs",
+    "check:workflows": "npm run build && node scripts/generate-workflows.mjs --check",
+    "test": "npm run build && node --test fixtures/fixtures.test.mjs packages/core/dist/**/*.test.js packages/decoy/dist/**/*.test.js packages/catalog/dist/**/*.test.js packages/cli/dist/**/*.test.js",
+    "demo": "npm run build && node packages/cli/dist/bin.js demo",
+    "doctor": "npm run build && node packages/cli/dist/bin.js doctor",
+    "check": "npm run build && node packages/cli/dist/bin.js check"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

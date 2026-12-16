@@ -1,0 +1,35 @@
+services:
+  luregate-decoy:
+    build:
+      context: ../..
+      dockerfile: kits/staging-docker/Dockerfile
+    container_name: luregate-decoy
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:4040:4040"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "4040"
+      LUREGATE_DECOY_ENABLED: "${LUREGATE_DECOY_ENABLED:-true}"
+      LUREGATE_ENV: "${LUREGATE_ENV:-staging}"
+      LUREGATE_RELEASE_VERSION: "${LUREGATE_RELEASE_VERSION:-0.1.0}"
+      LUREGATE_TOKEN_TTL_SECONDS: "600"
+      LUREGATE_DEDUP_WINDOW_SECONDS: "600"
+      LUREGATE_MAX_RPM: "60"
+      LUREGATE_KILL_SWITCH_FILE: "/run/luregate/DISABLE"
+      LUREGATE_TEST_SECRET: "${LUREGATE_TEST_SECRET}"
+      LUREGATE_WEBHOOK_URL: "${LUREGATE_WEBHOOK_URL:-}"
+      LUREGATE_TEST_WEBHOOK_URL: "${LUREGATE_TEST_WEBHOOK_URL:-}"
+      LUREGATE_LOCAL_INBOX: "${LUREGATE_LOCAL_INBOX:-false}"
+    volumes:
+      - ./killswitch:/run/luregate:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4040/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

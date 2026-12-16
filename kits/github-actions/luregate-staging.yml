@@ -1,0 +1,107 @@
+name: Luregate Post-Deploy Self-Test (Staging)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Release version deployed to staging"
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  LUREGATE_CLI_VERSION: "0.1.0"
+  LUREGATE_CLI_BIN: ${{ vars.LUREGATE_CLI_BIN }}
+
+jobs:
+  decoy-self-test:
+    name: Staging Decoy Self-Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.24.0"
+
+      - name: Run decoy self-test (test channel only)
+        env:
+          LUREGATE_DECOY_URL: ${{ secrets.LUREGATE_DECOY_URL }}
+          LUREGATE_TEST_SECRET: ${{ secrets.LUREGATE_TEST_SECRET }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          CLI_CMD=()
+          CHECK_LOCAL_NODE_MODULES="false"
+          if [ -n "${LUREGATE_CLI_BIN:-}" ]; then
+            if [ -f "$LUREGATE_CLI_BIN" ] && [ -x "$LUREGATE_CLI_BIN" ]; then
+              CLI_CMD=("$LUREGATE_CLI_BIN")
+            elif [ -f "$LUREGATE_CLI_BIN" ]; then
+              CLI_CMD=("node" "$LUREGATE_CLI_BIN")
+            else
+              MSG="Configured LUREGATE_CLI_BIN not found: $LUREGATE_CLI_BIN (expected pinned @luregate/cli@${LUREGATE_CLI_VERSION})."
+              echo "::error title=Pinned Luregate CLI not found::${MSG}"
+              echo "$MSG" >&2
+              exit 2
+            fi
+            CLI_TARGET="$LUREGATE_CLI_BIN"
+          elif [ -f "./node_modules/.bin/luregate" ] && [ -x "./node_modules/.bin/luregate" ]; then
+            CLI_CMD=("./node_modules/.bin/luregate")
+            CLI_TARGET="./node_modules/.bin/luregate"
+            CHECK_LOCAL_NODE_MODULES="true"
+          elif command -v luregate >/dev/null 2>&1; then
+            CLI_TARGET=$(command -v luregate)
+            CLI_CMD=("$CLI_TARGET")
+          else
+            MSG="Pinned Luregate CLI v${LUREGATE_CLI_VERSION} is required. Unpinned 'npx --yes @luregate/cli' is disabled (@luregate/cli is not published on public npm yet). Provide a lockfile-pinned install (./node_modules/.bin/luregate), a pre-installed 'luregate' binary, or set LUREGATE_CLI_BIN."
+            echo "::error title=Pinned Luregate CLI not found::${MSG}"
+            echo "$MSG" >&2
+            exit 2
+          fi
+
+          if ! node --input-type=module -e '
+            import { existsSync, readFileSync, realpathSync } from "node:fs";
+            import { dirname, resolve } from "node:path";
+            const [binPath, expected, checkLocal] = process.argv.slice(1);
+            const resolved = realpathSync(binPath);
+            const candidates = [
+              resolve(dirname(resolved), "..", "package.json"),
+              resolve(dirname(resolved), "package.json"),
+            ];
+            if (checkLocal === "true") {
+              candidates.push(resolve("node_modules/@luregate/cli/package.json"));
+            }
+            for (const pkgPath of candidates) {
+              if (!existsSync(pkgPath)) continue;
+              let pkg;
+              try {
+                pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+              } catch {
+                continue;
+              }
+              if (pkg?.name === "@luregate/cli") {
+                if (pkg.version !== expected) {
+                  console.error(`Luregate CLI version mismatch (${pkgPath}): found ${pkg.version}, expected pinned ${expected}.`);
+                  process.exit(2);
+                }
+                process.exit(0);
+              }
+            }
+            console.error("Cannot verify Luregate CLI version: missing or invalid @luregate/cli package metadata.");
+            process.exit(2);
+          ' "$CLI_TARGET" "$LUREGATE_CLI_VERSION" "$CHECK_LOCAL_NODE_MODULES"; then
+            MSG="Luregate CLI version does not match pinned v${LUREGATE_CLI_VERSION}."
+            echo "::error title=Luregate CLI version mismatch::${MSG}"
+            exit 2
+          fi
+
+          "${CLI_CMD[@]}" self-test --url "$LUREGATE_DECOY_URL" --expect-version "$RELEASE_VERSION"

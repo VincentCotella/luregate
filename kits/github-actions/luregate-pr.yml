@@ -1,0 +1,179 @@
+name: Luregate Security Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: luregate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LUREGATE_CLI_VERSION: "0.1.0"
+  LUREGATE_CLI_BIN: ${{ vars.LUREGATE_CLI_BIN }}
+
+jobs:
+  security-gate:
+    name: Luregate Security Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.24.0"
+
+      - name: Flag changes to security controls (PR review guard)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          if [ -z "${BASE_SHA:-}" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            MISSING+=("base (${BASE_SHA:-unset})")
+          fi
+          if [ -z "${HEAD_SHA:-}" ] || ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            MISSING+=("head (${HEAD_SHA:-unset})")
+          fi
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            MSG="Comparison commit(s) unavailable in local checkout: ${MISSING[*]}. Security control changes could not be verified."
+            echo "::error title=Luregate comparison commits unavailable::${MSG}"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Incomplete check: comparison commits unavailable"
+                echo ""
+                echo "$MSG"
+                echo "Ensure checkout fetches both PR base and head commits (for example, \`fetch-depth: 0\`)."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "$MSG" >&2
+            exit 2
+          fi
+
+          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- luregate.config.json 'supabase/tests/**' '.github/workflows/luregate*.yml' 'AGENTS.md')
+          if [ -n "$CHANGED" ]; then
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Review required: security controls were modified"
+                echo "The following control files changed in this PR:"
+                echo '```'
+                echo "$CHANGED"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+      - name: Run Luregate checks (fail on error OR incomplete)
+        id: luregate
+        run: |
+          set -euo pipefail
+          CLI_CMD=()
+          CHECK_LOCAL_NODE_MODULES="false"
+          if [ -n "${LUREGATE_CLI_BIN:-}" ]; then
+            if [ -f "$LUREGATE_CLI_BIN" ] && [ -x "$LUREGATE_CLI_BIN" ]; then
+              CLI_CMD=("$LUREGATE_CLI_BIN")
+            elif [ -f "$LUREGATE_CLI_BIN" ]; then
+              CLI_CMD=("node" "$LUREGATE_CLI_BIN")
+            else
+              MSG="Configured LUREGATE_CLI_BIN not found: $LUREGATE_CLI_BIN (expected pinned @luregate/cli@${LUREGATE_CLI_VERSION})."
+              echo "::error title=Pinned Luregate CLI not found::${MSG}"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                {
+                  echo "### Incomplete check: pinned Luregate CLI not found"
+                  echo ""
+                  echo "$MSG"
+                } >> "$GITHUB_STEP_SUMMARY"
+              fi
+              echo "$MSG" >&2
+              exit 2
+            fi
+            CLI_TARGET="$LUREGATE_CLI_BIN"
+          elif [ -f "./node_modules/.bin/luregate" ] && [ -x "./node_modules/.bin/luregate" ]; then
+            CLI_CMD=("./node_modules/.bin/luregate")
+            CLI_TARGET="./node_modules/.bin/luregate"
+            CHECK_LOCAL_NODE_MODULES="true"
+          elif command -v luregate >/dev/null 2>&1; then
+            CLI_TARGET=$(command -v luregate)
+            CLI_CMD=("$CLI_TARGET")
+          else
+            MSG="Pinned Luregate CLI v${LUREGATE_CLI_VERSION} is required. Unpinned 'npx --yes @luregate/cli' is disabled (@luregate/cli is not published on public npm yet). Provide a lockfile-pinned install (./node_modules/.bin/luregate), a pre-installed 'luregate' binary, or set LUREGATE_CLI_BIN."
+            echo "::error title=Pinned Luregate CLI not found::${MSG}"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Incomplete check: pinned Luregate CLI not found"
+                echo ""
+                echo "$MSG"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "$MSG" >&2
+            exit 2
+          fi
+
+          if ! node --input-type=module -e '
+            import { existsSync, readFileSync, realpathSync } from "node:fs";
+            import { dirname, resolve } from "node:path";
+            const [binPath, expected, checkLocal] = process.argv.slice(1);
+            const resolved = realpathSync(binPath);
+            const candidates = [
+              resolve(dirname(resolved), "..", "package.json"),
+              resolve(dirname(resolved), "package.json"),
+            ];
+            if (checkLocal === "true") {
+              candidates.push(resolve("node_modules/@luregate/cli/package.json"));
+            }
+            for (const pkgPath of candidates) {
+              if (!existsSync(pkgPath)) continue;
+              let pkg;
+              try {
+                pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+              } catch {
+                continue;
+              }
+              if (pkg?.name === "@luregate/cli") {
+                if (pkg.version !== expected) {
+                  console.error(`Luregate CLI version mismatch (${pkgPath}): found ${pkg.version}, expected pinned ${expected}.`);
+                  process.exit(2);
+                }
+                process.exit(0);
+              }
+            }
+            console.error("Cannot verify Luregate CLI version: missing or invalid @luregate/cli package metadata.");
+            process.exit(2);
+          ' "$CLI_TARGET" "$LUREGATE_CLI_VERSION" "$CHECK_LOCAL_NODE_MODULES"; then
+            MSG="Luregate CLI version does not match pinned v${LUREGATE_CLI_VERSION}."
+            echo "::error title=Luregate CLI version mismatch::${MSG}"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Incomplete check: Luregate CLI version mismatch"
+                echo ""
+                echo "$MSG"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 2
+          fi
+
+          set +e
+          "${CLI_CMD[@]}" check . --markdown > luregate-report.md
+          EXIT_CODE=$?
+          set -e
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat luregate-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$EXIT_CODE"

@@ -1,0 +1,17 @@
+{
+  "name": "@luregate/cli",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "luregate": "./dist/bin.js"
+  },
+  "dependencies": {
+    "@luregate/catalog": "0.1.0",
+    "@luregate/core": "0.1.0",
+    "@luregate/decoy": "0.1.0"
+  },
+  "files": [
+    "dist"
+  ]
+}

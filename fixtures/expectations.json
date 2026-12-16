@@ -1,0 +1,663 @@
+{
+  "schemaVersion": "1.0.0",
+  "pathBase": "fixture-root",
+  "description": "Expected relative roots, local capabilities, evidence paths, and important absences for Luregate representative fixtures.",
+  "capabilityVocabulary": {
+    "node": "Node.js package manifest and lockfile",
+    "nextjs": "Next.js dependency and framework configuration",
+    "python": "Python project manifest or requirements file",
+    "fastapi": "FastAPI dependency and application entry point",
+    "go": "Go module definition and checksum files",
+    "docker": "Container build definition (Dockerfile)",
+    "docker-compose": "Multi-container Docker Compose file",
+    "kubernetes": "Kubernetes workload, service, or network resource manifests",
+    "helm": "Helm chart metadata and values",
+    "terraform": "Terraform infrastructure configuration files",
+    "supabase": "Supabase local project configuration and migrations",
+    "postgres-migrations": "PostgreSQL SQL migration files",
+    "github-actions": "GitHub Actions workflow definitions",
+    "gitlab-ci": "GitLab CI pipeline configuration",
+    "bitbucket-pipelines": "Bitbucket Pipelines configuration"
+  },
+  "fixtures": [
+    {
+      "id": "nextjs-supabase",
+      "path": "nextjs-supabase",
+      "title": "Next.js with Supabase",
+      "kind": "single-root",
+      "summary": "Single-root Next.js frontend with Supabase local config, SQL migrations, and an existing GitHub Actions workflow.",
+      "roots": [
+        {
+          "root": ".",
+          "role": "application",
+          "capabilities": [
+            {
+              "id": "node",
+              "evidencePaths": [
+                "package.json",
+                "package-lock.json"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "optional-dependency-scanning"
+              ]
+            },
+            {
+              "id": "nextjs",
+              "evidencePaths": [
+                "package.json",
+                "next.config.mjs"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "public-variable-rules",
+                "optional-dependency-scanning"
+              ]
+            },
+            {
+              "id": "supabase",
+              "evidencePaths": [
+                "supabase/config.toml",
+                "supabase/migrations/20260115000000_create_documents.sql"
+              ],
+              "suggestedIntegrations": [
+                "rls-review",
+                "optional-pgtap-after-ownership-confirmation"
+              ]
+            },
+            {
+              "id": "postgres-migrations",
+              "evidencePaths": [
+                "supabase/migrations/20260115000000_create_documents.sql"
+              ],
+              "suggestedIntegrations": [
+                "rls-review"
+              ]
+            },
+            {
+              "id": "github-actions",
+              "evidencePaths": [
+                ".github/workflows/ci.yml"
+              ],
+              "suggestedIntegrations": [
+                "github-actions-template-preserving-existing-jobs"
+              ]
+            }
+          ],
+          "absentCapabilities": [
+            "python",
+            "fastapi",
+            "go",
+            "docker",
+            "docker-compose",
+            "kubernetes",
+            "helm",
+            "terraform",
+            "gitlab-ci",
+            "bitbucket-pipelines"
+          ]
+        }
+      ],
+      "importantAbsences": {
+        "capabilities": [
+          "python",
+          "fastapi",
+          "go",
+          "docker",
+          "docker-compose",
+          "kubernetes",
+          "helm",
+          "terraform",
+          "gitlab-ci",
+          "bitbucket-pipelines"
+        ],
+        "paths": [
+          "luregate.config.json",
+          "AGENTS.md",
+          ".github/workflows/luregate.yml",
+          ".env",
+          ".env.local",
+          "pyproject.toml",
+          "requirements.txt",
+          "go.mod",
+          "Dockerfile",
+          "docker-compose.yml",
+          "compose.yaml",
+          ".gitlab-ci.yml",
+          "bitbucket-pipelines.yml"
+        ],
+        "assumptions": [
+          "No pre-existing Luregate configuration, AGENTS.md block, or Luregate CI workflow",
+          "No inferred privateTables or ownerColumn rules without explicit user confirmation",
+          "No real secrets, live endpoints, or committed .env files"
+        ]
+      }
+    },
+    {
+      "id": "fastapi-postgres",
+      "path": "fastapi-postgres",
+      "title": "FastAPI with PostgreSQL",
+      "kind": "single-root",
+      "summary": "Single-root Python FastAPI API with plain PostgreSQL migrations, Dockerfile, Docker Compose, and GitLab CI.",
+      "roots": [
+        {
+          "root": ".",
+          "role": "service",
+          "capabilities": [
+            {
+              "id": "python",
+              "evidencePaths": [
+                "pyproject.toml",
+                "requirements.txt"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "python-dependency-tooling"
+              ]
+            },
+            {
+              "id": "fastapi",
+              "evidencePaths": [
+                "pyproject.toml",
+                "requirements.txt",
+                "app/main.py"
+              ],
+              "suggestedIntegrations": [
+                "python-dependency-tooling",
+                "optional-staging-authorization-contract"
+              ]
+            },
+            {
+              "id": "postgres-migrations",
+              "evidencePaths": [
+                "migrations/0001_create_orders.sql"
+              ],
+              "suggestedIntegrations": [
+                "rls-review",
+                "optional-pgtap-after-ownership-confirmation"
+              ]
+            },
+            {
+              "id": "docker",
+              "evidencePaths": [
+                "Dockerfile"
+              ],
+              "suggestedIntegrations": [
+                "container-configuration-checks"
+              ]
+            },
+            {
+              "id": "docker-compose",
+              "evidencePaths": [
+                "docker-compose.yml"
+              ],
+              "suggestedIntegrations": [
+                "container-configuration-checks"
+              ]
+            },
+            {
+              "id": "gitlab-ci",
+              "evidencePaths": [
+                ".gitlab-ci.yml"
+              ],
+              "suggestedIntegrations": [
+                "gitlab-ci-template-preserving-existing-jobs"
+              ]
+            }
+          ],
+          "absentCapabilities": [
+            "node",
+            "nextjs",
+            "go",
+            "supabase",
+            "kubernetes",
+            "helm",
+            "terraform",
+            "github-actions",
+            "bitbucket-pipelines"
+          ]
+        }
+      ],
+      "importantAbsences": {
+        "capabilities": [
+          "node",
+          "nextjs",
+          "go",
+          "supabase",
+          "kubernetes",
+          "helm",
+          "terraform",
+          "github-actions",
+          "bitbucket-pipelines"
+        ],
+        "paths": [
+          "luregate.config.json",
+          "AGENTS.md",
+          ".env",
+          ".env.local",
+          "supabase/config.toml",
+          "package.json",
+          "go.mod",
+          ".github/workflows/ci.yml",
+          "bitbucket-pipelines.yml"
+        ],
+        "assumptions": [
+          "Plain PostgreSQL SQL migrations must not be misclassified as Supabase",
+          "No pre-existing Luregate configuration or staging credentials",
+          "No inferred privateTables, owner columns, or authorization fixtures"
+        ]
+      }
+    },
+    {
+      "id": "go-service",
+      "path": "go-service",
+      "title": "Go Service",
+      "kind": "single-root",
+      "summary": "Single-root Go HTTP service with go.mod, go.sum, multi-stage Dockerfile, and GitHub Actions CI.",
+      "roots": [
+        {
+          "root": ".",
+          "role": "service",
+          "capabilities": [
+            {
+              "id": "go",
+              "evidencePaths": [
+                "go.mod",
+                "go.sum"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "go-dependency-tooling",
+                "optional-staging-checks"
+              ]
+            },
+            {
+              "id": "docker",
+              "evidencePaths": [
+                "Dockerfile"
+              ],
+              "suggestedIntegrations": [
+                "container-configuration-checks"
+              ]
+            },
+            {
+              "id": "github-actions",
+              "evidencePaths": [
+                ".github/workflows/ci.yml"
+              ],
+              "suggestedIntegrations": [
+                "github-actions-template-preserving-existing-jobs"
+              ]
+            }
+          ],
+          "absentCapabilities": [
+            "node",
+            "nextjs",
+            "python",
+            "fastapi",
+            "docker-compose",
+            "kubernetes",
+            "helm",
+            "terraform",
+            "supabase",
+            "postgres-migrations",
+            "gitlab-ci",
+            "bitbucket-pipelines"
+          ]
+        }
+      ],
+      "importantAbsences": {
+        "capabilities": [
+          "node",
+          "nextjs",
+          "python",
+          "fastapi",
+          "docker-compose",
+          "kubernetes",
+          "helm",
+          "terraform",
+          "supabase",
+          "postgres-migrations",
+          "gitlab-ci",
+          "bitbucket-pipelines"
+        ],
+        "paths": [
+          "luregate.config.json",
+          "AGENTS.md",
+          ".github/workflows/luregate.yml",
+          ".env",
+          ".env.local",
+          "package.json",
+          "pyproject.toml",
+          "supabase/config.toml",
+          "docker-compose.yml",
+          "compose.yaml",
+          ".gitlab-ci.yml",
+          "bitbucket-pipelines.yml"
+        ],
+        "assumptions": [
+          "No database migrations, Supabase setup, or frontend framework manifests",
+          "No pre-existing Luregate configuration or staging destinations",
+          "No real secrets or external network dependencies"
+        ]
+      }
+    },
+    {
+      "id": "infra-only",
+      "path": "infra-only",
+      "title": "Infrastructure Only",
+      "kind": "single-root",
+      "summary": "Infrastructure-only repository with Terraform, Kubernetes manifests, a Helm chart, Docker Compose, and Bitbucket Pipelines without any application runtime.",
+      "roots": [
+        {
+          "root": ".",
+          "role": "infrastructure",
+          "capabilities": [
+            {
+              "id": "terraform",
+              "evidencePaths": [
+                "terraform/versions.tf",
+                "terraform/variables.tf",
+                "terraform/main.tf"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "infrastructure-configuration-checks"
+              ]
+            },
+            {
+              "id": "kubernetes",
+              "evidencePaths": [
+                "k8s/deployment.yaml",
+                "k8s/service.yaml",
+                "k8s/networkpolicy.yaml"
+              ],
+              "suggestedIntegrations": [
+                "workload-checks"
+              ]
+            },
+            {
+              "id": "helm",
+              "evidencePaths": [
+                "charts/edge-gateway/Chart.yaml",
+                "charts/edge-gateway/values.yaml"
+              ],
+              "suggestedIntegrations": [
+                "workload-checks",
+                "rendered-manifest-validation-in-trusted-ci"
+              ]
+            },
+            {
+              "id": "docker-compose",
+              "evidencePaths": [
+                "compose.yaml"
+              ],
+              "suggestedIntegrations": [
+                "container-configuration-checks"
+              ]
+            },
+            {
+              "id": "bitbucket-pipelines",
+              "evidencePaths": [
+                "bitbucket-pipelines.yml"
+              ],
+              "suggestedIntegrations": [
+                "bitbucket-pipelines-template-preserving-existing-jobs"
+              ]
+            }
+          ],
+          "absentCapabilities": [
+            "node",
+            "nextjs",
+            "python",
+            "fastapi",
+            "go",
+            "docker",
+            "supabase",
+            "postgres-migrations",
+            "github-actions",
+            "gitlab-ci"
+          ]
+        }
+      ],
+      "importantAbsences": {
+        "capabilities": [
+          "node",
+          "nextjs",
+          "python",
+          "fastapi",
+          "go",
+          "docker",
+          "supabase",
+          "postgres-migrations",
+          "github-actions",
+          "gitlab-ci"
+        ],
+        "paths": [
+          "luregate.config.json",
+          "AGENTS.md",
+          ".env",
+          ".env.local",
+          "package.json",
+          "pyproject.toml",
+          "requirements.txt",
+          "go.mod",
+          "Dockerfile",
+          "supabase/config.toml",
+          ".github/workflows/ci.yml",
+          ".gitlab-ci.yml"
+        ],
+        "assumptions": [
+          "No application runtime or web framework is present; native secret checks still apply",
+          "No Dockerfile is present even though compose.yaml exists",
+          "No cloud credentials, state backends, or pre-existing Luregate configuration"
+        ]
+      }
+    },
+    {
+      "id": "mixed-workspace",
+      "path": "mixed-workspace",
+      "title": "Mixed Multi-Root Workspace",
+      "kind": "multi-root",
+      "summary": "Multi-root repository combining a Next.js frontend (apps/web), a Go API with Dockerfile (services/api), and Terraform/Kubernetes infrastructure (infra) under one shared GitHub Actions workflow and Compose file at repository root.",
+      "roots": [
+        {
+          "root": ".",
+          "role": "workspace-root",
+          "capabilities": [
+            {
+              "id": "github-actions",
+              "evidencePaths": [
+                ".github/workflows/ci.yml"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "github-actions-template-preserving-existing-jobs"
+              ]
+            },
+            {
+              "id": "docker-compose",
+              "evidencePaths": [
+                "docker-compose.yml"
+              ],
+              "suggestedIntegrations": [
+                "container-configuration-checks"
+              ]
+            }
+          ],
+          "absentCapabilities": [
+            "node",
+            "nextjs",
+            "python",
+            "fastapi",
+            "go",
+            "docker",
+            "kubernetes",
+            "helm",
+            "terraform",
+            "supabase",
+            "postgres-migrations",
+            "gitlab-ci",
+            "bitbucket-pipelines"
+          ]
+        },
+        {
+          "root": "apps/web",
+          "role": "frontend",
+          "capabilities": [
+            {
+              "id": "node",
+              "evidencePaths": [
+                "apps/web/package.json",
+                "apps/web/package-lock.json"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "optional-dependency-scanning"
+              ]
+            },
+            {
+              "id": "nextjs",
+              "evidencePaths": [
+                "apps/web/package.json",
+                "apps/web/next.config.mjs"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "public-variable-rules",
+                "optional-dependency-scanning"
+              ]
+            }
+          ],
+          "absentCapabilities": [
+            "python",
+            "fastapi",
+            "go",
+            "docker",
+            "docker-compose",
+            "kubernetes",
+            "helm",
+            "terraform",
+            "supabase",
+            "postgres-migrations",
+            "github-actions",
+            "gitlab-ci",
+            "bitbucket-pipelines"
+          ]
+        },
+        {
+          "root": "services/api",
+          "role": "backend-service",
+          "capabilities": [
+            {
+              "id": "go",
+              "evidencePaths": [
+                "services/api/go.mod",
+                "services/api/go.sum"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "go-dependency-tooling",
+                "optional-staging-checks"
+              ]
+            },
+            {
+              "id": "docker",
+              "evidencePaths": [
+                "services/api/Dockerfile"
+              ],
+              "suggestedIntegrations": [
+                "container-configuration-checks"
+              ]
+            }
+          ],
+          "absentCapabilities": [
+            "node",
+            "nextjs",
+            "python",
+            "fastapi",
+            "docker-compose",
+            "kubernetes",
+            "helm",
+            "terraform",
+            "supabase",
+            "postgres-migrations",
+            "github-actions",
+            "gitlab-ci",
+            "bitbucket-pipelines"
+          ]
+        },
+        {
+          "root": "infra",
+          "role": "infrastructure",
+          "capabilities": [
+            {
+              "id": "terraform",
+              "evidencePaths": [
+                "infra/versions.tf",
+                "infra/main.tf"
+              ],
+              "suggestedIntegrations": [
+                "native-secrets",
+                "infrastructure-configuration-checks"
+              ]
+            },
+            {
+              "id": "kubernetes",
+              "evidencePaths": [
+                "infra/k8s/deployment.yaml"
+              ],
+              "suggestedIntegrations": [
+                "workload-checks"
+              ]
+            }
+          ],
+          "absentCapabilities": [
+            "node",
+            "nextjs",
+            "python",
+            "fastapi",
+            "go",
+            "docker",
+            "docker-compose",
+            "helm",
+            "supabase",
+            "postgres-migrations",
+            "github-actions",
+            "gitlab-ci",
+            "bitbucket-pipelines"
+          ]
+        }
+      ],
+      "importantAbsences": {
+        "capabilities": [
+          "python",
+          "fastapi",
+          "helm",
+          "supabase",
+          "postgres-migrations",
+          "gitlab-ci",
+          "bitbucket-pipelines"
+        ],
+        "paths": [
+          "luregate.config.json",
+          "AGENTS.md",
+          ".github/workflows/luregate.yml",
+          ".env",
+          ".env.local",
+          "package.json",
+          "go.mod",
+          "pyproject.toml",
+          "apps/web/supabase/config.toml",
+          "infra/Chart.yaml",
+          "services/api/package.json"
+        ],
+        "assumptions": [
+          "Capabilities are isolated per root: no language manifest lives at repository root '.'",
+          "Shared CI (.github/workflows/ci.yml) and Compose live at '.' while frontend, backend, and infrastructure live in separate roots",
+          "No Supabase, Python, Helm, real secrets, or pre-existing Luregate configuration"
+        ]
+      }
+    }
+  ]
+}

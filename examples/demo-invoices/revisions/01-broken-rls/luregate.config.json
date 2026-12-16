@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "0.1.0",
+  "projectName": "demo-invoices (broken)",
+  "migrationsDir": "supabase/migrations",
+  "privateTables": [
+    {
+      "table": "invoices",
+      "schema": "public",
+      "ownerColumn": "user_id",
+      "label": "invoices"
+    }
+  ]
+}

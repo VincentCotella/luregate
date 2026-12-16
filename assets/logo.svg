@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Luregate Logo">
+  <!-- Base Carbon Squircle -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#09090B" stroke="#27272A" stroke-width="2.5"/>
+
+  <!-- Subtle corner registration marks -->
+  <g fill="#3F3F46">
+    <circle cx="24" cy="24" r="1.5"/>
+    <circle cx="104" cy="24" r="1.5"/>
+    <circle cx="24" cy="104" r="1.5"/>
+    <circle cx="104" cy="104" r="1.5"/>
+  </g>
+
+  <!-- Gate Lintel (Top beam - Pure White) -->
+  <rect x="26" y="28" width="76" height="10" rx="5" fill="#FAFAFA"/>
+
+  <!-- Left Gate Pillar (Verified / Solid Path - Pure White) -->
+  <rect x="32" y="44" width="12" height="54" rx="6" fill="#FAFAFA"/>
+  <!-- Gate Bar (Mid Gray) -->
+  <rect x="48" y="64" width="14" height="8" rx="4" fill="#52525B"/>
+
+  <!-- Right Decoy Hook / Lure Path (Silver Gray) -->
+  <path d="M 84 44 L 84 78 C 84 91, 66 95, 60 84 C 58 80, 61 75, 66 76"
+        fill="none"
+        stroke="#A1A1AA"
+        stroke-width="11"
+        stroke-linecap="round"
+        stroke-linejoin="round"/>
+
+  <!-- Hollow Beacon Ring (Signal indicator) -->
+  <circle cx="94" cy="33" r="4.5" fill="#09090B" stroke="#FAFAFA" stroke-width="2"/>
+</svg>

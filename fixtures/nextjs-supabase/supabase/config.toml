@@ -1,0 +1,15 @@
+project_id = "fixture-nextjs-supabase"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[auth]
+site_url = "http://127.0.0.1:3000"
+enable_signup = true

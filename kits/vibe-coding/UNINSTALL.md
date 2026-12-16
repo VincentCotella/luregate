@@ -1,0 +1,10 @@
+# Uninstalling Luregate
+
+Review the original installation diff before removing files. Keep any later edits, even in files Luregate created. If you cannot establish who created a file, keep it until you can review its history. The only existing file that `luregate init` appends to is `AGENTS.md`. It leaves `CLAUDE.md` untouched.
+
+1. Delete `luregate.config.json` if `luregate init` created it. If the file already existed before the install, Luregate never modified it: keep it, or remove only the settings you no longer want.
+2. In `AGENTS.md`, Luregate appends exactly one block at the end of the file and never rewrites the lines above it: the block from `<!-- luregate:start -->` through `<!-- luregate:end -->`, preceded by a blank line (plus a line break if your last line had none; an empty file receives only the block) and followed by a closing line break. Delete that appended text to recover your previous file byte for byte (`git diff AGENTS.md` shows exactly what was appended). Delete the file only if you know that `init` created it and it still contains only the generated block. Keep a previously empty file.
+3. Delete `.cursor/rules/luregate.mdc` if `luregate init --cursor` created it. Existing Cursor rules, including a `luregate.mdc` you wrote or customized yourself, are never modified; keep them.
+4. Delete `.github/workflows/luregate.yml` if `luregate init` created it, and remove `Luregate Security Gate` (formerly `RLS & Secrets Gate`) from GitHub branch protection rules if enabled. Luregate never overwrites a workflow: a `luregate.yml` that predates the install or that you customized is yours to keep or edit, and other workflows are untouched.
+5. Review each file matching `supabase/tests/rls_*.sql` individually. Existing test files are never overwritten, so only delete the ones `luregate init` generated (`git status` or your history tells them apart) and keep the ones you wrote or edited.
+6. If you deployed the isolated staging decoy container, stop it with `docker compose down` or trigger the kill-switch (`touch ./killswitch/DISABLE`).

@@ -1,0 +1,9 @@
+stages:
+  - test
+
+pytest:
+  stage: test
+  image: python:3.12-slim
+  script:
+    - python -m pip install --no-cache-dir -e ".[dev]"
+    - pytest

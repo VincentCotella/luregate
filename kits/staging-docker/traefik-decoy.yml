@@ -1,0 +1,60 @@
+# Mount Luregate Decoy behind an existing Traefik v3 reverse proxy (dynamic file provider).
+#
+# Confidentiality & isolation guarantees (aligned with nginx-decoy.conf):
+# - Private control routes (/decoy/self-test, /decoy/exercise) are excluded from the public
+#   router; /health and /inbox are never routed to Decoy from this public config.
+# - Sensitive request headers (cookies, credentials, API/CSRF tokens, Decoy test secret)
+#   are stripped before forwarding to the isolated decoy container.
+# - Responses enforce Cache-Control: no-store and strip Set-Cookie.
+# - Upstream transport enforces 5s dial and response-header timeouts.
+#
+# Static Traefik access log redaction (configure in static traefik.yml, not in this dynamic file):
+#   accessLog:
+#     fields:
+#       defaultMode: drop
+#       names:
+#         StartUTC: keep
+#         RequestMethod: keep
+#         DownstreamStatus: keep
+#         Duration: keep
+#         RouterName: keep
+#       headers:
+#         defaultMode: drop
+http:
+  routers:
+    luregate-decoy:
+      rule: "PathPrefix(`/decoy/`) && !PathRegexp(`(?i)^/decoy/(self-test|exercise)(/|$)`)"
+      service: luregate-decoy-svc
+      middlewares:
+        - luregate-strip-sensitive-headers
+
+  middlewares:
+    luregate-strip-sensitive-headers:
+      headers:
+        customRequestHeaders:
+          X-Luregate-Public-Proxy: "1"
+          Cookie: ""
+          Authorization: ""
+          Proxy-Authorization: ""
+          X-Luregate-Test-Secret: ""
+          X-Api-Key: ""
+          X-Auth-Token: ""
+          X-CSRF-Token: ""
+          X-XSRF-Token: ""
+        customResponseHeaders:
+          Set-Cookie: ""
+          Cache-Control: "no-store"
+
+  serversTransports:
+    luregate-decoy-transport:
+      forwardingTimeouts:
+        dialTimeout: 5s
+        responseHeaderTimeout: 5s
+        idleConnTimeout: 30s
+
+  services:
+    luregate-decoy-svc:
+      loadBalancer:
+        serversTransport: luregate-decoy-transport
+        servers:
+          - url: "http://luregate-decoy:4040"

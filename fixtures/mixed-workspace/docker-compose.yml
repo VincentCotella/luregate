@@ -1,0 +1,15 @@
+services:
+  api:
+    build: ./services/api
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  web:
+    image: node:22-alpine
+    working_dir: /workspace/apps/web
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://127.0.0.1:8080
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - api

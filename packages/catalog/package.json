@@ -1,0 +1,21 @@
+{
+  "name": "@luregate/catalog",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "1,000 curated zero-false-positive declarative decoy scenarios across Web/API, AI/MCP, Canary Secrets, and Infra for Luregate",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@luregate/decoy": "0.1.0"
+  },
+  "files": [
+    "dist"
+  ]
+}

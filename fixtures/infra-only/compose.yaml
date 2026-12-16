@@ -1,0 +1,6 @@
+services:
+  edge-proxy:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    read_only: true
+    ports:
+      - "127.0.0.1:8080:8080"
