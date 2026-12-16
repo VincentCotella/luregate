@@ -45,7 +45,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 - [x] Validate configuration locally. Explain effective profiles and preview migrations.
 - [x] Test repeated initialization and clean removal against existing editor rules and workflows.
 - [x] Add reversible staged-file hooks and shared guidance for AGENTS.md, CLAUDE.md and Cursor.
-- [ ] Publish onboarding timings with fixture sizes, hardware and cache conditions.
+- [x] Publish [onboarding timings](docs/onboarding-benchmark.md) with fixture sizes, hardware and cache conditions.
 
 ## 2 · Stabilize contracts
 

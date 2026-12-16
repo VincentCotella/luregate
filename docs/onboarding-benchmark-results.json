@@ -1,0 +1,1195 @@
+{
+  "schemaVersion": "1.0.0",
+  "generatedAt": "2026-12-16T21:44:06.473Z",
+  "ok": true,
+  "config": {
+    "repeats": 7,
+    "timeoutMsPerProject": 60000,
+    "measuredSteps": [
+      "luregate init",
+      "luregate init --apply",
+      "luregate check"
+    ],
+    "environmentVariablesPassedToCli": [
+      "PATH",
+      "HOME",
+      "NO_COLOR",
+      "LANG"
+    ],
+    "pathEntriesVisibleToCli": [
+      "<install>/node_modules/.bin",
+      "<node bin dir>"
+    ],
+    "scannersOnBenchmarkHostPath": []
+  },
+  "source": {
+    "commit": "a184152ec7e66debe6eb8ffdf1621343b5e2a1ab",
+    "packageSourcesClean": true
+  },
+  "environment": {
+    "node": "v26.13.1",
+    "npm": "11.20.0",
+    "platform": "linux",
+    "arch": "x64",
+    "kernel": "7.3.6-17-omarchy",
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13700H",
+    "logicalCpus": 20,
+    "totalMemoryBytes": 16448073728,
+    "workDirFileSystem": "tmpfs"
+  },
+  "preparation": {
+    "buildMs": 487,
+    "packMs": 1513,
+    "tarballBytes": 416682,
+    "packages": [
+      {
+        "name": "@luregate/decoy",
+        "version": "0.1.0",
+        "tarball": "luregate-decoy-0.1.0.tgz",
+        "tarballBytes": 99259,
+        "unpackedBytes": 520504,
+        "files": 65
+      },
+      {
+        "name": "@luregate/core",
+        "version": "0.1.0",
+        "tarball": "luregate-core-0.1.0.tgz",
+        "tarballBytes": 213413,
+        "unpackedBytes": 1168166,
+        "files": 118
+      },
+      {
+        "name": "@luregate/catalog",
+        "version": "0.1.0",
+        "tarball": "luregate-catalog-0.1.0.tgz",
+        "tarballBytes": 56792,
+        "unpackedBytes": 348118,
+        "files": 25
+      },
+      {
+        "name": "@luregate/cli",
+        "version": "0.1.0",
+        "tarball": "luregate-cli-0.1.0.tgz",
+        "tarballBytes": 47218,
+        "unpackedBytes": 251071,
+        "files": 41
+      }
+    ],
+    "installMs": 985
+  },
+  "installCheck": {
+    "installedOutsideCheckout": true,
+    "offline": true,
+    "npmCache": "fresh empty directory (--offline); any registry need aborts the install",
+    "installedFiles": 250,
+    "installedBytes": 2289371,
+    "installedVersions": {
+      "catalog": "0.1.0",
+      "cli": "0.1.0",
+      "core": "0.1.0",
+      "decoy": "0.1.0"
+    }
+  },
+  "fixtures": [
+    {
+      "id": "nextjs-supabase",
+      "files": 9,
+      "bytes": 3077,
+      "samples": [
+        {
+          "repeat": 1,
+          "prepareMs": 1.5,
+          "initPreviewMs": 253.6,
+          "initApplyMs": 270,
+          "checkMs": 202.7,
+          "totalMs": 726.3,
+          "withinBound": true,
+          "stack": "supabase",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 2,
+          "prepareMs": 0.9,
+          "initPreviewMs": 180.2,
+          "initApplyMs": 265.8,
+          "checkMs": 173.5,
+          "totalMs": 619.5,
+          "withinBound": true,
+          "stack": "supabase",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 3,
+          "prepareMs": 0.7,
+          "initPreviewMs": 148.4,
+          "initApplyMs": 161.5,
+          "checkMs": 209.6,
+          "totalMs": 519.5,
+          "withinBound": true,
+          "stack": "supabase",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 4,
+          "prepareMs": 0.5,
+          "initPreviewMs": 177.9,
+          "initApplyMs": 196.3,
+          "checkMs": 187.8,
+          "totalMs": 562,
+          "withinBound": true,
+          "stack": "supabase",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 5,
+          "prepareMs": 1.2,
+          "initPreviewMs": 190.3,
+          "initApplyMs": 169.7,
+          "checkMs": 159.3,
+          "totalMs": 519.3,
+          "withinBound": true,
+          "stack": "supabase",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 6,
+          "prepareMs": 0.5,
+          "initPreviewMs": 180.5,
+          "initApplyMs": 162.4,
+          "checkMs": 168,
+          "totalMs": 510.9,
+          "withinBound": true,
+          "stack": "supabase",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 7,
+          "prepareMs": 0.6,
+          "initPreviewMs": 241.4,
+          "initApplyMs": 170.8,
+          "checkMs": 220.3,
+          "totalMs": 632.5,
+          "withinBound": true,
+          "stack": "supabase",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [],
+          "verdict": "pass"
+        }
+      ],
+      "summary": {
+        "initPreviewMs": {
+          "firstPass": 253.6,
+          "subsequent": {
+            "count": 6,
+            "median": 180.3,
+            "min": 148.4,
+            "max": 241.4,
+            "mean": 186.5
+          },
+          "all": {
+            "count": 7,
+            "median": 180.5,
+            "min": 148.4,
+            "max": 253.6,
+            "mean": 196
+          }
+        },
+        "initApplyMs": {
+          "firstPass": 270,
+          "subsequent": {
+            "count": 6,
+            "median": 170.3,
+            "min": 161.5,
+            "max": 265.8,
+            "mean": 187.8
+          },
+          "all": {
+            "count": 7,
+            "median": 170.8,
+            "min": 161.5,
+            "max": 270,
+            "mean": 199.5
+          }
+        },
+        "checkMs": {
+          "firstPass": 202.7,
+          "subsequent": {
+            "count": 6,
+            "median": 180.7,
+            "min": 159.3,
+            "max": 220.3,
+            "mean": 186.4
+          },
+          "all": {
+            "count": 7,
+            "median": 187.8,
+            "min": 159.3,
+            "max": 220.3,
+            "mean": 188.7
+          }
+        },
+        "totalMs": {
+          "firstPass": 726.3,
+          "subsequent": {
+            "count": 6,
+            "median": 540.8,
+            "min": 510.9,
+            "max": 632.5,
+            "mean": 560.6
+          },
+          "all": {
+            "count": 7,
+            "median": 562,
+            "min": 510.9,
+            "max": 726.3,
+            "mean": 584.3
+          }
+        }
+      }
+    },
+    {
+      "id": "fastapi-postgres",
+      "files": 10,
+      "bytes": 2517,
+      "samples": [
+        {
+          "repeat": 1,
+          "prepareMs": 0.4,
+          "initPreviewMs": 154.2,
+          "initApplyMs": 240.8,
+          "checkMs": 265,
+          "totalMs": 660,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 2,
+          "prepareMs": 0.5,
+          "initPreviewMs": 180,
+          "initApplyMs": 169,
+          "checkMs": 182.1,
+          "totalMs": 531.1,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 3,
+          "prepareMs": 0.8,
+          "initPreviewMs": 314.2,
+          "initApplyMs": 263.5,
+          "checkMs": 253.4,
+          "totalMs": 831.1,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 4,
+          "prepareMs": 0.4,
+          "initPreviewMs": 218,
+          "initApplyMs": 255.3,
+          "checkMs": 247.8,
+          "totalMs": 721.1,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 5,
+          "prepareMs": 0.5,
+          "initPreviewMs": 174.1,
+          "initApplyMs": 167,
+          "checkMs": 167.1,
+          "totalMs": 508.2,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 6,
+          "prepareMs": 0.6,
+          "initPreviewMs": 175.7,
+          "initApplyMs": 173.4,
+          "checkMs": 223.8,
+          "totalMs": 572.9,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 7,
+          "prepareMs": 0.8,
+          "initPreviewMs": 197.5,
+          "initApplyMs": 170.9,
+          "checkMs": 160.9,
+          "totalMs": 529.3,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 12,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        }
+      ],
+      "summary": {
+        "initPreviewMs": {
+          "firstPass": 154.2,
+          "subsequent": {
+            "count": 6,
+            "median": 188.8,
+            "min": 174.1,
+            "max": 314.2,
+            "mean": 209.9
+          },
+          "all": {
+            "count": 7,
+            "median": 180,
+            "min": 154.2,
+            "max": 314.2,
+            "mean": 202
+          }
+        },
+        "initApplyMs": {
+          "firstPass": 240.8,
+          "subsequent": {
+            "count": 6,
+            "median": 172.2,
+            "min": 167,
+            "max": 263.5,
+            "mean": 199.8
+          },
+          "all": {
+            "count": 7,
+            "median": 173.4,
+            "min": 167,
+            "max": 263.5,
+            "mean": 205.7
+          }
+        },
+        "checkMs": {
+          "firstPass": 265,
+          "subsequent": {
+            "count": 6,
+            "median": 202.9,
+            "min": 160.9,
+            "max": 253.4,
+            "mean": 205.9
+          },
+          "all": {
+            "count": 7,
+            "median": 223.8,
+            "min": 160.9,
+            "max": 265,
+            "mean": 214.3
+          }
+        },
+        "totalMs": {
+          "firstPass": 660,
+          "subsequent": {
+            "count": 6,
+            "median": 552,
+            "min": 508.2,
+            "max": 831.1,
+            "mean": 615.6
+          },
+          "all": {
+            "count": 7,
+            "median": 572.9,
+            "min": 508.2,
+            "max": 831.1,
+            "mean": 622
+          }
+        }
+      }
+    },
+    {
+      "id": "go-service",
+      "files": 7,
+      "bytes": 2068,
+      "samples": [
+        {
+          "repeat": 1,
+          "prepareMs": 0.7,
+          "initPreviewMs": 156.6,
+          "initApplyMs": 230.6,
+          "checkMs": 252.4,
+          "totalMs": 639.6,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 7,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 2,
+          "prepareMs": 0.7,
+          "initPreviewMs": 185.2,
+          "initApplyMs": 171,
+          "checkMs": 178.9,
+          "totalMs": 535.1,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 7,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 3,
+          "prepareMs": 1,
+          "initPreviewMs": 335.7,
+          "initApplyMs": 244.7,
+          "checkMs": 349.9,
+          "totalMs": 930.3,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 7,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 4,
+          "prepareMs": 0.7,
+          "initPreviewMs": 178.2,
+          "initApplyMs": 163.5,
+          "checkMs": 162,
+          "totalMs": 503.7,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 7,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 5,
+          "prepareMs": 0.7,
+          "initPreviewMs": 175,
+          "initApplyMs": 186.2,
+          "checkMs": 174.5,
+          "totalMs": 535.7,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 7,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 6,
+          "prepareMs": 1.1,
+          "initPreviewMs": 242.9,
+          "initApplyMs": 178.4,
+          "checkMs": 160.3,
+          "totalMs": 581.6,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 7,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 7,
+          "prepareMs": 0.7,
+          "initPreviewMs": 193.3,
+          "initApplyMs": 180.2,
+          "checkMs": 187.6,
+          "totalMs": 561.1,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 7,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        }
+      ],
+      "summary": {
+        "initPreviewMs": {
+          "firstPass": 156.6,
+          "subsequent": {
+            "count": 6,
+            "median": 189.3,
+            "min": 175,
+            "max": 335.7,
+            "mean": 218.4
+          },
+          "all": {
+            "count": 7,
+            "median": 185.2,
+            "min": 156.6,
+            "max": 335.7,
+            "mean": 209.6
+          }
+        },
+        "initApplyMs": {
+          "firstPass": 230.6,
+          "subsequent": {
+            "count": 6,
+            "median": 179.3,
+            "min": 163.5,
+            "max": 244.7,
+            "mean": 187.3
+          },
+          "all": {
+            "count": 7,
+            "median": 180.2,
+            "min": 163.5,
+            "max": 244.7,
+            "mean": 193.5
+          }
+        },
+        "checkMs": {
+          "firstPass": 252.4,
+          "subsequent": {
+            "count": 6,
+            "median": 176.7,
+            "min": 160.3,
+            "max": 349.9,
+            "mean": 202.2
+          },
+          "all": {
+            "count": 7,
+            "median": 178.9,
+            "min": 160.3,
+            "max": 349.9,
+            "mean": 209.4
+          }
+        },
+        "totalMs": {
+          "firstPass": 639.6,
+          "subsequent": {
+            "count": 6,
+            "median": 548.4,
+            "min": 503.7,
+            "max": 930.3,
+            "mean": 607.9
+          },
+          "all": {
+            "count": 7,
+            "median": 561.1,
+            "min": 503.7,
+            "max": 930.3,
+            "mean": 612.4
+          }
+        }
+      }
+    },
+    {
+      "id": "infra-only",
+      "files": 12,
+      "bytes": 3453,
+      "samples": [
+        {
+          "repeat": 1,
+          "prepareMs": 0.9,
+          "initPreviewMs": 200.5,
+          "initApplyMs": 80.3,
+          "checkMs": 241.8,
+          "totalMs": 522.6,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 2,
+          "prepareMs": 0.7,
+          "initPreviewMs": 242.6,
+          "initApplyMs": 172.5,
+          "checkMs": 187.2,
+          "totalMs": 602.3,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 3,
+          "prepareMs": 0.4,
+          "initPreviewMs": 312.5,
+          "initApplyMs": 227.5,
+          "checkMs": 165.2,
+          "totalMs": 705.2,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 4,
+          "prepareMs": 0.9,
+          "initPreviewMs": 165.8,
+          "initApplyMs": 170.5,
+          "checkMs": 218.7,
+          "totalMs": 555,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 5,
+          "prepareMs": 0.6,
+          "initPreviewMs": 179.7,
+          "initApplyMs": 233.8,
+          "checkMs": 201.6,
+          "totalMs": 615.1,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 6,
+          "prepareMs": 0.5,
+          "initPreviewMs": 218.3,
+          "initApplyMs": 214.6,
+          "checkMs": 272.1,
+          "totalMs": 705,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 7,
+          "prepareMs": 0.7,
+          "initPreviewMs": 168.4,
+          "initApplyMs": 150.4,
+          "checkMs": 160.6,
+          "totalMs": 479.4,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        }
+      ],
+      "summary": {
+        "initPreviewMs": {
+          "firstPass": 200.5,
+          "subsequent": {
+            "count": 6,
+            "median": 199,
+            "min": 165.8,
+            "max": 312.5,
+            "mean": 214.6
+          },
+          "all": {
+            "count": 7,
+            "median": 200.5,
+            "min": 165.8,
+            "max": 312.5,
+            "mean": 212.5
+          }
+        },
+        "initApplyMs": {
+          "firstPass": 80.3,
+          "subsequent": {
+            "count": 6,
+            "median": 193.6,
+            "min": 150.4,
+            "max": 233.8,
+            "mean": 194.9
+          },
+          "all": {
+            "count": 7,
+            "median": 172.5,
+            "min": 80.3,
+            "max": 233.8,
+            "mean": 178.5
+          }
+        },
+        "checkMs": {
+          "firstPass": 241.8,
+          "subsequent": {
+            "count": 6,
+            "median": 194.4,
+            "min": 160.6,
+            "max": 272.1,
+            "mean": 200.9
+          },
+          "all": {
+            "count": 7,
+            "median": 201.6,
+            "min": 160.6,
+            "max": 272.1,
+            "mean": 206.7
+          }
+        },
+        "totalMs": {
+          "firstPass": 522.6,
+          "subsequent": {
+            "count": 6,
+            "median": 608.7,
+            "min": 479.4,
+            "max": 705.2,
+            "mean": 610.3
+          },
+          "all": {
+            "count": 7,
+            "median": 602.3,
+            "min": 479.4,
+            "max": 705.2,
+            "mean": 597.8
+          }
+        }
+      }
+    },
+    {
+      "id": "mixed-workspace",
+      "files": 15,
+      "bytes": 4807,
+      "samples": [
+        {
+          "repeat": 1,
+          "prepareMs": 0.9,
+          "initPreviewMs": 237.3,
+          "initApplyMs": 230.3,
+          "checkMs": 243.9,
+          "totalMs": 711.5,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 2,
+          "prepareMs": 1.6,
+          "initPreviewMs": 286.7,
+          "initApplyMs": 316,
+          "checkMs": 201.6,
+          "totalMs": 804.3,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 3,
+          "prepareMs": 0.7,
+          "initPreviewMs": 223.1,
+          "initApplyMs": 185.2,
+          "checkMs": 184.3,
+          "totalMs": 592.6,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 4,
+          "prepareMs": 0.9,
+          "initPreviewMs": 177.6,
+          "initApplyMs": 188.6,
+          "checkMs": 245.8,
+          "totalMs": 612,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 5,
+          "prepareMs": 0.9,
+          "initPreviewMs": 175.1,
+          "initApplyMs": 153.8,
+          "checkMs": 176,
+          "totalMs": 504.9,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 6,
+          "prepareMs": 1.2,
+          "initPreviewMs": 265.2,
+          "initApplyMs": 239.7,
+          "checkMs": 167,
+          "totalMs": 671.9,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        },
+        {
+          "repeat": 7,
+          "prepareMs": 1.1,
+          "initPreviewMs": 211.6,
+          "initApplyMs": 191.5,
+          "checkMs": 225,
+          "totalMs": 628.1,
+          "withinBound": true,
+          "stack": "generic",
+          "createdFiles": [
+            ".github/workflows/luregate.yml",
+            "AGENTS.md",
+            "luregate.config.json"
+          ],
+          "scannedFiles": 15,
+          "skippedScanners": [
+            "EXT-GITLEAKS-MISSING",
+            "EXT-TRIVY-MISSING"
+          ],
+          "verdict": "pass"
+        }
+      ],
+      "summary": {
+        "initPreviewMs": {
+          "firstPass": 237.3,
+          "subsequent": {
+            "count": 6,
+            "median": 217.3,
+            "min": 175.1,
+            "max": 286.7,
+            "mean": 223.2
+          },
+          "all": {
+            "count": 7,
+            "median": 223.1,
+            "min": 175.1,
+            "max": 286.7,
+            "mean": 225.2
+          }
+        },
+        "initApplyMs": {
+          "firstPass": 230.3,
+          "subsequent": {
+            "count": 6,
+            "median": 190.1,
+            "min": 153.8,
+            "max": 316,
+            "mean": 212.5
+          },
+          "all": {
+            "count": 7,
+            "median": 191.5,
+            "min": 153.8,
+            "max": 316,
+            "mean": 215
+          }
+        },
+        "checkMs": {
+          "firstPass": 243.9,
+          "subsequent": {
+            "count": 6,
+            "median": 192.9,
+            "min": 167,
+            "max": 245.8,
+            "mean": 200
+          },
+          "all": {
+            "count": 7,
+            "median": 201.6,
+            "min": 167,
+            "max": 245.8,
+            "mean": 206.2
+          }
+        },
+        "totalMs": {
+          "firstPass": 711.5,
+          "subsequent": {
+            "count": 6,
+            "median": 620,
+            "min": 504.9,
+            "max": 804.3,
+            "mean": 635.6
+          },
+          "all": {
+            "count": 7,
+            "median": 628.1,
+            "min": 504.9,
+            "max": 804.3,
+            "mean": 646.5
+          }
+        }
+      }
+    }
+  ],
+  "failures": []
+}
