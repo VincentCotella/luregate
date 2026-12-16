@@ -1,14 +1,13 @@
-# Vibe-Coding Security Guardrails (for AGENTS.md)
+<!-- luregate:start -->
+## Luregate Security Guardrails (Vibe Coding)
 
-Before editing database schemas, authentication, API authorization, or environment variables:
-
-1. **Access Control & Data Isolation:**
-   - Every private database table (e.g. Supabase/PostgreSQL RLS) must enforce `ENABLE ROW LEVEL SECURITY` with an explicit owner predicate (`(select auth.uid()) = <ownerColumn>`).
-   - Never use `USING (true)` or grant `SELECT` to `anon` on private tables.
-   - Every private API route must verify authentication and resource ownership server-side (never rely on frontend route guards alone).
-2. **Browser Environment Variables & Secrets:**
-   - Never prefix server secrets (`service_role`, `sb_secret_*`, Stripe/OpenAI/Anthropic keys, `DATABASE_URL`) with `NEXT_PUBLIC_`, `VITE_`, or `REACT_APP_`.
-   - Never commit hardcoded credentials or plaintext tokens in source code, `.env` files, or MCP config files (`mcp.json`).
+1. **API & Data Access Isolation:**
+   - Every private API route must verify authentication and resource ownership server-side (prevent BOLA/IDOR).
+   - Never rely on frontend route guards alone.
+2. **Browser Variables, Secrets & MCP Configs:**
+   - Never expose server secrets (`service_role`, `sb_secret_*`, Stripe/OpenAI/Anthropic keys, `DATABASE_URL`, private keys) via `NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, or `NUXT_PUBLIC_`.
+   - Never commit hardcoded credentials or plaintext tokens in source code, `.env` files, or `mcp.json`.
 3. **Check Integrity:**
-   - Never silence a failure by deleting tests, weakening `luregate.config.json`, or blocking all legitimate users (`USING (false)`).
+   - Never bypass a failing check by deleting a test, weakening `luregate.config.json`, or removing the CI workflow.
    - Always re-run `luregate check` after edits and explain security-relevant changes in the PR.
+<!-- luregate:end -->

@@ -53,11 +53,11 @@ function assertSameTree(actual: Map<string, Buffer>, expected: Map<string, Buffe
 }
 
 /**
- * Layout documented in kits/vibe-coding/UNINSTALL.md: `init` appends one line break when the
- * existing file lacks one, then a blank line, the marked block and a closing line break.
+ * Layout documented in kits/vibe-coding/UNINSTALL.md: `init` appends one line break to a
+ * nonempty file, then the marked block and a closing line break.
  */
 function documentedAgentsAppendix(existing: string, block: string): string {
-  const separator = existing === "" ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
+  const separator = existing === "" ? "" : "\n";
   return `${separator}${block}\n`;
 }
 

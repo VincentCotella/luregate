@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
 import type { Finding } from "../types.js";
 
-const DEFAULT_IGNORE_DIRS = new Set([
+export const DEFAULT_SECRET_IGNORE_DIRS = new Set([
   "node_modules",
   ".git",
   ".next",
@@ -17,6 +17,8 @@ const DEFAULT_IGNORE_DIRS = new Set([
   "venv",
   "target",
 ]);
+
+export const MAX_SECRET_FILE_BYTES = 512 * 1024;
 
 const TEXT_EXTENSIONS = new Set([
   ".ts",
@@ -39,6 +41,15 @@ const TEXT_EXTENSIONS = new Set([
   ".yml",
   ".toml",
   ".md",
+  ".sql",
+  ".sh",
+  ".tf",
+  ".hcl",
+  ".txt",
+  ".ini",
+  ".conf",
+  ".cfg",
+  ".properties",
 ]);
 
 interface SecretPattern {
@@ -112,10 +123,114 @@ export function redactValue(raw: string): string {
   return `${clean.slice(0, 8)}***${clean.slice(-3)}`;
 }
 
-function isInspectableFile(filePath: string): boolean {
+export function isInspectableSecretFile(filePath: string): boolean {
   const name = basename(filePath);
   if (name.startsWith(".env") || name === ".mcp.json") return true;
   return TEXT_EXTENSIONS.has(extname(name).toLowerCase());
+}
+
+export function scanSecretContent(relPath: string, content: string): Finding[] {
+  const findings: Finding[] = [];
+  const mcpFile = isMcpConfigFile(relPath);
+  const lines = content.split(/\r?\n/);
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx] ?? "";
+    const lineNum = idx + 1;
+    const trimmed = line.trim();
+    if (trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
+
+    // 1. Browser-exposed variables (Next.js, Vite, Create React App, Nuxt)
+    const envVarMatch = /\b((?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]+)\s*=\s*(.+)$/.exec(trimmed);
+    if (envVarMatch?.[1] && envVarMatch[2] !== undefined) {
+      const varName = envVarMatch[1];
+      const rawValue = envVarMatch[2].trim();
+
+      const matchesSecretPattern = SECRET_PATTERNS.find((p) => p.regex.test(rawValue));
+
+      if (PUBLISHABLE_ENV_ALLOWLIST.has(varName) && !matchesSecretPattern) {
+        continue;
+      }
+
+      const hasDangerousName = DANGEROUS_CLIENT_VAR_KEYWORDS.some((kw) =>
+        varName.includes(kw),
+      );
+
+      if (matchesSecretPattern || hasDangerousName) {
+        findings.push({
+          ruleId: "SEC-01",
+          category: "secrets",
+          status: "fail",
+          severity: "critical",
+          sourceTool: "luregate-secrets",
+          title: `Server secret exposed to browser (${varName})`,
+          summary: `Variable "${varName}" will be bundled into client-side code. Server secrets must never use a public browser prefix (NEXT_PUBLIC_, VITE_, REACT_APP_, NUXT_PUBLIC_).`,
+          evidence: `${relPath}:${lineNum} -> ${varName}=${redactValue(rawValue)}`,
+          file: relPath,
+          line: lineNum,
+          assistantPrompt:
+            `Remove the browser-public prefix from "${varName}" and move its usage exclusively to server-side code. Revoke the exposed key if it was committed. Keep only publishable client keys in the browser, then re-run luregate check.`,
+        });
+        continue;
+      }
+    }
+
+    const codePublicRef = /\bprocess\.env\.((?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]+)\b/.exec(line);
+    if (codePublicRef?.[1]) {
+      const varName = codePublicRef[1];
+      const hasDangerousName =
+        !PUBLISHABLE_ENV_ALLOWLIST.has(varName) &&
+        DANGEROUS_CLIENT_VAR_KEYWORDS.some((kw) => varName.includes(kw));
+      if (hasDangerousName) {
+        findings.push({
+          ruleId: "SEC-01",
+          category: "secrets",
+          status: "fail",
+          severity: "critical",
+          sourceTool: "luregate-secrets",
+          title: `Server variable referenced in client code (${varName})`,
+          summary: `Code reads "process.env.${varName}", which is injected into the client bundle.`,
+          evidence: `${relPath}:${lineNum} -> reference to ${varName}`,
+          file: relPath,
+          line: lineNum,
+          assistantPrompt:
+            `Remove client-side usage of "${varName}" and move the privileged call to a server route using a non-public environment variable. Then re-run luregate check.`,
+        });
+        continue;
+      }
+    }
+
+    // 2. Hardcoded credentials in source, env, or MCP configs
+    for (const pattern of SECRET_PATTERNS) {
+      const match = pattern.regex.exec(line);
+      if (match?.[0] && !isPlaceholderValue(match[0])) {
+        const ruleId = mcpFile ? "SEC-03" : "SEC-02";
+        const title = mcpFile
+          ? `Plaintext secret in MCP config (${pattern.label})`
+          : `Hardcoded ${pattern.label} detected`;
+        findings.push({
+          ruleId,
+          category: "secrets",
+          status: "fail",
+          severity: "critical",
+          sourceTool: "luregate-secrets",
+          title,
+          summary: mcpFile
+            ? `An MCP configuration file ("${relPath}") contains a plaintext "${pattern.label}". MCP configs are a prime target for automated credential harvesting.`
+            : `A value matching "${pattern.label}" appears in plain text in the repository.`,
+          evidence: `${relPath}:${lineNum} -> redacted ${redactValue(match[0])}`,
+          file: relPath,
+          line: lineNum,
+          assistantPrompt: mcpFile
+            ? `Remove the hardcoded secret from "${relPath}" (line ${lineNum}), reference an environment variable instead (or gitignore local MCP configs), and revoke the exposed key immediately. Then re-run luregate check.`
+            : `Remove the hardcoded secret in "${relPath}" (line ${lineNum}), replace it with a server-only environment variable, and revoke the key immediately if real. Then re-run luregate check.`,
+        });
+        break;
+      }
+    }
+  }
+
+  return findings;
 }
 
 function collectFiles(rootPath: string, targetDir: string, ignorePaths: Set<string>): string[] {
@@ -124,10 +239,10 @@ function collectFiles(rootPath: string, targetDir: string, ignorePaths: Set<stri
   const maybeAddFile = (fullPath: string) => {
     const rel = relative(targetDir, fullPath);
     if (ignorePaths.has(rel)) return;
-    if (!isInspectableFile(fullPath)) return;
+    if (!isInspectableSecretFile(fullPath)) return;
     try {
       const st = statSync(fullPath);
-      if (st.size > 512 * 1024) return;
+      if (st.size > MAX_SECRET_FILE_BYTES) return;
     } catch {
       return;
     }
@@ -139,7 +254,7 @@ function collectFiles(rootPath: string, targetDir: string, ignorePaths: Set<stri
       const fullPath = join(dir, entry.name);
       const rel = relative(targetDir, fullPath);
       if (entry.isDirectory()) {
-        if (DEFAULT_IGNORE_DIRS.has(entry.name) || ignorePaths.has(rel)) continue;
+        if (DEFAULT_SECRET_IGNORE_DIRS.has(entry.name) || ignorePaths.has(rel)) continue;
         walk(fullPath);
       } else if (entry.isFile()) {
         maybeAddFile(fullPath);
@@ -198,107 +313,9 @@ export function runSecretChecks(
 
   for (const fullPath of files) {
     const relPath = relative(targetDir, fullPath);
-    const mcpFile = isMcpConfigFile(relPath);
-    const lines = readFileSync(fullPath, "utf8").split(/\r?\n/);
-
-    for (let idx = 0; idx < lines.length; idx++) {
-      const line = lines[idx] ?? "";
-      const lineNum = idx + 1;
-      const trimmed = line.trim();
-      if (trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
-
-      // 1. Browser-exposed variables (Next.js, Vite, Create React App, Nuxt)
-      const envVarMatch = /\b((?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]+)\s*=\s*(.+)$/.exec(trimmed);
-      if (envVarMatch?.[1] && envVarMatch[2] !== undefined) {
-        const varName = envVarMatch[1];
-        const rawValue = envVarMatch[2].trim();
-
-        const matchesSecretPattern = SECRET_PATTERNS.find((p) => p.regex.test(rawValue));
-
-        if (PUBLISHABLE_ENV_ALLOWLIST.has(varName) && !matchesSecretPattern) {
-          continue;
-        }
-
-        const hasDangerousName = DANGEROUS_CLIENT_VAR_KEYWORDS.some((kw) =>
-          varName.includes(kw),
-        );
-
-        if (matchesSecretPattern || hasDangerousName) {
-          issueCount++;
-          findings.push({
-            ruleId: "SEC-01",
-            category: "secrets",
-            status: "fail",
-            severity: "critical",
-            sourceTool: "luregate-secrets",
-            title: `Server secret exposed to browser (${varName})`,
-            summary: `Variable "${varName}" will be bundled into client-side code. Server secrets must never use a public browser prefix (NEXT_PUBLIC_, VITE_, REACT_APP_, NUXT_PUBLIC_).`,
-            evidence: `${relPath}:${lineNum} -> ${varName}=${redactValue(rawValue)}`,
-            file: relPath,
-            line: lineNum,
-            assistantPrompt:
-              `Remove the browser-public prefix from "${varName}" and move its usage exclusively to server-side code. Revoke the exposed key if it was committed. Keep only publishable client keys in the browser, then re-run luregate check.`,
-          });
-          continue;
-        }
-      }
-
-      const codePublicRef = /\bprocess\.env\.((?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]+)\b/.exec(line);
-      if (codePublicRef?.[1]) {
-        const varName = codePublicRef[1];
-        const hasDangerousName =
-          !PUBLISHABLE_ENV_ALLOWLIST.has(varName) &&
-          DANGEROUS_CLIENT_VAR_KEYWORDS.some((kw) => varName.includes(kw));
-        if (hasDangerousName) {
-          issueCount++;
-          findings.push({
-            ruleId: "SEC-01",
-            category: "secrets",
-            status: "fail",
-            severity: "critical",
-            sourceTool: "luregate-secrets",
-            title: `Server variable referenced in client code (${varName})`,
-            summary: `Code reads "process.env.${varName}", which is injected into the client bundle.`,
-            evidence: `${relPath}:${lineNum} -> reference to ${varName}`,
-            file: relPath,
-            line: lineNum,
-            assistantPrompt:
-              `Remove client-side usage of "${varName}" and move the privileged call to a server route using a non-public environment variable. Then re-run luregate check.`,
-          });
-          continue;
-        }
-      }
-
-      // 2. Hardcoded credentials in source, env, or MCP configs
-      for (const pattern of SECRET_PATTERNS) {
-        const match = pattern.regex.exec(line);
-        if (match?.[0] && !isPlaceholderValue(match[0])) {
-          issueCount++;
-          const ruleId = mcpFile ? "SEC-03" : "SEC-02";
-          const title = mcpFile
-            ? `Plaintext secret in MCP config (${pattern.label})`
-            : `Hardcoded ${pattern.label} detected`;
-          findings.push({
-            ruleId,
-            category: "secrets",
-            status: "fail",
-            severity: "critical",
-            sourceTool: "luregate-secrets",
-            title,
-            summary: mcpFile
-              ? `An MCP configuration file ("${relPath}") contains a plaintext "${pattern.label}". MCP configs are a prime target for automated credential harvesting.`
-              : `A value matching "${pattern.label}" appears in plain text in the repository.`,
-            evidence: `${relPath}:${lineNum} -> redacted ${redactValue(match[0])}`,
-            file: relPath,
-            line: lineNum,
-            assistantPrompt: mcpFile
-              ? `Remove the hardcoded secret from "${relPath}" (line ${lineNum}), reference an environment variable instead (or gitignore local MCP configs), and revoke the exposed key immediately. Then re-run luregate check.`
-              : `Remove the hardcoded secret in "${relPath}" (line ${lineNum}), replace it with a server-only environment variable, and revoke the key immediately if real. Then re-run luregate check.`,
-          });
-          break;
-        }
-      }
-    }
+    const fileFindings = scanSecretContent(relPath, readFileSync(fullPath, "utf8"));
+    issueCount += fileFindings.length;
+    findings.push(...fileFindings);
   }
 
   if (issueCount === 0 && missingRoots.length === 0) {

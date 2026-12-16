@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { generatePgTapSql } from "./checks/rls.js";
 import { DEFAULT_CONFIG_FILENAME } from "./config.js";
@@ -10,11 +10,18 @@ import {
   type RootDetectionOverride,
   type WorkspaceDetectionReport,
 } from "./detection.js";
+import {
+  buildGuidanceBlock,
+  GUIDANCE_MARKER_END,
+  GUIDANCE_MARKER_START,
+  planGuidanceTargetInstall,
+} from "./guidance.js";
+import { assertSafeInstallPaths, planSingleHookInstall, type HookIntegration } from "./hooks.js";
 import type { LuregateConfig, PrivateTableRule } from "./types.js";
 import { buildPrWorkflowYaml } from "./workflows.js";
 
-export const AGENTS_MARKER_START = "<!-- luregate:start -->";
-export const AGENTS_MARKER_END = "<!-- luregate:end -->";
+export const AGENTS_MARKER_START = GUIDANCE_MARKER_START;
+export const AGENTS_MARKER_END = GUIDANCE_MARKER_END;
 
 export {
   buildGithubPrWorkflowYaml,
@@ -41,6 +48,10 @@ export interface InitOptions {
   label?: string;
   includeWorkflow?: boolean;
   includeCursorRule?: boolean;
+  /** Opt-in: create or append managed Luregate guardrails block in CLAUDE.md */
+  includeClaudeMd?: boolean;
+  /** Opt-in: reversible Git hook integrations to plan alongside init */
+  hooks?: HookIntegration[];
   /** Explicit per-root capability overrides for local workspace detection */
   overrides?: RootDetectionOverride[];
   /** Additional workspace-relative paths to ignore during detection */
@@ -52,9 +63,10 @@ export interface InitOptions {
 export interface PlannedFileChange {
   relativePath: string;
   absolutePath: string;
-  action: "create" | "append" | "unchanged";
+  action: "create" | "append" | "update" | "unchanged" | "preserved";
   reason: string;
   content: string;
+  executable?: boolean;
 }
 
 export interface InitPlan {
@@ -72,30 +84,14 @@ export interface InitJsonOutput {
     pendingChanges: number;
     changes: Array<{
       relativePath: string;
-      action: "create" | "append" | "unchanged";
+      action: "create" | "append" | "update" | "unchanged" | "preserved";
       reason: string;
     }>;
   };
 }
 
 export function buildAgentsBlock(tables: PrivateTableRule[]): string {
-  const rlsSection =
-    tables.length > 0
-      ? `Declared private tables:\n${tables
-          .map((t) => `- \`${t.schema ?? "public"}.${t.table}\` (owner column: \`${t.ownerColumn}\`)`)
-          .join("\n")}\n\n1. **Database & API Access Isolation:**\n   - Every private table must enforce \`ENABLE ROW LEVEL SECURITY\` with \`(select auth.uid()) = <ownerColumn>\` (never \`USING (true)\`, never grant \`SELECT\` to \`anon\`, never deny all).\n   - Every private API route must enforce server-side authentication and resource ownership checks.\n`
-      : `1. **API & Data Access Isolation:**\n   - Every private API route must verify authentication and resource ownership server-side (prevent BOLA/IDOR).\n   - Never rely on frontend route guards alone.\n`;
-
-  return `${AGENTS_MARKER_START}
-## Luregate Security Guardrails (Vibe Coding)
-
-${rlsSection}2. **Browser Variables, Secrets & MCP Configs:**
-   - Never expose server secrets (\`service_role\`, \`sb_secret_*\`, Stripe/OpenAI/Anthropic keys, \`DATABASE_URL\`, private keys) via \`NEXT_PUBLIC_\`, \`VITE_\`, \`REACT_APP_\`, or \`NUXT_PUBLIC_\`.
-   - Never commit hardcoded credentials or plaintext tokens in source code, \`.env\` files, or \`mcp.json\`.
-3. **Check Integrity:**
-   - Never bypass a failing check by deleting a test, weakening \`luregate.config.json\`, or removing the CI workflow.
-   - Always re-run \`luregate check\` after edits and explain security-relevant changes in the PR.
-${AGENTS_MARKER_END}`;
+  return buildGuidanceBlock(tables);
 }
 
 export function planInit(options: InitOptions): InitPlan {
@@ -222,59 +218,35 @@ export function planInit(options: InitOptions): InitPlan {
     });
   }
 
-  const agentsPath = join(targetDir, "AGENTS.md");
-  const block = buildAgentsBlock(effectiveTables);
-  if (existsSync(agentsPath)) {
-    const existingAgents = readFileSync(agentsPath, "utf8");
-    if (existingAgents.includes(AGENTS_MARKER_START)) {
-      changes.push({
-        relativePath: "AGENTS.md",
-        absolutePath: agentsPath,
-        action: "unchanged",
-        reason: "Luregate block already present in AGENTS.md",
-        content: existingAgents,
-      });
-    } else {
-      const separator =
-        existingAgents === "" ? "" : existingAgents.endsWith("\n") ? "\n" : "\n\n";
-      changes.push({
-        relativePath: "AGENTS.md",
-        absolutePath: agentsPath,
-        action: "append",
-        reason: "Appends Luregate guardrails without overwriting AGENTS.md",
-        content: `${existingAgents}${separator}${block}\n`,
-      });
-    }
-  } else {
+  const agentsChange = planGuidanceTargetInstall(targetDir, "agents", effectiveTables);
+  changes.push({
+    relativePath: agentsChange.relativePath,
+    absolutePath: agentsChange.absolutePath,
+    action: agentsChange.action,
+    reason: agentsChange.reason,
+    content: agentsChange.content,
+  });
+
+  if (options.includeClaudeMd) {
+    const claudeChange = planGuidanceTargetInstall(targetDir, "claude", effectiveTables);
     changes.push({
-      relativePath: "AGENTS.md",
-      absolutePath: agentsPath,
-      action: "create",
-      reason: "Creates AGENTS.md with vibe-coding security guardrails",
-      content: `# Coding Assistant Instructions\n\n${block}\n`,
+      relativePath: claudeChange.relativePath,
+      absolutePath: claudeChange.absolutePath,
+      action: claudeChange.action,
+      reason: claudeChange.reason,
+      content: claudeChange.content,
     });
   }
 
   if (options.includeCursorRule) {
-    const relCursor = ".cursor/rules/luregate.mdc";
-    const absCursor = join(targetDir, relCursor);
-    if (existsSync(absCursor)) {
-      changes.push({
-        relativePath: relCursor,
-        absolutePath: absCursor,
-        action: "unchanged",
-        reason: "Cursor rule already exists (preserved)",
-        content: readFileSync(absCursor, "utf8"),
-      });
-    } else {
-      changes.push({
-        relativePath: relCursor,
-        absolutePath: absCursor,
-        action: "create",
-        reason: "Adds always-apply Cursor security guardrails",
-        content: `---\ndescription: Luregate security guardrails\nalwaysApply: true\n---\n\n${block}\n`,
-      });
-    }
+    const cursorChange = planGuidanceTargetInstall(targetDir, "cursor", effectiveTables);
+    changes.push({
+      relativePath: cursorChange.relativePath,
+      absolutePath: cursorChange.absolutePath,
+      action: cursorChange.action,
+      reason: cursorChange.reason,
+      content: cursorChange.content,
+    });
   }
 
   for (const rule of effectiveTables) {
@@ -321,11 +293,27 @@ export function planInit(options: InitOptions): InitPlan {
     }
   }
 
+  if (options.hooks && options.hooks.length > 0) {
+    for (const integration of new Set(options.hooks)) {
+      const hookChange = planSingleHookInstall(targetDir, integration);
+      changes.push({
+        relativePath: hookChange.relativePath,
+        absolutePath: hookChange.absolutePath,
+        action: hookChange.action,
+        reason: hookChange.reason,
+        content: hookChange.content,
+        executable: hookChange.executable,
+      });
+    }
+  }
+
   return { targetDir, changes, detection };
 }
 
 export function formatInitJson(plan: InitPlan, applied: boolean): InitJsonOutput {
-  const pendingChanges = plan.changes.filter((c) => c.action !== "unchanged").length;
+  const pendingChanges = plan.changes.filter(
+    (c) => c.action !== "unchanged" && c.action !== "preserved",
+  ).length;
   return {
     schemaVersion: DETECTION_SCHEMA_VERSION,
     mode: applied ? "applied" : "dry-run",
@@ -343,11 +331,24 @@ export function formatInitJson(plan: InitPlan, applied: boolean): InitJsonOutput
 }
 
 export function applyInitPlan(plan: InitPlan): PlannedFileChange[] {
+  assertSafeInstallPaths(plan);
   const written: PlannedFileChange[] = [];
   for (const change of plan.changes) {
-    if (change.action === "unchanged") continue;
+    if (change.action === "unchanged" || change.action === "preserved") continue;
     mkdirSync(dirname(change.absolutePath), { recursive: true });
+    let existingMode: number | undefined;
+    if (existsSync(change.absolutePath)) {
+      try {
+        existingMode = statSync(change.absolutePath).mode;
+      } catch {
+        // ignore stat errors
+      }
+    }
     writeFileSync(change.absolutePath, change.content, "utf8");
+    if (change.executable) {
+      const nextMode = existingMode !== undefined ? existingMode | 0o111 : 0o755;
+      chmodSync(change.absolutePath, nextMode);
+    }
     written.push(change);
   }
   return written;
@@ -368,13 +369,19 @@ export function formatInitPlan(plan: InitPlan, applied: boolean): string {
         ? "[CREATE]"
         : c.action === "append"
           ? "[APPEND]"
-          : "[UNCHANGED]";
+          : c.action === "update"
+            ? "[UPDATE]"
+            : c.action === "preserved"
+              ? "[PRESERVED]"
+              : "[UNCHANGED]";
     const rel = relative(plan.targetDir, c.absolutePath) || c.relativePath;
     lines.push(`${tag} ${rel}`);
     lines.push(`    ${c.reason}`);
   }
 
-  const pendingCount = plan.changes.filter((c) => c.action !== "unchanged").length;
+  const pendingCount = plan.changes.filter(
+    (c) => c.action !== "unchanged" && c.action !== "preserved",
+  ).length;
   lines.push("");
   if (pendingCount === 0) {
     lines.push("No files to modify (setup is already up to date).");

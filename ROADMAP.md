@@ -44,7 +44,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 - [x] Publish fixtures for Next.js with Supabase, FastAPI with PostgreSQL, Go, infrastructure-only repositories and mixed workspaces.
 - [x] Validate configuration locally. Explain effective profiles and preview migrations.
 - [x] Test repeated initialization and clean removal against existing editor rules and workflows.
-- [ ] Add reversible staged-file hooks and shared guidance for AGENTS.md, CLAUDE.md and Cursor.
+- [x] Add reversible staged-file hooks and shared guidance for AGENTS.md, CLAUDE.md and Cursor.
 - [ ] Publish onboarding timings with fixture sizes, hardware and cache conditions.
 
 ## 2 · Stabilize contracts

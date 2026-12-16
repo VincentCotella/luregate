@@ -4,8 +4,10 @@ import {
   applyInitPlan,
   formatInitJson,
   formatInitPlan,
+  HOOK_INTEGRATIONS,
   parseRootOverrideSpec,
   planInit,
+  type HookIntegration,
   type InitStack,
   type RootDetectionOverride,
 } from "@luregate/core";
@@ -23,6 +25,8 @@ export interface ParsedInitArgs {
   asJson: boolean;
   includeWorkflow: boolean;
   includeCursorRule: boolean;
+  includeClaudeMd: boolean;
+  hooks: HookIntegration[];
   overrides: RootDetectionOverride[];
   overridesFile?: string;
 }
@@ -134,6 +138,8 @@ export function parseInitArgs(args: string[]): ParsedInitArgs {
   let asJson = false;
   let includeWorkflow = true;
   let includeCursorRule = false;
+  let includeClaudeMd = false;
+  const hooks: HookIntegration[] = [];
   let overridesFile: string | undefined;
   const overrides: RootDetectionOverride[] = [];
   let positionalOnly = false;
@@ -164,6 +170,28 @@ export function parseInitArgs(args: string[]): ParsedInitArgs {
       }
       if (flag === "--cursor" && inlineValue === undefined) {
         includeCursorRule = true;
+        continue;
+      }
+      if (flag === "--claude" && inlineValue === undefined) {
+        includeClaudeMd = true;
+        continue;
+      }
+
+      if (flag === "--hook" || flag === "--hooks") {
+        const read = readRequiredValue(args, i, flag, inlineValue);
+        i = read.nextIndex;
+        const parts = read.value.split(",").map((s) => s.trim()).filter(Boolean);
+        if (parts.length === 0) {
+          throw new Error(`Missing hook integration name for ${flag}. Supported: ${HOOK_INTEGRATIONS.join(", ")}.`);
+        }
+        for (const part of parts) {
+          if (!(HOOK_INTEGRATIONS as readonly string[]).includes(part)) {
+            throw new Error(
+              `Invalid hook integration "${part}" for ${flag}. Supported: ${HOOK_INTEGRATIONS.join(", ")}.`,
+            );
+          }
+          hooks.push(part as HookIntegration);
+        }
         continue;
       }
 
@@ -236,6 +264,8 @@ export function parseInitArgs(args: string[]): ParsedInitArgs {
     asJson,
     includeWorkflow,
     includeCursorRule,
+    includeClaudeMd,
+    hooks,
     overrides,
     overridesFile,
   };
@@ -263,6 +293,8 @@ export function runInitCommand(
     migrationsDir: parsed.migrationsDir,
     includeWorkflow: parsed.includeWorkflow,
     includeCursorRule: parsed.includeCursorRule,
+    includeClaudeMd: parsed.includeClaudeMd || undefined,
+    hooks: parsed.hooks.length > 0 ? parsed.hooks : undefined,
     overrides: allOverrides.length > 0 ? allOverrides : undefined,
   });
 
