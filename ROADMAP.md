@@ -14,6 +14,21 @@ These milestones describe future work. Each exit test should become a reproducib
 | 5 · Release verification | 3–4 weeks | A deployment can show both pre-release results and verified runtime coverage |
 | 6 · Community extensions | After contract stabilization | An independent adapter passes a published compatibility suite |
 
+## Agent compatibility across milestones
+
+Coding agents (including vibe coding workflows) should be able to complete 100% of documented local development workflows through the CLI without a TTY, a hosted account or an MCP server. Track coverage by workflow and reference fixture. Count a workflow as supported only when its end-to-end test passes.
+
+- [ ] **Milestone 1** — Publish a short agent guide and test discovery, initialization, configuration validation, offline checks, fixing a sample finding, rechecking and clean removal from a fresh checkout. Preserve user edits and require explicit opt-in for writes.
+- [ ] **Milestone 2** — Document stable exit codes and versioned, redacted JSON for each step. Include compact diagnostics with file locations and remediation guidance where applicable. Test that agents can distinguish a clean run, findings, skipped checks and execution failures without parsing prose.
+- [ ] **Milestone 5** — Gate releases on the full workflow matrix with stdin closed. Publish coverage and track elapsed time and output size to keep agent feedback fast and concise. Add a test for each new local workflow.
+
+## Practical benchmarks
+
+- [ ] **Milestone 1** — Extend the offline onboarding benchmark to measure repeat checks and staged-file hook latency across repository sizes. Report cold and warm runs separately and verify the expected verdict before counting a run as successful.
+- [ ] **Milestone 2** — Compare the same fix-and-recheck tasks with Luregate and with the same scanners run directly. Measure completion rate, time to a verified fix, commands, retries and human interventions. Report developer and agent trials separately, recording agent model, prompt and token use.
+- [ ] **Milestone 2** — Use labeled clean and seeded fixtures to publish false positives, missed findings and duplicate reports per check. Report incomplete runs separately.
+- [ ] **Milestone 5** — Publish scripts, sanitized raw results, environment, versions, sample counts, median and p95 timings. Compare releases against a pinned baseline and flag regressions against published budgets.
+
 ## 0 · Make results trustworthy
 
 - [x] Distinguish skipped tools from successful executions. Cover timeouts, malformed reports and empty plans.
