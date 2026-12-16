@@ -11,6 +11,17 @@
 
 Run checks locally or in CI. Review the evidence, fix the problem yourself or with a coding assistant, then run the same checks again. No Luregate account required.
 
+<p align="center">
+  <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="./assets/luregate-demo.png">
+      <img src="./assets/luregate-demo.webp" width="100%" alt="Luregate flags Bob’s access to Alice’s invoices, checks the corrected policy, then groups ten decoy replays into one alert.">
+    </picture>
+  </a>
+  <br>
+  <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">Download the demo with sound</a> · 27 seconds · 1080p · MP4
+</p>
+
 ## Try the invoice demo
 
 Use Node.js 22 or 24, npm and Git. The demo builds the CLI and runs locally with sample data.
