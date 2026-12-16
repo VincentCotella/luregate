@@ -2,16 +2,39 @@
 
 **Proposed delivery order** · [Architecture and contracts](docs/architecture.md) · [Current capabilities](README.md) · [Security coverage map](docs/coverage-map.md)
 
-Each milestone has an exit test that should be reproducible in the repository or during release verification.
+## Next priority: prove Gate on real projects
+
+Focus on independent developers and small teams shipping web apps, starting with Next.js and Supabase. A developer working alone or with a coding agent should be able to identify a problem, fix it and explain what the second run verified.
+
+The [onboarding benchmark](docs/onboarding-benchmark.md) covers five small fixtures with an installed CLI. All 35 runs exercised the native secrets scan. That measures startup and execution on sample projects. We still need evidence about setup effort, accuracy and repeat use on real applications.
+
+### Make the evidence clear
+
+- [ ] Label static SQL analysis, live database tests and HTTP status checks separately in terminal, Markdown, JSON and SARIF reports. Include a regression test that prevents a static result from claiming a live read.
+- [ ] Show which checks ran, which were skipped and which need configuration. Test the default Supabase setup with no declared tables so a secrets-only pass cannot imply verified access control.
+- [ ] Publish a worked invoice example that runs generated database assertions locally and compares them with static findings. Cover unintended access, denial of legitimate reads and the corrected policy.
+
+### Test adoption before expanding scope
+
+- [ ] Observe at least five first-time users on their own projects with permission. Record time from opening the README to the first correctly interpreted result, including setup and failed attempts. Target four out of five within five minutes without coaching.
+- [ ] Ask maintainers to review findings and identify previously unknown issues. Record confirmed issues, false alarms, unresolved results and whether they would block deployment. Measure missed findings separately on labeled examples.
+- [ ] Compare time to a verified fix with and without Gate, including agent-assisted workflows. Recheck both legitimate and forbidden access after each fix.
+- [ ] Follow up after seven days. Report how many users ran Gate again, kept it in CI, removed it or did not respond, and why. Publish anonymized results with consent.
+- [ ] Use the results to prioritize the next fixes. Document whether to expand integrations or repeat the pilot, including the reasons for that decision.
+
+### Delivery sequence
+
+Complete the evidence and adoption work alongside milestones 0 and 1 before broadening integrations. Keep existing Decoy deployments supported. Defer catalog growth while validating the reliability of a small representative set. The milestone numbers below remain stable for existing links.
 
 | Milestone | Exit test |
 | --- | --- |
 | 0 · Reliable results | Missing or invalid results never count as successful checks |
 | 1 · First minute | Installed CLI completes a useful offline check in under 60 seconds on reference repositories |
+| 1b · Field validation | Publish the pilot results, including unsuccessful attempts and the seven-day follow-up |
 | 2 · Adapter contracts | A new built-in check requires no orchestration changes |
 | 3 · Portable CI | GitHub, GitLab and Bitbucket produce equivalent findings and verdicts on the same fixtures |
 | 4 · Runtime operations | Single-host and shared-state deployments pass isolation, concurrency and recovery tests |
-| 5 · Release verification | A deployment can show both pre-release results and verified runtime coverage |
+| 5 · Release verification | Every release shows Gate results and, when Decoy is enabled, verified runtime coverage |
 | 6 · Community extensions | An independent adapter passes a published compatibility suite |
 
 ## Agent compatibility across milestones
@@ -64,6 +87,10 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 
 ## 4 · Operate Decoy independently
 
+Decoy is optional. Gate must remain usable without a running service or a hosted account.
+
+- [ ] For representative staging scenarios, document expected alerts and benign activity. Measure duplicate suppression, missed alerts and false alarms before adding scenarios.
+
 - [ ] Keep synthetic scenarios separate from state, expiry, delivery and the kill-switch.
 - [ ] Test expiry with an injected clock. Exercise concurrent state transitions and recovery after storage failure.
 - [ ] Default to one memory-backed replica. Validate shared storage before allowing scale-out.
@@ -74,7 +101,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 ## 5 · Verify each release
 
 - [ ] Bind Gate evidence to the release and policy digest through a trusted artifact.
-- [ ] Compare deployed release and required scenarios with the manifest.
+- [ ] For deployments using Decoy, compare deployed release and required scenarios with the manifest.
 - [ ] Verify test notification receipt independently of event creation.
 - [ ] Publish timestamped coverage per domain. Test stale releases, missing scenarios and unavailable notification destinations.
 - [ ] Document human review from a qualified event to a regression test.

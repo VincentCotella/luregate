@@ -7,13 +7,13 @@
 [![CI](https://github.com/VincentCotella/luregate/actions/workflows/ci.yml/badge.svg)](https://github.com/VincentCotella/luregate/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Luregate checks for exposed secrets and broken access controls before deployment. An optional staging service uses decoy endpoints and synthetic credentials to alert you when someone probes them.
+**Can Bob read Alice’s invoices?** Luregate helps you catch broken access controls and exposed secrets before you deploy.
 
-[Architecture](docs/architecture.md) · [Coverage and limits](docs/coverage-map.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+Run checks locally or in CI. Review the evidence, fix the problem yourself or with a coding assistant, then run the same checks again. No Luregate account required.
 
-## Run the local demo
+## Try the invoice demo
 
-Use Node.js 22 or 24, npm and Git. The demo runs locally with sample data.
+Use Node.js 22 or 24, npm and Git. The demo builds the CLI and runs locally with sample data.
 
 ```sh
 git clone https://github.com/VincentCotella/luregate.git
@@ -22,57 +22,78 @@ npm ci --ignore-scripts
 npm run demo
 ```
 
-The first **DELIVERY BLOCKED** result is intentional. The sample invoice app exposes a secret and lets Bob read Alice’s invoices. The demo checks the fixes, then replays ten decoy events and shows how they produce one alert.
+**The first `DELIVERY BLOCKED` is intentional.** A sample migration allows any signed-in user to read invoices, and a server secret appears in a browser-facing variable.
 
-## Choose your checks
+Watch what happens when the developer blocks **everyone**. The check still fails because Alice needs her own invoices. The next revision restores access for the owner and removes the exposed secret.
 
-| Level | Module | Works With |
-|---|---|---|
-| **1 · Code, Secrets & OSS Scanners** | Built-in offline secrets (`.env`, `NEXT_PUBLIC_*`/`VITE_*`/`REACT_APP_*`/`NUXT_PUBLIC_*`, DB URIs, PEM keys, `mcp.json`) + adapters for **`gitleaks`**, **`betterleaks`**, **`trivy`**, **`opengrep`**, **`semgrep`**, **`nuclei`** | Any stack (TS/JS, Python, Go, Rust, Docker, IaC) |
-| **2 · Access Control & Isolation** | **Universal HTTP `apiAuth` BOLA/IDOR matrix** (Anon vs Alice vs Bob) + optional **Supabase/PostgreSQL RLS** & pgTAP generator | Express, Fastify, Next.js, FastAPI, Rails, Go, Supabase |
-| **3 · CI/CD & AppSec Interop** | **SARIF 2.1.0 (`--sarif`)**, Markdown PR summaries, JSON reports, SHA-pinned **GitHub Actions**, **GitLab CI**, multi-assistant guardrails (`AGENTS.md`, `.cursor/rules`) | GitHub, GitLab, DefectDojo, SIEMs |
-| **4 · Runtime Decoy Layer** | Declarative zero-dep runtime (`@luregate/decoy`) + **1,000 decoy scenarios** (`@luregate/catalog`) across **4 packs** (`web-api`, `ai-mcp`, `canary-secrets`, `infra-light`) & **11 zero-dep engines** (multi-step HTTP, Ghost OpenAPI/GraphQL, MCP Ghost Tools, Ollama/LLM proxy, Nepenthes/Mantis tarpits, Tracebit-style puzzles, Canary `.env`/K8s/SaaS/RAG minter, Docker/ES/K8s/IMDS, TCP Redis/Postgres wire, UDP DNS OOB), SHA-256 hash registry, 10-min dedup, hot file kill-switch | Docker, Kubernetes, VPS, any staging proxy |
+A separate HTTP example shows what the app returns for the same invoice.
 
-## CLI Commands
+| Request | Broken route | Fixed route |
+| --- | --- | --- |
+| Bob requests Alice’s invoice | 200 OK | 403 Forbidden |
+| Alice requests her own invoice | — | 200 OK |
+| A visitor requests Alice’s invoice | — | 403 Forbidden |
 
-Use [configuration commands](docs/configuration.md) to validate local files, explain profiles and preview migrations without writing changes. Keep version `0.1.0` for `luregate check`. Version `1.0` is available for inspection only.
+The demo prints only Bob’s result for the broken route. It finishes with an optional staging feature, [Decoy](#optional-staging-alerts).
 
-```bash
-# Stack-agnostic repo init (omit --apply to preview changes)
-node packages/cli/dist/bin.js init ./my-api --stack generic --cursor --apply
+## Check your own project
 
-# Supabase repo init (secrets + migrationsDir; no private tables assumed by default)
-node packages/cli/dist/bin.js init ./my-app --stack supabase --apply
+From the Luregate checkout, point the CLI at a separate local repository. Replace the example path with yours.
 
-# Supabase repo init with an explicit private table + owner column pair (adds RLS config + pgTAP assertions)
-node packages/cli/dist/bin.js init ./my-app --stack supabase --table <table_name> --owner <owner_column> --apply
-
-# Check local tools, config, and available OSS scanners
-node packages/cli/dist/bin.js doctor ./my-app
-
-# Run checks (exit 0=pass, 1=fail, 2=incomplete)
-node packages/cli/dist/bin.js check ./my-app
-# Print Markdown and save all three reports from the same run
-node packages/cli/dist/bin.js check ./my-app --markdown \
-  --markdown-out report.md --sarif-out luregate.sarif --json-out report.json
-
-# Verify a deployed staging decoy service
-node packages/cli/dist/bin.js self-test --url http://127.0.0.1:4040 --secret "$LUREGATE_TEST_SECRET"
-node packages/cli/dist/bin.js exercise  --url http://127.0.0.1:4040 --secret "$LUREGATE_TEST_SECRET"
-
-# Explore, validate, and plan stack-coherent decoy personas from the 1,000-scenario catalog
-node packages/cli/dist/bin.js catalog stats
-node packages/cli/dist/bin.js catalog validate
-node packages/cli/dist/bin.js catalog plan --stack nextjs,supabase,ai-agent,mcp --max 12
-
-# Mint a self-hosted canary artifact (stores ONLY its SHA-256 hash in .luregate/canary-hashes.json)
-node packages/cli/dist/bin.js canary mint --type dotenv --url https://decoy.staging.example --out ./decoy-artifacts
+```sh
+app=../my-app
+node packages/cli/dist/bin.js init "$app"
 ```
 
-## Kits Included
+Review the proposed configuration, coding assistant instructions and GitHub workflow. The preview writes nothing. For private Supabase tables, see the [table setup example](#cli-commands) before applying. If the plan fits your project, apply it and run Gate, the pre-deployment checker.
 
-- [kits/vibe-coding/](./kits/vibe-coding/AGENTS.snippet.md) — AI assistant guardrails + [uninstall guide](./kits/vibe-coding/UNINSTALL.md)
-- [kits/github-actions/](./kits/github-actions/README.md) — SHA-pinned PR & staging workflows
-- [kits/gitlab-ci/](./kits/gitlab-ci/README.md) — GitLab CI template with SARIF artifacts & staging self-test
-- [kits/staging-docker/](./kits/staging-docker/README.md) — Read-only hardened container, kill-switch, [Nginx](./kits/staging-docker/nginx-decoy.conf) & [Traefik](./kits/staging-docker/traefik-decoy.yml) reverse-proxy configs
-- [assets/](./assets/logo.svg) & [BRAND.md](./BRAND.md) — Monochrome + Signals brand system
+```sh
+node packages/cli/dist/bin.js init "$app" --apply
+node packages/cli/dist/bin.js check "$app"
+```
+
+**Read the list of checks that ran.** A secrets scan alone tells you nothing about access to invoices. You need to declare private tables or configure test routes and identities for those checks.
+
+| Exit code | What to do |
+| --- | --- |
+| `0` Passed | Review the scope. Optional tools may have been skipped. |
+| `1` Failed | Review each finding and its evidence. Fix the cause and rerun `check`. |
+| `2` Incomplete | Resolve the configuration or execution problem and rerun before relying on the result. |
+
+Using a coding assistant? Give it the suggested fix and ask it to preserve existing tests and access rules. Review the diff and rerun the check. The [agent guide](docs/agent-guide.md) covers JSON output, staged files and removal.
+
+<a id="4-modular-levels-enable-only-what-you-need"></a>
+
+## What Gate can tell you
+
+- **Secrets** — The built-in offline scan looks for known secret patterns in supported files, including public environment variables and MCP configuration. It can miss unfamiliar formats or files outside its scope.
+- **Database access** — For a declared Supabase/PostgreSQL table, Gate inspects migration SQL for row-level security (RLS) rules on reads. A passing static check does not establish what a deployed database allows.
+- **API access** — For configured `GET` or `HEAD` routes, Gate compares HTTP status codes for the owner, another test user and an anonymous visitor. It does not inspect response bodies or test writes.
+
+External scanners and HTTP checks may use the network. See the [configuration guide](docs/configuration.md) and [coverage proposal](docs/coverage-map.md) for configuration details and planned work.
+
+## CLI commands
+
+For Supabase, specify the private table and its owner column during initial setup. This example previews the plan for an `invoices` table owned through `user_id`. Add `--apply` after reviewing it.
+
+```sh
+node packages/cli/dist/bin.js init "$app" --stack supabase --table invoices --owner user_id
+```
+
+Use configuration version `0.1.0` for `check`. Version `1.0` supports inspection only.
+
+```sh
+node packages/cli/dist/bin.js doctor "$app"
+node packages/cli/dist/bin.js check "$app" --markdown \
+  --markdown-out report.md --sarif-out luregate.sarif --json-out report.json
+```
+
+Gate can also run Gitleaks, Betterleaks, Trivy, Opengrep, Semgrep and Nuclei. See the [GitHub Actions](kits/github-actions/README.md), [GitLab CI](kits/gitlab-ci/README.md) and [Git hooks](docs/hooks.md) guides.
+
+## Optional staging alerts
+
+Decoy runs separately from Gate. It uses synthetic credentials and decoy endpoints to flag unexpected activity in staging. In the demo, ten repeated events produce one alert. An alert warrants investigation because an authorized test can also trigger it.
+
+See the [staging deployment guide](kits/staging-docker/README.md) for setup, isolation and self-tests.
+
+[Architecture](docs/architecture.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
