@@ -27,7 +27,7 @@ These milestones describe future work. Each exit test should become a reproducib
 
 - [x] Add local capability detection with per-root evidence, confidence and explicit overrides.
 - [x] Publish fixtures for Next.js with Supabase, FastAPI with PostgreSQL, Go, infrastructure-only repositories and mixed workspaces.
-- [ ] Validate configuration locally. Explain effective profiles and preview migrations.
+- [x] Validate configuration locally. Explain effective profiles and preview migrations.
 - [x] Test repeated initialization and clean removal against existing editor rules and workflows.
 - [ ] Add reversible staged-file hooks and shared guidance for AGENTS.md, CLAUDE.md and Cursor.
 - [ ] Publish onboarding timings with fixture sizes, hardware and cache conditions.

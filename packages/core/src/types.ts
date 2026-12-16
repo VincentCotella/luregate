@@ -77,6 +77,7 @@ export interface LuregateDecoyBlockConfig {
 }
 
 export interface LuregateConfig {
+  $schema?: string;
   schemaVersion: "0.1.0";
   projectName: string;
   /** Optional Supabase/PostgreSQL RLS config (not required for non-Supabase stacks) */
@@ -96,6 +97,240 @@ export interface LuregateConfig {
   scanners?: ExternalScannerConfig[];
   /** Optional runtime decoy scenario packs & stack persona configuration */
   decoy?: LuregateDecoyBlockConfig;
+}
+
+export type ConfigSchemaVersion = "0.1.0" | "1.0";
+
+export type SeverityThreshold = "critical" | "high" | "medium";
+
+export type ProgressiveModuleId =
+  | "secrets"
+  | "rls"
+  | "api-auth"
+  | "gitleaks"
+  | "betterleaks"
+  | "trivy"
+  | "opengrep"
+  | "semgrep"
+  | "nuclei"
+  | "decoy"
+  | "decoy-self-test";
+
+export type ModuleExecutionSurface = "gate-check" | "cli-self-test" | "runtime-decoy";
+
+export interface SecretsModuleConfig {
+  enabled?: boolean;
+  scanPaths?: string[];
+  ignorePaths?: string[];
+}
+
+export interface RlsModuleConfig {
+  enabled?: boolean;
+  migrationsDir?: string;
+  privateTables?: PrivateTableRule[];
+}
+
+export interface ApiAuthModuleConfig {
+  enabled?: boolean;
+  baseUrl?: string;
+  baseUrlEnv?: string;
+  aliceTokenEnv?: string;
+  bobTokenEnv?: string;
+  authHeader?: string;
+  authScheme?: string;
+  timeoutMs?: number;
+  routes?: ApiAuthRouteRule[];
+}
+
+export interface SecretScannerModuleConfig {
+  enabled?: boolean;
+  required?: boolean;
+  extraArgs?: string[];
+  timeoutMs?: number;
+}
+
+export interface SeverityScannerModuleConfig {
+  enabled?: boolean;
+  required?: boolean;
+  minSeverity?: SeverityThreshold;
+  extraArgs?: string[];
+  timeoutMs?: number;
+}
+
+export interface NucleiModuleConfig {
+  enabled?: boolean;
+  required?: boolean;
+  minSeverity?: SeverityThreshold;
+  targetUrl?: string;
+  targetUrlEnv?: string;
+  extraArgs?: string[];
+  timeoutMs?: number;
+}
+
+export interface DecoySelfTestModuleConfig {
+  enabled?: boolean;
+  urlEnv?: string;
+  secretEnv?: string;
+  expectVersion?: string;
+}
+
+export interface ProgressiveModulesConfig {
+  secrets?: SecretsModuleConfig;
+  rls?: RlsModuleConfig;
+  "api-auth"?: ApiAuthModuleConfig;
+  gitleaks?: SecretScannerModuleConfig;
+  betterleaks?: SecretScannerModuleConfig;
+  trivy?: SeverityScannerModuleConfig;
+  opengrep?: SeverityScannerModuleConfig;
+  semgrep?: SeverityScannerModuleConfig;
+  nuclei?: NucleiModuleConfig;
+  decoy?: LuregateDecoyBlockConfig;
+  "decoy-self-test"?: DecoySelfTestModuleConfig;
+}
+
+export interface ProgressiveRootConfig {
+  modules?: ProgressiveModulesConfig;
+}
+
+export interface ProgressiveProfileConfig {
+  modules: ProgressiveModuleId[];
+  network?: boolean;
+  overrides?: ProgressiveModulesConfig;
+}
+
+export interface ProgressiveLuregateConfig {
+  $schema?: string;
+  schemaVersion: "1.0";
+  projectName: string;
+  modules?: ProgressiveModulesConfig;
+  roots?: Record<string, ProgressiveRootConfig>;
+  profiles?: Record<string, ProgressiveProfileConfig>;
+}
+
+export type AnyLuregateConfig = LuregateConfig | ProgressiveLuregateConfig;
+
+export type ConfigDiagnosticSeverity = "error" | "warning";
+
+export interface ConfigDiagnostic {
+  code: string;
+  path: string;
+  message: string;
+  severity: ConfigDiagnosticSeverity;
+}
+
+export interface ConfigCommandGuarantees {
+  offline: true;
+  filesWritten: false;
+  scannersExecuted: false;
+  permissionElevation: false;
+  secretsExposed: false;
+}
+
+export interface ConfigValidationResult {
+  valid: boolean;
+  configPath: string;
+  fileMissing?: boolean;
+  schemaVersion?: ConfigSchemaVersion;
+  config?: AnyLuregateConfig;
+  errors: ConfigDiagnostic[];
+  warnings: ConfigDiagnostic[];
+  guarantees: ConfigCommandGuarantees;
+}
+
+export type ConfigLayerSource =
+  | "defaults"
+  | "project"
+  | `root:${string}`
+  | `profile:${string}`;
+
+export interface ExplainedLayerValue {
+  source: ConfigLayerSource;
+  value: unknown;
+}
+
+export interface ExplainedSetting {
+  key: string;
+  value: unknown;
+  source: ConfigLayerSource;
+  overriddenLayers: ExplainedLayerValue[];
+}
+
+export interface ModuleCapabilities {
+  filesystem: "none" | "read";
+  network: boolean;
+  subprocess: boolean;
+  envVars: string[];
+}
+
+export interface ExplainedModule {
+  id: ProgressiveModuleId;
+  executionSurface: ModuleExecutionSurface;
+  enabled: boolean;
+  configured: boolean;
+  statusReason: string;
+  capabilities: ModuleCapabilities;
+  settings: ExplainedSetting[];
+}
+
+export interface ExplainedRoot {
+  root: string;
+  profile: string | null;
+  precedenceOrder: ["defaults", "project", "root", "profile"];
+  network: {
+    requested: boolean;
+    source: ConfigLayerSource;
+    runnerBoundRequired: boolean;
+    note: string;
+  };
+  requiredCapabilities: {
+    filesystem: "none" | "read";
+    network: boolean;
+    subprocess: boolean;
+    envVars: string[];
+  };
+  activeModules: ProgressiveModuleId[];
+  modules: ExplainedModule[];
+  warnings: ConfigDiagnostic[];
+}
+
+export interface ConfigExplainResult {
+  ok: boolean;
+  configPath: string;
+  fileMissing?: boolean;
+  schemaVersion?: ConfigSchemaVersion;
+  projectName?: string;
+  precedenceOrder: ["defaults", "project", "root", "profile"];
+  availableRoots: string[];
+  availableProfiles: string[];
+  selectedRoot: string | null;
+  selectedProfile: string | null;
+  roots: ExplainedRoot[];
+  errors: ConfigDiagnostic[];
+  warnings: ConfigDiagnostic[];
+  guarantees: ConfigCommandGuarantees;
+}
+
+export interface ConfigMigrationChange {
+  kind: "version" | "move" | "transform" | "add" | "redact-remove";
+  from?: string;
+  to?: string;
+  summary: string;
+}
+
+export interface ConfigMigrationPreviewResult {
+  ok: boolean;
+  configPath: string;
+  fileMissing?: boolean;
+  status?: "preview" | "up-to-date";
+  fromVersion?: ConfigSchemaVersion;
+  toVersion?: "1.0";
+  mutated: false;
+  changes: ConfigMigrationChange[];
+  warnings: ConfigDiagnostic[];
+  errors: ConfigDiagnostic[];
+  previewConfig?: ProgressiveLuregateConfig;
+  previewJson?: string;
+  guarantees: ConfigCommandGuarantees;
 }
 
 export interface Finding {

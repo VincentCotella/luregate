@@ -35,6 +35,8 @@ The first **DELIVERY BLOCKED** result is intentional. The sample invoice app exp
 
 ## CLI Commands
 
+Use [configuration commands](docs/configuration.md) to validate local files, explain profiles and preview migrations without writing changes. Keep version `0.1.0` for `luregate check`. Version `1.0` is available for inspection only.
+
 ```bash
 # Stack-agnostic repo init (omit --apply to preview changes)
 node packages/cli/dist/bin.js init ./my-api --stack generic --cursor --apply

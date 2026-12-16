@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { redactSecretText, sanitizeJsonParseError } from "./config-redact.js";
 import type { DecoyPackName, ExternalScannerTool, LuregateConfig } from "./types.js";
 
 export const DEFAULT_CONFIG_FILENAME = "luregate.config.json";
@@ -44,12 +45,29 @@ export function loadConfig(targetDir: string, explicitConfigPath?: string): Load
   } catch (err) {
     return {
       configPath,
-      error: `Invalid JSON in ${configPath}: ${err instanceof Error ? err.message : String(err)}`,
+      error: `Invalid JSON in ${configPath}: ${sanitizeJsonParseError(err)}`,
     };
   }
 
-  if (!parsed || typeof parsed !== "object") {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return { configPath, error: "Configuration must be a JSON object." };
+  }
+
+  const rawSchemaVersion = (parsed as { schemaVersion?: unknown }).schemaVersion;
+  if (rawSchemaVersion !== undefined && rawSchemaVersion !== "0.1.0") {
+    if (rawSchemaVersion === "1.0") {
+      return {
+        configPath,
+        error:
+          'Configuration uses schemaVersion "1.0", which is not yet executed directly by the 0.1.0 check runner. Use "luregate config validate|explain|migrate" to inspect progressive configs or keep schemaVersion "0.1.0" for luregate check.',
+      };
+    }
+    return {
+      configPath,
+      error: redactSecretText(
+        `Unsupported schemaVersion "${String(rawSchemaVersion)}" (0.1.0 reader expects "0.1.0").`,
+      ),
+    };
   }
 
   const candidate = parsed as Partial<LuregateConfig>;
@@ -167,6 +185,7 @@ export function loadConfig(targetDir: string, explicitConfigPath?: string): Load
   return {
     configPath,
     config: {
+      ...(candidate.$schema !== undefined ? { $schema: candidate.$schema } : {}),
       schemaVersion: "0.1.0",
       projectName: candidate.projectName,
       migrationsDir: candidate.migrationsDir,

@@ -15,6 +15,11 @@ import type { CheckReport, Finding, LuregateConfig } from "./types.js";
 
 export * from "./types.js";
 export * from "./config.js";
+export * from "./config-redact.js";
+export * from "./config-schema.js";
+export * from "./config-validate.js";
+export * from "./config-explain.js";
+export * from "./config-migrate.js";
 export * from "./report.js";
 export * from "./sarif.js";
 export * from "./theme.js";
