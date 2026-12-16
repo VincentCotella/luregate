@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Luregate">
+  <rect width="16" height="16" rx="2" fill="#09090B"/>
+  <path fill="#FAFAFA" d="M1 1H11V4H4V12H5Q5.75 14 7 15H1Z"/>
+  <path fill="#A1A1AA" d="M12 1H15V10.5A4.5 4.5 0 1 1 11 6.03V9.09A1.5 1.5 0 1 0 12 10.5Z"/>
+</svg>

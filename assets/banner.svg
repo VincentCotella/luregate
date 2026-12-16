@@ -15,14 +15,9 @@
   <rect x="1" y="1" width="1198" height="338" rx="19" fill="none" stroke="#27272A" stroke-width="2"/>
 
   <!-- Left: Brand Mark -->
-  <g transform="translate(64, 72)">
-    <rect x="0" y="0" width="112" height="112" rx="24" fill="#141417" stroke="#27272A" stroke-width="2"/>
-    <rect x="20" y="24" width="72" height="9" rx="4.5" fill="#FAFAFA"/>
-    <rect x="26" y="39" width="11" height="48" rx="5.5" fill="#FAFAFA"/>
-    <rect x="41" y="57" width="13" height="7" rx="3.5" fill="#52525B"/>
-    <path d="M 74 39 L 74 69 C 74 81, 58 84, 52 75 C 50 71, 53 67, 58 68"
-          fill="none" stroke="#A1A1AA" stroke-width="10" stroke-linecap="round"/>
-    <circle cx="83" cy="28.5" r="4" fill="#09090B" stroke="#FAFAFA" stroke-width="2"/>
+  <g transform="translate(48 56) scale(0.375)">
+    <path fill="#FAFAFA" d="M48 52H256V107H103V277H132Q147 314 176 332H48Z"/>
+    <path fill="#A1A1AA" d="M281 52H336V236A96 96 0 1 1 256 141.34V198.25A41 41 0 1 0 281 236Z"/>
   </g>
 
   <!-- Wordmark & Tagline -->

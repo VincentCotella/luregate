@@ -6,9 +6,9 @@
 
 ## 1. The Mark
 
-The logo ([assets/logo.svg](./assets/logo.svg)) relies strictly on **black, white, and gray contrast**:
-- **The Gate (left):** Pure White (`#FAFAFA`) lintel and pillar — solid, verified, enforced in CI.
-- **The Lure (right):** Silver Gray (`#A1A1AA`) hook and hollow beacon ring — the subtle decoy path that traps automated probes without exposing business access.
+The [Luregate logo](./assets/logo.svg) pairs a white gate (`#FAFAFA`) with a silver hook (`#A1A1AA`) on carbon black (`#09090B`). The gate represents release checks. The hook represents the decoy path. Preserve the narrow gap between the two shapes.
+
+Use the [banner](./assets/banner.svg) in the README and the [favicon](./assets/favicon.svg) at 16 or 32 pixels. The favicon uses heavier strokes and tighter margins to keep both shapes legible.
 
 ## 2. Monochrome Palette
 
