@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/banner.svg" alt="Luregate — Gate what ships. Lure what probes." width="100%" />
+  <img src="./assets/banner.png" alt="Luregate — Gate what ships. Lure what probes." width="100%" />
 </p>
 
 # Luregate

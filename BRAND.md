@@ -8,7 +8,7 @@
 
 The [Luregate logo](./assets/logo.svg) pairs a white gate (`#FAFAFA`) with a silver hook (`#A1A1AA`) on carbon black (`#09090B`). The gate represents release checks. The hook represents the decoy path. Preserve the narrow gap between the two shapes.
 
-Use the [banner](./assets/banner.svg) in the README and the [favicon](./assets/favicon.svg) at 16 or 32 pixels. The favicon uses heavier strokes and tighter margins to keep both shapes legible.
+Use the [PNG banner](./assets/banner.png) in the README. Regenerate it from the [SVG source](./assets/banner.svg) with `rsvg-convert -w 2400 assets/banner.svg -o assets/banner.png`. Use the [favicon](./assets/favicon.svg) at 16 or 32 pixels. The favicon uses heavier strokes and tighter margins to keep both shapes legible.
 
 ## 2. Monochrome Palette
 
