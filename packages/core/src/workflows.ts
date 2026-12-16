@@ -1,7 +1,7 @@
-export const CHECKOUT_SHA = "11bd71901bbe5b1630ceea73d27597364c9af683"; // actions/checkout v4.2.2
-export const CHECKOUT_VERSION = "v4.2.2";
-export const SETUP_NODE_SHA = "49933ea5288caeca8642d1e84afbd3f7d6820020"; // actions/setup-node v4.4.0
-export const SETUP_NODE_VERSION = "v4.4.0";
+export const CHECKOUT_SHA = "d23441a48e516b6c34aea4fa41551a30e30af803"; // actions/checkout v6.1.0
+export const CHECKOUT_VERSION = "v6.1.0";
+export const SETUP_NODE_SHA = "249970729cb0ef3589644e2896645e5dc5ba9c38"; // actions/setup-node v6.5.0
+export const SETUP_NODE_VERSION = "v6.5.0";
 export const PINNED_RUNNER_IMAGE = "ubuntu-24.04";
 export const PINNED_NODE_VERSION = "22.24.0";
 export const PINNED_CLI_VERSION = "0.1.0";
@@ -183,6 +183,7 @@ function renderGithubSetupSteps(options: { fetchFullHistory: boolean }): string 
     `  uses: actions/setup-node@${SETUP_NODE_SHA} # ${SETUP_NODE_VERSION}`,
     "  with:",
     `    node-version: "${PINNED_NODE_VERSION}"`,
+    "    package-manager-cache: false",
   ];
 
   return `${checkoutLines.join("\n")}\n\n${setupNodeLines.join("\n")}`;
