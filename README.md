@@ -15,7 +15,8 @@ Run checks locally or in CI. Review the evidence, fix the problem yourself or wi
   <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="./assets/luregate-demo.png">
-      <img src="./assets/luregate-demo.webp" width="100%" alt="Luregate flags Bob’s access to Alice’s invoices, checks the corrected policy, then groups ten decoy replays into one alert.">
+      <source type="image/avif" srcset="./assets/luregate-demo.avif">
+      <img src="./assets/luregate-demo.png" width="100%" alt="Luregate flags Bob’s access to Alice’s invoices, checks the corrected policy, then groups ten decoy replays into one alert.">
     </picture>
   </a>
   <br>
