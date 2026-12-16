@@ -5,8 +5,10 @@ import {
   formatSarifReport,
   formatTerminalReport,
   runChecksAsync,
+  runStagedChecks,
   type CheckReport,
   type RunChecksOptions,
+  type RunStagedChecksOptions,
 } from "@luregate/core";
 
 export type CheckStdoutFormat = "terminal" | "json" | "markdown" | "sarif";
@@ -19,6 +21,7 @@ export interface CheckOutputTarget {
 
 export interface ParsedCheckArgs {
   targetDir: string;
+  staged: boolean;
   stdoutFormat: CheckStdoutFormat;
   configPath?: string;
   outputs: CheckOutputTarget[];
@@ -30,6 +33,7 @@ export type ParseCheckArgsResult =
 
 export interface RunCheckCommandDeps {
   runChecks?: (options: RunChecksOptions) => Promise<CheckReport>;
+  runStaged?: (options: RunStagedChecksOptions) => CheckReport;
   writeStdout?: (line: string) => void;
   writeStderr?: (line: string) => void;
   cwd?: string;
@@ -83,6 +87,7 @@ function readOptionValue(
 export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckArgsResult {
   let targetDir = ".";
   let hasTargetDir = false;
+  let staged = false;
   let stdoutFormat: CheckStdoutFormat = "terminal";
   let configPath: string | undefined;
   const outputs: CheckOutputTarget[] = [];
@@ -114,6 +119,10 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
     if (!positionalOnly && arg.startsWith("-")) {
       const { flag, inlineValue } = splitFlagAndInlineValue(arg);
 
+      if (flag === "--staged" && inlineValue === undefined) {
+        staged = true;
+        continue;
+      }
       if (flag === "--json" && inlineValue === undefined) {
         stdoutFormat = "json";
         continue;
@@ -161,6 +170,7 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
     ok: true,
     value: {
       targetDir,
+      staged,
       stdoutFormat,
       configPath,
       outputs,
@@ -189,6 +199,7 @@ export async function runCheckCommand(
   const writeStdout = deps.writeStdout ?? ((line: string) => console.log(line));
   const writeStderr = deps.writeStderr ?? ((line: string) => console.error(line));
   const executeChecks = deps.runChecks ?? runChecksAsync;
+  const executeStaged = deps.runStaged ?? runStagedChecks;
 
   const parsed = parseCheckArgs(args, cwd);
   if (!parsed.ok) {
@@ -199,7 +210,9 @@ export async function runCheckCommand(
   const targetDir = resolve(cwd, parsed.value.targetDir);
   const configPath = parsed.value.configPath ? resolve(cwd, parsed.value.configPath) : undefined;
 
-  const report = await executeChecks({ targetDir, configPath });
+  const report = parsed.value.staged
+    ? executeStaged({ targetDir, configPath })
+    : await executeChecks({ targetDir, configPath });
 
   const renderedCache = new Map<CheckStdoutFormat, string>();
   const getRendered = (format: CheckStdoutFormat): string => {

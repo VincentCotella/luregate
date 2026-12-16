@@ -1,0 +1,6 @@
+pre-commit:
+  commands:
+    # luregate:hook:start
+    luregate-staged:
+      run: luregate check --staged
+    # luregate:hook:end

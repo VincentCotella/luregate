@@ -17,6 +17,7 @@ import {
 } from "@luregate/core";
 import { runCheckCommand } from "./check.js";
 import { runConfigCommand } from "./config.js";
+import { runHooksCommand } from "./hooks.js";
 import { runInitCommand } from "./init.js";
 import { FULL_SCENARIO_CATALOG, getCatalogSummary } from "@luregate/catalog";
 import {
@@ -42,12 +43,16 @@ function printHelp(): void {
   console.log(`${styleAnsi("LUREGATE", "brand")} · Gate what ships. Lure what probes.
 
 Usage:
-  luregate init [dir] [--stack generic|supabase] [--table <name> --owner <column>] [--override <root>:enable|disable:<caps>|<root>:ignore] [--overrides-file <file>] [--cursor] [--no-workflow] [--json] [--apply]
+  luregate init [dir] [--stack generic|supabase] [--table <name> --owner <column>] [--override <root>:enable|disable:<caps>|<root>:ignore] [--overrides-file <file>] [--cursor] [--claude] [--hook <native|pre-commit|husky|lefthook>] [--no-workflow] [--json] [--apply]
+  luregate hooks install [dir] [--native] [--pre-commit] [--husky] [--lefthook] [--agents] [--claude] [--cursor] [--all-guidance] [--apply] [--json]
+  luregate hooks uninstall [dir] [--native] [--pre-commit] [--husky] [--lefthook] [--agents] [--claude] [--cursor] [--all-guidance] [--all-hooks] [--all] [--apply] [--json]
+  luregate hooks status [dir] [--json]
+  luregate hooks run [dir] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]
   luregate config validate [dir] [--config <path>] [--json]
   luregate config schema [--version all|0.1.0|1.0]
   luregate config explain [dir] [--config <path>] [--root <path>] [--profile <name>] [--json]
   luregate config migrate [dir] [--config <path>] [--json]
-  luregate check [dir] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]
+  luregate check [dir] [--staged] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]
   luregate doctor [dir]
   luregate self-test --url <url> [--expect-version <v>] [--secret <secret>]
   luregate exercise --url <url> [--secret <secret>]
@@ -615,6 +620,10 @@ async function main(): Promise<void> {
       process.exitCode = 2;
     }
     return;
+  }
+
+  if (command === "hooks") {
+    process.exit(await runHooksCommand(rest));
   }
 
   if (command === "config") {

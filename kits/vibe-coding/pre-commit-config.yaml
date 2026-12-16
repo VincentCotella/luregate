@@ -1,0 +1,12 @@
+repos:
+  # luregate:hook:start
+  - repo: local
+    hooks:
+      - id: luregate-staged
+        name: Luregate staged offline check
+        entry: luregate check --staged
+        language: system
+        pass_filenames: false
+        always_run: false
+        stages: [pre-commit]
+  # luregate:hook:end

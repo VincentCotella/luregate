@@ -25,9 +25,19 @@ export * from "./sarif.js";
 export * from "./theme.js";
 export * from "./workflows.js";
 export * from "./detection.js";
+export * from "./guidance.js";
+export * from "./staged.js";
+export * from "./hooks.js";
 export * from "./init.js";
 export { runRlsChecks, generatePgTapSql } from "./checks/rls.js";
-export { runSecretChecks, redactValue } from "./checks/secrets.js";
+export {
+  runSecretChecks,
+  scanSecretContent,
+  isInspectableSecretFile,
+  redactValue,
+  DEFAULT_SECRET_IGNORE_DIRS,
+  MAX_SECRET_FILE_BYTES,
+} from "./checks/secrets.js";
 export { runApiAuthChecks, type FetchLike } from "./checks/api-auth.js";
 export {
   runExternalScanners,
