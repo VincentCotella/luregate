@@ -1,0 +1,3798 @@
+{
+  "schemaVersion": "1.0.0",
+  "benchmark": "practical",
+  "generatedAt": "2026-12-16T22:05:01.291Z",
+  "ok": true,
+  "config": {
+    "repeats": 7,
+    "timeoutMsPerCommand": 60000,
+    "repeatChecks": {
+      "projects": [
+        "nextjs-supabase",
+        "fastapi-postgres",
+        "go-service",
+        "infra-only",
+        "mixed-workspace",
+        "synthetic-finding"
+      ],
+      "preparation": "luregate init --apply (untimed, verified)",
+      "command": "luregate check",
+      "environmentVariablesPassedToCli": [
+        "PATH",
+        "HOME",
+        "NO_COLOR",
+        "LANG"
+      ],
+      "pathEntriesVisibleToCli": [
+        "<install>/node_modules/.bin",
+        "<node bin dir>"
+      ]
+    },
+    "hookLatency": {
+      "trackedFiles": [
+        1000,
+        10000,
+        50000
+      ],
+      "stagedFiles": [
+        1,
+        10,
+        100
+      ],
+      "cases": [
+        "clean",
+        "finding"
+      ],
+      "preparation": "git init, tracked files committed, luregate hooks install --native --apply, git add -u (untimed, verified)",
+      "commands": {
+        "stagedCheck": "luregate check --staged",
+        "commitWithHook": "git -c gc.auto=0 commit -m <message>",
+        "commitWithoutHook": "git -c gc.auto=0 commit --no-verify -m <message>"
+      },
+      "environmentVariablesPassedToCli": [
+        "PATH",
+        "HOME",
+        "NO_COLOR",
+        "LANG",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL"
+      ],
+      "pathEntriesVisibleToCli": [
+        "<install>/node_modules/.bin",
+        "<node bin dir>",
+        "<git bin dir>"
+      ]
+    },
+    "caches": {
+      "npmCache": "fresh empty directory for the offline install (--offline); any registry need aborts the install",
+      "osPageCache": "not dropped between preparation and measurements (that needs root); everything written during setup stays in the page cache",
+      "nodeCompileCache": "not enabled by the CLI and NODE_COMPILE_CACHE is not passed, so every run compiles the CLI in-process again",
+      "gitIndex": "written by git add before the first pass of each scenario and left in place between passes; only the documented commit and reset cycle touches it",
+      "firstPass": "first measured run of a command in its project or scenario, right after preparing that copy or index; it is not a cold-disk measurement"
+    },
+    "scannersOnBenchmarkHostPath": []
+  },
+  "source": {
+    "commit": "85632a48adb0a73e242fe5ce5358810f1b7cfb00",
+    "packageSourcesClean": true
+  },
+  "environment": {
+    "node": "v26.13.1",
+    "npm": "11.20.0",
+    "git": "2.56.1",
+    "platform": "linux",
+    "arch": "x64",
+    "kernel": "7.3.6-17-omarchy",
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13700H",
+    "logicalCpus": 20,
+    "totalMemoryBytes": 16448073728,
+    "workDirFileSystem": "tmpfs"
+  },
+  "preparation": {
+    "buildMs": 332,
+    "packMs": 1415,
+    "tarballBytes": 416677,
+    "packages": [
+      {
+        "name": "@luregate/decoy",
+        "version": "0.1.0",
+        "tarball": "luregate-decoy-0.1.0.tgz",
+        "tarballBytes": 99254,
+        "unpackedBytes": 520504,
+        "files": 65
+      },
+      {
+        "name": "@luregate/core",
+        "version": "0.1.0",
+        "tarball": "luregate-core-0.1.0.tgz",
+        "tarballBytes": 213413,
+        "unpackedBytes": 1168166,
+        "files": 118
+      },
+      {
+        "name": "@luregate/catalog",
+        "version": "0.1.0",
+        "tarball": "luregate-catalog-0.1.0.tgz",
+        "tarballBytes": 56792,
+        "unpackedBytes": 348118,
+        "files": 25
+      },
+      {
+        "name": "@luregate/cli",
+        "version": "0.1.0",
+        "tarball": "luregate-cli-0.1.0.tgz",
+        "tarballBytes": 47218,
+        "unpackedBytes": 251071,
+        "files": 41
+      }
+    ],
+    "installMs": 1211
+  },
+  "installCheck": {
+    "installedOutsideCheckout": true,
+    "offline": true,
+    "npmCache": "fresh empty directory for the offline install (--offline); any registry need aborts the install",
+    "installedFiles": 250,
+    "installedBytes": 2289371,
+    "installedVersions": {
+      "catalog": "0.1.0",
+      "cli": "0.1.0",
+      "core": "0.1.0",
+      "decoy": "0.1.0"
+    }
+  },
+  "repeatChecks": {
+    "projects": [
+      {
+        "id": "nextjs-supabase",
+        "basis": "fixture",
+        "fixture": "nextjs-supabase",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "syntheticFinding": null,
+        "initApplyMs": 286.5,
+        "files": 12,
+        "bytes": 11342,
+        "samples": [
+          {
+            "repeat": 1,
+            "checkMs": 304.3,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [],
+            "findings": []
+          },
+          {
+            "repeat": 2,
+            "checkMs": 178,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [],
+            "findings": []
+          },
+          {
+            "repeat": 3,
+            "checkMs": 216.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [],
+            "findings": []
+          },
+          {
+            "repeat": 4,
+            "checkMs": 163.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [],
+            "findings": []
+          },
+          {
+            "repeat": 5,
+            "checkMs": 158.7,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [],
+            "findings": []
+          },
+          {
+            "repeat": 6,
+            "checkMs": 165.6,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [],
+            "findings": []
+          },
+          {
+            "repeat": 7,
+            "checkMs": 160.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [],
+            "findings": []
+          }
+        ],
+        "summary": {
+          "checkMs": {
+            "firstPass": 304.3,
+            "subsequent": {
+              "count": 6,
+              "median": 164.6,
+              "min": 158.7,
+              "max": 216.5,
+              "mean": 173.8
+            },
+            "all": {
+              "count": 7,
+              "median": 165.6,
+              "min": 158.7,
+              "max": 304.3,
+              "mean": 192.4
+            }
+          }
+        }
+      },
+      {
+        "id": "fastapi-postgres",
+        "basis": "fixture",
+        "fixture": "fastapi-postgres",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "syntheticFinding": null,
+        "initApplyMs": 156.2,
+        "files": 13,
+        "bytes": 10890,
+        "samples": [
+          {
+            "repeat": 1,
+            "checkMs": 170.4,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 2,
+            "checkMs": 190.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 3,
+            "checkMs": 164.7,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 4,
+            "checkMs": 186.3,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 5,
+            "checkMs": 161.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 6,
+            "checkMs": 220,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 7,
+            "checkMs": 249.8,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 12,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          }
+        ],
+        "summary": {
+          "checkMs": {
+            "firstPass": 170.4,
+            "subsequent": {
+              "count": 6,
+              "median": 188.4,
+              "min": 161.5,
+              "max": 249.8,
+              "mean": 195.5
+            },
+            "all": {
+              "count": 7,
+              "median": 186.3,
+              "min": 161.5,
+              "max": 249.8,
+              "mean": 191.9
+            }
+          }
+        }
+      },
+      {
+        "id": "go-service",
+        "basis": "fixture",
+        "fixture": "go-service",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "syntheticFinding": null,
+        "initApplyMs": 175.7,
+        "files": 10,
+        "bytes": 10435,
+        "samples": [
+          {
+            "repeat": 1,
+            "checkMs": 256.1,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 7,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 2,
+            "checkMs": 198,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 7,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 3,
+            "checkMs": 163.4,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 7,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 4,
+            "checkMs": 173,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 7,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 5,
+            "checkMs": 165.6,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 7,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 6,
+            "checkMs": 152.4,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 7,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 7,
+            "checkMs": 144.4,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 7,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          }
+        ],
+        "summary": {
+          "checkMs": {
+            "firstPass": 256.1,
+            "subsequent": {
+              "count": 6,
+              "median": 164.5,
+              "min": 144.4,
+              "max": 198,
+              "mean": 166.1
+            },
+            "all": {
+              "count": 7,
+              "median": 165.6,
+              "min": 144.4,
+              "max": 256.1,
+              "mean": 179
+            }
+          }
+        }
+      },
+      {
+        "id": "infra-only",
+        "basis": "fixture",
+        "fixture": "infra-only",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "syntheticFinding": null,
+        "initApplyMs": 205.2,
+        "files": 15,
+        "bytes": 11820,
+        "samples": [
+          {
+            "repeat": 1,
+            "checkMs": 159.1,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 2,
+            "checkMs": 312.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 3,
+            "checkMs": 284.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 4,
+            "checkMs": 180,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 5,
+            "checkMs": 180,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 6,
+            "checkMs": 148.7,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 7,
+            "checkMs": 153.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          }
+        ],
+        "summary": {
+          "checkMs": {
+            "firstPass": 159.1,
+            "subsequent": {
+              "count": 6,
+              "median": 180,
+              "min": 148.7,
+              "max": 312.5,
+              "mean": 209.9
+            },
+            "all": {
+              "count": 7,
+              "median": 180,
+              "min": 148.7,
+              "max": 312.5,
+              "mean": 202.6
+            }
+          }
+        }
+      },
+      {
+        "id": "mixed-workspace",
+        "basis": "fixture",
+        "fixture": "mixed-workspace",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "syntheticFinding": null,
+        "initApplyMs": 149.3,
+        "files": 18,
+        "bytes": 13179,
+        "samples": [
+          {
+            "repeat": 1,
+            "checkMs": 149.8,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 2,
+            "checkMs": 154,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 3,
+            "checkMs": 151.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 4,
+            "checkMs": 173.5,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 5,
+            "checkMs": 158.8,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 6,
+            "checkMs": 152.7,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          },
+          {
+            "repeat": 7,
+            "checkMs": 149.7,
+            "verdict": "pass",
+            "exitCode": 0,
+            "scannedFiles": 15,
+            "skippedScanners": [
+              "EXT-GITLEAKS-MISSING",
+              "EXT-TRIVY-MISSING"
+            ],
+            "findings": []
+          }
+        ],
+        "summary": {
+          "checkMs": {
+            "firstPass": 149.8,
+            "subsequent": {
+              "count": 6,
+              "median": 153.3,
+              "min": 149.7,
+              "max": 173.5,
+              "mean": 156.7
+            },
+            "all": {
+              "count": 7,
+              "median": 152.7,
+              "min": 149.7,
+              "max": 173.5,
+              "mean": 155.7
+            }
+          }
+        }
+      },
+      {
+        "id": "synthetic-finding",
+        "basis": "first selected fixture plus one synthetic finding",
+        "fixture": "nextjs-supabase",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "syntheticFinding": {
+          "file": "benchmark-synthetic-finding.ts",
+          "line": 1,
+          "ruleId": "SEC-02"
+        },
+        "initApplyMs": 150.9,
+        "files": 13,
+        "bytes": 11430,
+        "samples": [
+          {
+            "repeat": 1,
+            "checkMs": 135.9,
+            "verdict": "fail",
+            "exitCode": 1,
+            "scannedFiles": null,
+            "skippedScanners": [],
+            "findings": [
+              "SEC-02@benchmark-synthetic-finding.ts:1"
+            ]
+          },
+          {
+            "repeat": 2,
+            "checkMs": 143.2,
+            "verdict": "fail",
+            "exitCode": 1,
+            "scannedFiles": null,
+            "skippedScanners": [],
+            "findings": [
+              "SEC-02@benchmark-synthetic-finding.ts:1"
+            ]
+          },
+          {
+            "repeat": 3,
+            "checkMs": 142.4,
+            "verdict": "fail",
+            "exitCode": 1,
+            "scannedFiles": null,
+            "skippedScanners": [],
+            "findings": [
+              "SEC-02@benchmark-synthetic-finding.ts:1"
+            ]
+          },
+          {
+            "repeat": 4,
+            "checkMs": 173.9,
+            "verdict": "fail",
+            "exitCode": 1,
+            "scannedFiles": null,
+            "skippedScanners": [],
+            "findings": [
+              "SEC-02@benchmark-synthetic-finding.ts:1"
+            ]
+          },
+          {
+            "repeat": 5,
+            "checkMs": 140,
+            "verdict": "fail",
+            "exitCode": 1,
+            "scannedFiles": null,
+            "skippedScanners": [],
+            "findings": [
+              "SEC-02@benchmark-synthetic-finding.ts:1"
+            ]
+          },
+          {
+            "repeat": 6,
+            "checkMs": 142.7,
+            "verdict": "fail",
+            "exitCode": 1,
+            "scannedFiles": null,
+            "skippedScanners": [],
+            "findings": [
+              "SEC-02@benchmark-synthetic-finding.ts:1"
+            ]
+          },
+          {
+            "repeat": 7,
+            "checkMs": 157.9,
+            "verdict": "fail",
+            "exitCode": 1,
+            "scannedFiles": null,
+            "skippedScanners": [],
+            "findings": [
+              "SEC-02@benchmark-synthetic-finding.ts:1"
+            ]
+          }
+        ],
+        "summary": {
+          "checkMs": {
+            "firstPass": 135.9,
+            "subsequent": {
+              "count": 6,
+              "median": 142.9,
+              "min": 140,
+              "max": 173.9,
+              "mean": 150
+            },
+            "all": {
+              "count": 7,
+              "median": 142.7,
+              "min": 135.9,
+              "max": 173.9,
+              "mean": 148
+            }
+          }
+        }
+      }
+    ]
+  },
+  "hookLatency": {
+    "scenarios": [
+      {
+        "id": "1k-staged-1-clean",
+        "trackedFiles": 1000,
+        "stagedFiles": 1,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 82991,
+        "setup": {
+          "createMs": 16,
+          "commitMs": 60,
+          "hookInstallMs": 210.9,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 20
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 218.1,
+            "commitWithHookMs": 229.7,
+            "commitWithoutHookMs": 14.9,
+            "commitOverheadMs": 214.8,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 210.2,
+            "commitWithHookMs": 245.4,
+            "commitWithoutHookMs": 15.7,
+            "commitOverheadMs": 229.7,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 205.5,
+            "commitWithHookMs": 212.2,
+            "commitWithoutHookMs": 14.6,
+            "commitOverheadMs": 197.6,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 212.1,
+            "commitWithHookMs": 256.5,
+            "commitWithoutHookMs": 15.1,
+            "commitOverheadMs": 241.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 182.1,
+            "commitWithHookMs": 180.2,
+            "commitWithoutHookMs": 14.8,
+            "commitOverheadMs": 165.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 155.9,
+            "commitWithHookMs": 180.1,
+            "commitWithoutHookMs": 13.1,
+            "commitOverheadMs": 167,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 169.8,
+            "commitWithHookMs": 226.7,
+            "commitWithoutHookMs": 16.4,
+            "commitOverheadMs": 210.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 218.1,
+            "subsequent": {
+              "count": 6,
+              "median": 193.8,
+              "min": 155.9,
+              "max": 212.1,
+              "mean": 189.3
+            },
+            "all": {
+              "count": 7,
+              "median": 205.5,
+              "min": 155.9,
+              "max": 218.1,
+              "mean": 193.4
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 229.7,
+            "subsequent": {
+              "count": 6,
+              "median": 219.4,
+              "min": 180.1,
+              "max": 256.5,
+              "mean": 216.9
+            },
+            "all": {
+              "count": 7,
+              "median": 226.7,
+              "min": 180.1,
+              "max": 256.5,
+              "mean": 218.7
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 14.9,
+            "subsequent": {
+              "count": 6,
+              "median": 14.9,
+              "min": 13.1,
+              "max": 16.4,
+              "mean": 14.9
+            },
+            "all": {
+              "count": 7,
+              "median": 14.9,
+              "min": 13.1,
+              "max": 16.4,
+              "mean": 14.9
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 214.8,
+            "subsequent": {
+              "count": 6,
+              "median": 203.9,
+              "min": 165.4,
+              "max": 241.4,
+              "mean": 201.9
+            },
+            "all": {
+              "count": 7,
+              "median": 210.3,
+              "min": 165.4,
+              "max": 241.4,
+              "mean": 203.7
+            }
+          }
+        }
+      },
+      {
+        "id": "1k-staged-1-finding",
+        "trackedFiles": 1000,
+        "stagedFiles": 1,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 82991,
+        "setup": {
+          "createMs": 15,
+          "commitMs": 53,
+          "hookInstallMs": 190.6,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 20
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 194.4,
+            "commitWithHookMs": 184.6,
+            "commitWithoutHookMs": 13.2,
+            "commitOverheadMs": 171.4,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 155.4,
+            "commitWithHookMs": 172.1,
+            "commitWithoutHookMs": 13,
+            "commitOverheadMs": 159.1,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 174.8,
+            "commitWithHookMs": 167.1,
+            "commitWithoutHookMs": 13,
+            "commitOverheadMs": 154.1,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 160.7,
+            "commitWithHookMs": 168.1,
+            "commitWithoutHookMs": 13.9,
+            "commitOverheadMs": 154.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 155.2,
+            "commitWithHookMs": 162.3,
+            "commitWithoutHookMs": 12.4,
+            "commitOverheadMs": 149.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 158.8,
+            "commitWithHookMs": 168,
+            "commitWithoutHookMs": 14.4,
+            "commitOverheadMs": 153.6,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 165.7,
+            "commitWithHookMs": 180.3,
+            "commitWithoutHookMs": 12,
+            "commitOverheadMs": 168.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 194.4,
+            "subsequent": {
+              "count": 6,
+              "median": 159.8,
+              "min": 155.2,
+              "max": 174.8,
+              "mean": 161.8
+            },
+            "all": {
+              "count": 7,
+              "median": 160.7,
+              "min": 155.2,
+              "max": 194.4,
+              "mean": 166.4
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 184.6,
+            "subsequent": {
+              "count": 6,
+              "median": 168.1,
+              "min": 162.3,
+              "max": 180.3,
+              "mean": 169.7
+            },
+            "all": {
+              "count": 7,
+              "median": 168.1,
+              "min": 162.3,
+              "max": 184.6,
+              "mean": 171.8
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 13.2,
+            "subsequent": {
+              "count": 6,
+              "median": 13,
+              "min": 12,
+              "max": 14.4,
+              "mean": 13.1
+            },
+            "all": {
+              "count": 7,
+              "median": 13,
+              "min": 12,
+              "max": 14.4,
+              "mean": 13.1
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 171.4,
+            "subsequent": {
+              "count": 6,
+              "median": 154.1,
+              "min": 149.9,
+              "max": 168.3,
+              "mean": 156.5
+            },
+            "all": {
+              "count": 7,
+              "median": 154.2,
+              "min": 149.9,
+              "max": 171.4,
+              "mean": 158.7
+            }
+          }
+        }
+      },
+      {
+        "id": "1k-staged-10-clean",
+        "trackedFiles": 1000,
+        "stagedFiles": 10,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 82991,
+        "setup": {
+          "createMs": 11,
+          "commitMs": 49,
+          "hookInstallMs": 145.1,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 21
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 222.2,
+            "commitWithHookMs": 246.2,
+            "commitWithoutHookMs": 13,
+            "commitOverheadMs": 233.2,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 225.9,
+            "commitWithHookMs": 236.4,
+            "commitWithoutHookMs": 14.9,
+            "commitOverheadMs": 221.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 219.4,
+            "commitWithHookMs": 241.7,
+            "commitWithoutHookMs": 13.8,
+            "commitOverheadMs": 227.9,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 217.2,
+            "commitWithHookMs": 243.4,
+            "commitWithoutHookMs": 14.9,
+            "commitOverheadMs": 228.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 221.6,
+            "commitWithHookMs": 242.9,
+            "commitWithoutHookMs": 12.7,
+            "commitOverheadMs": 230.2,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 220.5,
+            "commitWithHookMs": 240.5,
+            "commitWithoutHookMs": 14.2,
+            "commitOverheadMs": 226.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 229.4,
+            "commitWithHookMs": 249.1,
+            "commitWithoutHookMs": 15,
+            "commitOverheadMs": 234.1,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 222.2,
+            "subsequent": {
+              "count": 6,
+              "median": 221.1,
+              "min": 217.2,
+              "max": 229.4,
+              "mean": 222.3
+            },
+            "all": {
+              "count": 7,
+              "median": 221.6,
+              "min": 217.2,
+              "max": 229.4,
+              "mean": 222.3
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 246.2,
+            "subsequent": {
+              "count": 6,
+              "median": 242.3,
+              "min": 236.4,
+              "max": 249.1,
+              "mean": 242.3
+            },
+            "all": {
+              "count": 7,
+              "median": 242.9,
+              "min": 236.4,
+              "max": 249.1,
+              "mean": 242.9
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 13,
+            "subsequent": {
+              "count": 6,
+              "median": 14.6,
+              "min": 12.7,
+              "max": 15,
+              "mean": 14.3
+            },
+            "all": {
+              "count": 7,
+              "median": 14.2,
+              "min": 12.7,
+              "max": 15,
+              "mean": 14.1
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 233.2,
+            "subsequent": {
+              "count": 6,
+              "median": 228.2,
+              "min": 221.5,
+              "max": 234.1,
+              "mean": 228.1
+            },
+            "all": {
+              "count": 7,
+              "median": 228.5,
+              "min": 221.5,
+              "max": 234.1,
+              "mean": 228.8
+            }
+          }
+        }
+      },
+      {
+        "id": "1k-staged-10-finding",
+        "trackedFiles": 1000,
+        "stagedFiles": 10,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 82991,
+        "setup": {
+          "createMs": 15,
+          "commitMs": 88,
+          "hookInstallMs": 324,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 42
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 439,
+            "commitWithHookMs": 415.7,
+            "commitWithoutHookMs": 9.5,
+            "commitOverheadMs": 406.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 322.3,
+            "commitWithHookMs": 299.2,
+            "commitWithoutHookMs": 8.8,
+            "commitOverheadMs": 290.4,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 273.9,
+            "commitWithHookMs": 292,
+            "commitWithoutHookMs": 8.8,
+            "commitOverheadMs": 283.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 273.5,
+            "commitWithHookMs": 339.1,
+            "commitWithoutHookMs": 10.8,
+            "commitOverheadMs": 328.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 408.6,
+            "commitWithHookMs": 356.2,
+            "commitWithoutHookMs": 9,
+            "commitOverheadMs": 347.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 266.2,
+            "commitWithHookMs": 261,
+            "commitWithoutHookMs": 7.7,
+            "commitOverheadMs": 253.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 273.1,
+            "commitWithHookMs": 284.6,
+            "commitWithoutHookMs": 7.3,
+            "commitOverheadMs": 277.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 439,
+            "subsequent": {
+              "count": 6,
+              "median": 273.7,
+              "min": 266.2,
+              "max": 408.6,
+              "mean": 302.9
+            },
+            "all": {
+              "count": 7,
+              "median": 273.9,
+              "min": 266.2,
+              "max": 439,
+              "mean": 322.4
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 415.7,
+            "subsequent": {
+              "count": 6,
+              "median": 295.6,
+              "min": 261,
+              "max": 356.2,
+              "mean": 305.4
+            },
+            "all": {
+              "count": 7,
+              "median": 299.2,
+              "min": 261,
+              "max": 415.7,
+              "mean": 321.1
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 9.5,
+            "subsequent": {
+              "count": 6,
+              "median": 8.8,
+              "min": 7.3,
+              "max": 10.8,
+              "mean": 8.7
+            },
+            "all": {
+              "count": 7,
+              "median": 8.8,
+              "min": 7.3,
+              "max": 10.8,
+              "mean": 8.8
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 406.2,
+            "subsequent": {
+              "count": 6,
+              "median": 286.8,
+              "min": 253.3,
+              "max": 347.2,
+              "mean": 296.6
+            },
+            "all": {
+              "count": 7,
+              "median": 290.4,
+              "min": 253.3,
+              "max": 406.2,
+              "mean": 312.3
+            }
+          }
+        }
+      },
+      {
+        "id": "1k-staged-100-clean",
+        "trackedFiles": 1000,
+        "stagedFiles": 100,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 82991,
+        "setup": {
+          "createMs": 14,
+          "commitMs": 57,
+          "hookInstallMs": 187.5,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 22
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 917.6,
+            "commitWithHookMs": 966,
+            "commitWithoutHookMs": 7.8,
+            "commitOverheadMs": 958.2,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 928,
+            "commitWithHookMs": 1097.6,
+            "commitWithoutHookMs": 7.4,
+            "commitOverheadMs": 1090.2,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 1033.4,
+            "commitWithHookMs": 967,
+            "commitWithoutHookMs": 6.7,
+            "commitOverheadMs": 960.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 927.7,
+            "commitWithHookMs": 974.9,
+            "commitWithoutHookMs": 9.4,
+            "commitOverheadMs": 965.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 1010.5,
+            "commitWithHookMs": 959.6,
+            "commitWithoutHookMs": 8.9,
+            "commitOverheadMs": 950.7,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 1157.2,
+            "commitWithHookMs": 969.4,
+            "commitWithoutHookMs": 7.8,
+            "commitOverheadMs": 961.6,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 944.6,
+            "commitWithHookMs": 1023.3,
+            "commitWithoutHookMs": 7.1,
+            "commitOverheadMs": 1016.2,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 917.6,
+            "subsequent": {
+              "count": 6,
+              "median": 977.5,
+              "min": 927.7,
+              "max": 1157.2,
+              "mean": 1000.2
+            },
+            "all": {
+              "count": 7,
+              "median": 944.6,
+              "min": 917.6,
+              "max": 1157.2,
+              "mean": 988.4
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 966,
+            "subsequent": {
+              "count": 6,
+              "median": 972.1,
+              "min": 959.6,
+              "max": 1097.6,
+              "mean": 998.6
+            },
+            "all": {
+              "count": 7,
+              "median": 969.4,
+              "min": 959.6,
+              "max": 1097.6,
+              "mean": 994
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 7.8,
+            "subsequent": {
+              "count": 6,
+              "median": 7.6,
+              "min": 6.7,
+              "max": 9.4,
+              "mean": 7.9
+            },
+            "all": {
+              "count": 7,
+              "median": 7.8,
+              "min": 6.7,
+              "max": 9.4,
+              "mean": 7.9
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 958.2,
+            "subsequent": {
+              "count": 6,
+              "median": 963.5,
+              "min": 950.7,
+              "max": 1090.2,
+              "mean": 990.8
+            },
+            "all": {
+              "count": 7,
+              "median": 961.6,
+              "min": 950.7,
+              "max": 1090.2,
+              "mean": 986.1
+            }
+          }
+        }
+      },
+      {
+        "id": "1k-staged-100-finding",
+        "trackedFiles": 1000,
+        "stagedFiles": 100,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 82991,
+        "setup": {
+          "createMs": 12,
+          "commitMs": 52,
+          "hookInstallMs": 156.7,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 21
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 1139.6,
+            "commitWithHookMs": 987.1,
+            "commitWithoutHookMs": 8.6,
+            "commitOverheadMs": 978.5,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 950.5,
+            "commitWithHookMs": 954.5,
+            "commitWithoutHookMs": 7,
+            "commitOverheadMs": 947.5,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 954.1,
+            "commitWithHookMs": 1126.3,
+            "commitWithoutHookMs": 7.7,
+            "commitOverheadMs": 1118.6,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 1017.9,
+            "commitWithHookMs": 1114.2,
+            "commitWithoutHookMs": 7.6,
+            "commitOverheadMs": 1106.6,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 942.5,
+            "commitWithHookMs": 969.4,
+            "commitWithoutHookMs": 7.1,
+            "commitOverheadMs": 962.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 952,
+            "commitWithHookMs": 950.8,
+            "commitWithoutHookMs": 8.3,
+            "commitOverheadMs": 942.5,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 1198.2,
+            "commitWithHookMs": 1259.4,
+            "commitWithoutHookMs": 9.7,
+            "commitOverheadMs": 1249.7,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 1139.6,
+            "subsequent": {
+              "count": 6,
+              "median": 953,
+              "min": 942.5,
+              "max": 1198.2,
+              "mean": 1002.5
+            },
+            "all": {
+              "count": 7,
+              "median": 954.1,
+              "min": 942.5,
+              "max": 1198.2,
+              "mean": 1022.1
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 987.1,
+            "subsequent": {
+              "count": 6,
+              "median": 1041.8,
+              "min": 950.8,
+              "max": 1259.4,
+              "mean": 1062.4
+            },
+            "all": {
+              "count": 7,
+              "median": 987.1,
+              "min": 950.8,
+              "max": 1259.4,
+              "mean": 1051.7
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 8.6,
+            "subsequent": {
+              "count": 6,
+              "median": 7.7,
+              "min": 7,
+              "max": 9.7,
+              "mean": 7.9
+            },
+            "all": {
+              "count": 7,
+              "median": 7.7,
+              "min": 7,
+              "max": 9.7,
+              "mean": 8
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 978.5,
+            "subsequent": {
+              "count": 6,
+              "median": 1034.4,
+              "min": 942.5,
+              "max": 1249.7,
+              "mean": 1054.5
+            },
+            "all": {
+              "count": 7,
+              "median": 978.5,
+              "min": 942.5,
+              "max": 1249.7,
+              "mean": 1043.7
+            }
+          }
+        }
+      },
+      {
+        "id": "10k-staged-1-clean",
+        "trackedFiles": 10000,
+        "stagedFiles": 1,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 803093,
+        "setup": {
+          "createMs": 152,
+          "commitMs": 428,
+          "hookInstallMs": 241.9,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 19
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 251.5,
+            "commitWithHookMs": 261.7,
+            "commitWithoutHookMs": 14.7,
+            "commitOverheadMs": 247,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 243.3,
+            "commitWithHookMs": 262,
+            "commitWithoutHookMs": 14.5,
+            "commitOverheadMs": 247.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 255.2,
+            "commitWithHookMs": 271.5,
+            "commitWithoutHookMs": 15.6,
+            "commitOverheadMs": 255.9,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 244.4,
+            "commitWithHookMs": 271.8,
+            "commitWithoutHookMs": 17.5,
+            "commitOverheadMs": 254.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 278.7,
+            "commitWithHookMs": 227.2,
+            "commitWithoutHookMs": 14.6,
+            "commitOverheadMs": 212.6,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 242.5,
+            "commitWithHookMs": 259.7,
+            "commitWithoutHookMs": 14.3,
+            "commitOverheadMs": 245.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 224.3,
+            "commitWithHookMs": 272.7,
+            "commitWithoutHookMs": 16.5,
+            "commitOverheadMs": 256.2,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 251.5,
+            "subsequent": {
+              "count": 6,
+              "median": 243.9,
+              "min": 224.3,
+              "max": 278.7,
+              "mean": 248.1
+            },
+            "all": {
+              "count": 7,
+              "median": 244.4,
+              "min": 224.3,
+              "max": 278.7,
+              "mean": 248.6
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 261.7,
+            "subsequent": {
+              "count": 6,
+              "median": 266.8,
+              "min": 227.2,
+              "max": 272.7,
+              "mean": 260.8
+            },
+            "all": {
+              "count": 7,
+              "median": 262,
+              "min": 227.2,
+              "max": 272.7,
+              "mean": 260.9
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 14.7,
+            "subsequent": {
+              "count": 6,
+              "median": 15.1,
+              "min": 14.3,
+              "max": 17.5,
+              "mean": 15.5
+            },
+            "all": {
+              "count": 7,
+              "median": 14.7,
+              "min": 14.3,
+              "max": 17.5,
+              "mean": 15.4
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 247,
+            "subsequent": {
+              "count": 6,
+              "median": 250.9,
+              "min": 212.6,
+              "max": 256.2,
+              "mean": 245.3
+            },
+            "all": {
+              "count": 7,
+              "median": 247.5,
+              "min": 212.6,
+              "max": 256.2,
+              "mean": 245.6
+            }
+          }
+        }
+      },
+      {
+        "id": "10k-staged-1-finding",
+        "trackedFiles": 10000,
+        "stagedFiles": 1,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 803093,
+        "setup": {
+          "createMs": 139,
+          "commitMs": 499,
+          "hookInstallMs": 211.9,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 147
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 216.5,
+            "commitWithHookMs": 257.2,
+            "commitWithoutHookMs": 13.6,
+            "commitOverheadMs": 243.6,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 347.4,
+            "commitWithHookMs": 495.7,
+            "commitWithoutHookMs": 29.7,
+            "commitOverheadMs": 466,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 429.9,
+            "commitWithHookMs": 392.5,
+            "commitWithoutHookMs": 20.7,
+            "commitOverheadMs": 371.8,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 334.9,
+            "commitWithHookMs": 347.5,
+            "commitWithoutHookMs": 19.1,
+            "commitOverheadMs": 328.4,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 323.1,
+            "commitWithHookMs": 336.3,
+            "commitWithoutHookMs": 19.5,
+            "commitOverheadMs": 316.8,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 326.2,
+            "commitWithHookMs": 364.3,
+            "commitWithoutHookMs": 19.5,
+            "commitOverheadMs": 344.8,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 324.5,
+            "commitWithHookMs": 337.5,
+            "commitWithoutHookMs": 17.3,
+            "commitOverheadMs": 320.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 216.5,
+            "subsequent": {
+              "count": 6,
+              "median": 330.5,
+              "min": 323.1,
+              "max": 429.9,
+              "mean": 347.7
+            },
+            "all": {
+              "count": 7,
+              "median": 326.2,
+              "min": 216.5,
+              "max": 429.9,
+              "mean": 328.9
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 257.2,
+            "subsequent": {
+              "count": 6,
+              "median": 355.9,
+              "min": 336.3,
+              "max": 495.7,
+              "mean": 379
+            },
+            "all": {
+              "count": 7,
+              "median": 347.5,
+              "min": 257.2,
+              "max": 495.7,
+              "mean": 361.6
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 13.6,
+            "subsequent": {
+              "count": 6,
+              "median": 19.5,
+              "min": 17.3,
+              "max": 29.7,
+              "mean": 21
+            },
+            "all": {
+              "count": 7,
+              "median": 19.5,
+              "min": 13.6,
+              "max": 29.7,
+              "mean": 19.9
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 243.6,
+            "subsequent": {
+              "count": 6,
+              "median": 336.6,
+              "min": 316.8,
+              "max": 466,
+              "mean": 358
+            },
+            "all": {
+              "count": 7,
+              "median": 328.4,
+              "min": 243.6,
+              "max": 466,
+              "mean": 341.7
+            }
+          }
+        }
+      },
+      {
+        "id": "10k-staged-10-clean",
+        "trackedFiles": 10000,
+        "stagedFiles": 10,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 803093,
+        "setup": {
+          "createMs": 173,
+          "commitMs": 550,
+          "hookInstallMs": 267.2,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 23
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 343.8,
+            "commitWithHookMs": 385.1,
+            "commitWithoutHookMs": 15.6,
+            "commitOverheadMs": 369.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 351.9,
+            "commitWithHookMs": 368,
+            "commitWithoutHookMs": 15.5,
+            "commitOverheadMs": 352.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 339,
+            "commitWithHookMs": 328.7,
+            "commitWithoutHookMs": 13.1,
+            "commitOverheadMs": 315.6,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 292,
+            "commitWithHookMs": 327.6,
+            "commitWithoutHookMs": 13.9,
+            "commitOverheadMs": 313.7,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 302.4,
+            "commitWithHookMs": 328.6,
+            "commitWithoutHookMs": 14,
+            "commitOverheadMs": 314.6,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 307.6,
+            "commitWithHookMs": 316.5,
+            "commitWithoutHookMs": 13.1,
+            "commitOverheadMs": 303.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 299.5,
+            "commitWithHookMs": 342.8,
+            "commitWithoutHookMs": 11.5,
+            "commitOverheadMs": 331.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 343.8,
+            "subsequent": {
+              "count": 6,
+              "median": 305,
+              "min": 292,
+              "max": 351.9,
+              "mean": 315.4
+            },
+            "all": {
+              "count": 7,
+              "median": 307.6,
+              "min": 292,
+              "max": 351.9,
+              "mean": 319.5
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 385.1,
+            "subsequent": {
+              "count": 6,
+              "median": 328.6,
+              "min": 316.5,
+              "max": 368,
+              "mean": 335.4
+            },
+            "all": {
+              "count": 7,
+              "median": 328.7,
+              "min": 316.5,
+              "max": 385.1,
+              "mean": 342.5
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 15.6,
+            "subsequent": {
+              "count": 6,
+              "median": 13.5,
+              "min": 11.5,
+              "max": 15.5,
+              "mean": 13.5
+            },
+            "all": {
+              "count": 7,
+              "median": 13.9,
+              "min": 11.5,
+              "max": 15.6,
+              "mean": 13.8
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 369.5,
+            "subsequent": {
+              "count": 6,
+              "median": 315.1,
+              "min": 303.4,
+              "max": 352.5,
+              "mean": 321.8
+            },
+            "all": {
+              "count": 7,
+              "median": 315.6,
+              "min": 303.4,
+              "max": 369.5,
+              "mean": 328.7
+            }
+          }
+        }
+      },
+      {
+        "id": "10k-staged-10-finding",
+        "trackedFiles": 10000,
+        "stagedFiles": 10,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 803093,
+        "setup": {
+          "createMs": 124,
+          "commitMs": 445,
+          "hookInstallMs": 209.3,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 141
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 300.2,
+            "commitWithHookMs": 356.3,
+            "commitWithoutHookMs": 14.1,
+            "commitOverheadMs": 342.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 305.9,
+            "commitWithHookMs": 320.9,
+            "commitWithoutHookMs": 14.8,
+            "commitOverheadMs": 306.1,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 304,
+            "commitWithHookMs": 321.4,
+            "commitWithoutHookMs": 13.2,
+            "commitOverheadMs": 308.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 306.1,
+            "commitWithHookMs": 321.8,
+            "commitWithoutHookMs": 15.4,
+            "commitOverheadMs": 306.4,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 311.9,
+            "commitWithHookMs": 357.7,
+            "commitWithoutHookMs": 15.8,
+            "commitOverheadMs": 341.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 315.6,
+            "commitWithHookMs": 326.3,
+            "commitWithoutHookMs": 12.9,
+            "commitOverheadMs": 313.4,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 301.1,
+            "commitWithHookMs": 325.8,
+            "commitWithoutHookMs": 12.3,
+            "commitOverheadMs": 313.5,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 300.2,
+            "subsequent": {
+              "count": 6,
+              "median": 306,
+              "min": 301.1,
+              "max": 315.6,
+              "mean": 307.4
+            },
+            "all": {
+              "count": 7,
+              "median": 305.9,
+              "min": 300.2,
+              "max": 315.6,
+              "mean": 306.4
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 356.3,
+            "subsequent": {
+              "count": 6,
+              "median": 323.8,
+              "min": 320.9,
+              "max": 357.7,
+              "mean": 329
+            },
+            "all": {
+              "count": 7,
+              "median": 325.8,
+              "min": 320.9,
+              "max": 357.7,
+              "mean": 332.9
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 14.1,
+            "subsequent": {
+              "count": 6,
+              "median": 14,
+              "min": 12.3,
+              "max": 15.8,
+              "mean": 14.1
+            },
+            "all": {
+              "count": 7,
+              "median": 14.1,
+              "min": 12.3,
+              "max": 15.8,
+              "mean": 14.1
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 342.2,
+            "subsequent": {
+              "count": 6,
+              "median": 310.8,
+              "min": 306.1,
+              "max": 341.9,
+              "mean": 314.9
+            },
+            "all": {
+              "count": 7,
+              "median": 313.4,
+              "min": 306.1,
+              "max": 342.2,
+              "mean": 318.8
+            }
+          }
+        }
+      },
+      {
+        "id": "10k-staged-100-clean",
+        "trackedFiles": 10000,
+        "stagedFiles": 100,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 803093,
+        "setup": {
+          "createMs": 123,
+          "commitMs": 467,
+          "hookInstallMs": 271.5,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 27
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 1210.1,
+            "commitWithHookMs": 1242.5,
+            "commitWithoutHookMs": 11.8,
+            "commitOverheadMs": 1230.7,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 1142.9,
+            "commitWithHookMs": 1177.8,
+            "commitWithoutHookMs": 13,
+            "commitOverheadMs": 1164.8,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 1146.9,
+            "commitWithHookMs": 1199.5,
+            "commitWithoutHookMs": 14.4,
+            "commitOverheadMs": 1185.1,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 1404.6,
+            "commitWithHookMs": 1283.6,
+            "commitWithoutHookMs": 12.1,
+            "commitOverheadMs": 1271.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 1201,
+            "commitWithHookMs": 1188.8,
+            "commitWithoutHookMs": 13.7,
+            "commitOverheadMs": 1175.1,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 1261.7,
+            "commitWithHookMs": 1180.7,
+            "commitWithoutHookMs": 11.8,
+            "commitOverheadMs": 1168.9,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 1135.3,
+            "commitWithHookMs": 1183.3,
+            "commitWithoutHookMs": 14.4,
+            "commitOverheadMs": 1168.9,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 1210.1,
+            "subsequent": {
+              "count": 6,
+              "median": 1174,
+              "min": 1135.3,
+              "max": 1404.6,
+              "mean": 1215.4
+            },
+            "all": {
+              "count": 7,
+              "median": 1201,
+              "min": 1135.3,
+              "max": 1404.6,
+              "mean": 1214.6
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 1242.5,
+            "subsequent": {
+              "count": 6,
+              "median": 1186,
+              "min": 1177.8,
+              "max": 1283.6,
+              "mean": 1202.3
+            },
+            "all": {
+              "count": 7,
+              "median": 1188.8,
+              "min": 1177.8,
+              "max": 1283.6,
+              "mean": 1208
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 11.8,
+            "subsequent": {
+              "count": 6,
+              "median": 13.3,
+              "min": 11.8,
+              "max": 14.4,
+              "mean": 13.2
+            },
+            "all": {
+              "count": 7,
+              "median": 13,
+              "min": 11.8,
+              "max": 14.4,
+              "mean": 13
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 1230.7,
+            "subsequent": {
+              "count": 6,
+              "median": 1172,
+              "min": 1164.8,
+              "max": 1271.5,
+              "mean": 1189
+            },
+            "all": {
+              "count": 7,
+              "median": 1175.1,
+              "min": 1164.8,
+              "max": 1271.5,
+              "mean": 1195
+            }
+          }
+        }
+      },
+      {
+        "id": "10k-staged-100-finding",
+        "trackedFiles": 10000,
+        "stagedFiles": 100,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 803093,
+        "setup": {
+          "createMs": 118,
+          "commitMs": 416,
+          "hookInstallMs": 196.5,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 183
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 1281.6,
+            "commitWithHookMs": 1217.9,
+            "commitWithoutHookMs": 13.6,
+            "commitOverheadMs": 1204.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 1160.8,
+            "commitWithHookMs": 1207.7,
+            "commitWithoutHookMs": 12.6,
+            "commitOverheadMs": 1195.1,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 1137.2,
+            "commitWithHookMs": 1204.2,
+            "commitWithoutHookMs": 14,
+            "commitOverheadMs": 1190.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 1133.2,
+            "commitWithHookMs": 965.5,
+            "commitWithoutHookMs": 11.6,
+            "commitOverheadMs": 953.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 910.5,
+            "commitWithHookMs": 970.2,
+            "commitWithoutHookMs": 11.5,
+            "commitOverheadMs": 958.7,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 910.5,
+            "commitWithHookMs": 960.2,
+            "commitWithoutHookMs": 10.5,
+            "commitOverheadMs": 949.7,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 930.6,
+            "commitWithHookMs": 944.7,
+            "commitWithoutHookMs": 10.8,
+            "commitOverheadMs": 933.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 1281.6,
+            "subsequent": {
+              "count": 6,
+              "median": 1031.9,
+              "min": 910.5,
+              "max": 1160.8,
+              "mean": 1030.5
+            },
+            "all": {
+              "count": 7,
+              "median": 1133.2,
+              "min": 910.5,
+              "max": 1281.6,
+              "mean": 1066.3
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 1217.9,
+            "subsequent": {
+              "count": 6,
+              "median": 967.9,
+              "min": 944.7,
+              "max": 1207.7,
+              "mean": 1042.1
+            },
+            "all": {
+              "count": 7,
+              "median": 970.2,
+              "min": 944.7,
+              "max": 1217.9,
+              "mean": 1067.2
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 13.6,
+            "subsequent": {
+              "count": 6,
+              "median": 11.6,
+              "min": 10.5,
+              "max": 14,
+              "mean": 11.8
+            },
+            "all": {
+              "count": 7,
+              "median": 11.6,
+              "min": 10.5,
+              "max": 14,
+              "mean": 12.1
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 1204.3,
+            "subsequent": {
+              "count": 6,
+              "median": 956.3,
+              "min": 933.9,
+              "max": 1195.1,
+              "mean": 1030.3
+            },
+            "all": {
+              "count": 7,
+              "median": 958.7,
+              "min": 933.9,
+              "max": 1204.3,
+              "mean": 1055.1
+            }
+          }
+        }
+      },
+      {
+        "id": "50k-staged-1-clean",
+        "trackedFiles": 50000,
+        "stagedFiles": 1,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 4003093,
+        "setup": {
+          "createMs": 448,
+          "commitMs": 1404,
+          "hookInstallMs": 155.2,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 62
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 173.6,
+            "commitWithHookMs": 243.3,
+            "commitWithoutHookMs": 24.3,
+            "commitOverheadMs": 219,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 169.2,
+            "commitWithHookMs": 209.4,
+            "commitWithoutHookMs": 22.7,
+            "commitOverheadMs": 186.7,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 208.9,
+            "commitWithHookMs": 212.3,
+            "commitWithoutHookMs": 23,
+            "commitOverheadMs": 189.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 165.4,
+            "commitWithHookMs": 214.5,
+            "commitWithoutHookMs": 24.4,
+            "commitOverheadMs": 190.1,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 168.8,
+            "commitWithHookMs": 215.6,
+            "commitWithoutHookMs": 22.6,
+            "commitOverheadMs": 193,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 173.6,
+            "commitWithHookMs": 230.8,
+            "commitWithoutHookMs": 28.7,
+            "commitOverheadMs": 202.1,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 182.2,
+            "commitWithHookMs": 340,
+            "commitWithoutHookMs": 34.5,
+            "commitOverheadMs": 305.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 1
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 173.6,
+            "subsequent": {
+              "count": 6,
+              "median": 171.4,
+              "min": 165.4,
+              "max": 208.9,
+              "mean": 178
+            },
+            "all": {
+              "count": 7,
+              "median": 173.6,
+              "min": 165.4,
+              "max": 208.9,
+              "mean": 177.4
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 243.3,
+            "subsequent": {
+              "count": 6,
+              "median": 215.1,
+              "min": 209.4,
+              "max": 340,
+              "mean": 237.1
+            },
+            "all": {
+              "count": 7,
+              "median": 215.6,
+              "min": 209.4,
+              "max": 340,
+              "mean": 238
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 24.3,
+            "subsequent": {
+              "count": 6,
+              "median": 23.7,
+              "min": 22.6,
+              "max": 34.5,
+              "mean": 26
+            },
+            "all": {
+              "count": 7,
+              "median": 24.3,
+              "min": 22.6,
+              "max": 34.5,
+              "mean": 25.7
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 219,
+            "subsequent": {
+              "count": 6,
+              "median": 191.6,
+              "min": 186.7,
+              "max": 305.5,
+              "mean": 211.1
+            },
+            "all": {
+              "count": 7,
+              "median": 193,
+              "min": 186.7,
+              "max": 305.5,
+              "mean": 212.2
+            }
+          }
+        }
+      },
+      {
+        "id": "50k-staged-1-finding",
+        "trackedFiles": 50000,
+        "stagedFiles": 1,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 4003093,
+        "setup": {
+          "createMs": 592,
+          "commitMs": 1903,
+          "hookInstallMs": 179.8,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 65
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 200.4,
+            "commitWithHookMs": 271,
+            "commitWithoutHookMs": 33,
+            "commitOverheadMs": 238,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 214.4,
+            "commitWithHookMs": 230.2,
+            "commitWithoutHookMs": 26.7,
+            "commitOverheadMs": 203.5,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 170.8,
+            "commitWithHookMs": 218.2,
+            "commitWithoutHookMs": 30,
+            "commitOverheadMs": 188.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 173.5,
+            "commitWithHookMs": 217.3,
+            "commitWithoutHookMs": 26.4,
+            "commitOverheadMs": 190.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 170.8,
+            "commitWithHookMs": 209.1,
+            "commitWithoutHookMs": 28.6,
+            "commitOverheadMs": 180.5,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 183.6,
+            "commitWithHookMs": 209.1,
+            "commitWithoutHookMs": 28.8,
+            "commitOverheadMs": 180.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 172.2,
+            "commitWithHookMs": 213.4,
+            "commitWithoutHookMs": 24.8,
+            "commitOverheadMs": 188.6,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 200.4,
+            "subsequent": {
+              "count": 6,
+              "median": 172.8,
+              "min": 170.8,
+              "max": 214.4,
+              "mean": 180.9
+            },
+            "all": {
+              "count": 7,
+              "median": 173.5,
+              "min": 170.8,
+              "max": 214.4,
+              "mean": 183.7
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 271,
+            "subsequent": {
+              "count": 6,
+              "median": 215.4,
+              "min": 209.1,
+              "max": 230.2,
+              "mean": 216.2
+            },
+            "all": {
+              "count": 7,
+              "median": 217.3,
+              "min": 209.1,
+              "max": 271,
+              "mean": 224
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 33,
+            "subsequent": {
+              "count": 6,
+              "median": 27.6,
+              "min": 24.8,
+              "max": 30,
+              "mean": 27.6
+            },
+            "all": {
+              "count": 7,
+              "median": 28.6,
+              "min": 24.8,
+              "max": 33,
+              "mean": 28.3
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 238,
+            "subsequent": {
+              "count": 6,
+              "median": 188.4,
+              "min": 180.3,
+              "max": 203.5,
+              "mean": 188.7
+            },
+            "all": {
+              "count": 7,
+              "median": 188.6,
+              "min": 180.3,
+              "max": 238,
+              "mean": 195.7
+            }
+          }
+        }
+      },
+      {
+        "id": "50k-staged-10-clean",
+        "trackedFiles": 50000,
+        "stagedFiles": 10,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 4003093,
+        "setup": {
+          "createMs": 595,
+          "commitMs": 1476,
+          "hookInstallMs": 229.3,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 70
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 280.5,
+            "commitWithHookMs": 345.5,
+            "commitWithoutHookMs": 23.2,
+            "commitOverheadMs": 322.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 269.9,
+            "commitWithHookMs": 307.8,
+            "commitWithoutHookMs": 19.5,
+            "commitOverheadMs": 288.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 240.9,
+            "commitWithHookMs": 315.2,
+            "commitWithoutHookMs": 28,
+            "commitOverheadMs": 287.2,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 253,
+            "commitWithHookMs": 303.6,
+            "commitWithoutHookMs": 26.1,
+            "commitOverheadMs": 277.5,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 256.7,
+            "commitWithHookMs": 300.4,
+            "commitWithoutHookMs": 30,
+            "commitOverheadMs": 270.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 245.4,
+            "commitWithHookMs": 302.3,
+            "commitWithoutHookMs": 27.6,
+            "commitOverheadMs": 274.7,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 343.7,
+            "commitWithHookMs": 388.9,
+            "commitWithoutHookMs": 39.6,
+            "commitOverheadMs": 349.3,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 10
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 280.5,
+            "subsequent": {
+              "count": 6,
+              "median": 254.8,
+              "min": 240.9,
+              "max": 343.7,
+              "mean": 268.3
+            },
+            "all": {
+              "count": 7,
+              "median": 256.7,
+              "min": 240.9,
+              "max": 343.7,
+              "mean": 270
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 345.5,
+            "subsequent": {
+              "count": 6,
+              "median": 305.7,
+              "min": 300.4,
+              "max": 388.9,
+              "mean": 319.7
+            },
+            "all": {
+              "count": 7,
+              "median": 307.8,
+              "min": 300.4,
+              "max": 388.9,
+              "mean": 323.4
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 23.2,
+            "subsequent": {
+              "count": 6,
+              "median": 27.8,
+              "min": 19.5,
+              "max": 39.6,
+              "mean": 28.5
+            },
+            "all": {
+              "count": 7,
+              "median": 27.6,
+              "min": 19.5,
+              "max": 39.6,
+              "mean": 27.7
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 322.3,
+            "subsequent": {
+              "count": 6,
+              "median": 282.4,
+              "min": 270.4,
+              "max": 349.3,
+              "mean": 291.2
+            },
+            "all": {
+              "count": 7,
+              "median": 287.2,
+              "min": 270.4,
+              "max": 349.3,
+              "mean": 295.7
+            }
+          }
+        }
+      },
+      {
+        "id": "50k-staged-10-finding",
+        "trackedFiles": 50000,
+        "stagedFiles": 10,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 4003093,
+        "setup": {
+          "createMs": 349,
+          "commitMs": 1526,
+          "hookInstallMs": 191.4,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 53
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 305.6,
+            "commitWithHookMs": 499.5,
+            "commitWithoutHookMs": 28.5,
+            "commitOverheadMs": 471,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 271.5,
+            "commitWithHookMs": 363.9,
+            "commitWithoutHookMs": 29.5,
+            "commitOverheadMs": 334.4,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 309.3,
+            "commitWithHookMs": 314.7,
+            "commitWithoutHookMs": 24.4,
+            "commitOverheadMs": 290.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 483.9,
+            "commitWithHookMs": 435.1,
+            "commitWithoutHookMs": 38.9,
+            "commitOverheadMs": 396.2,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 280.6,
+            "commitWithHookMs": 269.9,
+            "commitWithoutHookMs": 26,
+            "commitOverheadMs": 243.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 261.4,
+            "commitWithHookMs": 345.8,
+            "commitWithoutHookMs": 35.9,
+            "commitOverheadMs": 309.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 257.8,
+            "commitWithHookMs": 265.7,
+            "commitWithoutHookMs": 23,
+            "commitOverheadMs": 242.7,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 305.6,
+            "subsequent": {
+              "count": 6,
+              "median": 276.1,
+              "min": 257.8,
+              "max": 483.9,
+              "mean": 310.8
+            },
+            "all": {
+              "count": 7,
+              "median": 280.6,
+              "min": 257.8,
+              "max": 483.9,
+              "mean": 310
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 499.5,
+            "subsequent": {
+              "count": 6,
+              "median": 330.3,
+              "min": 265.7,
+              "max": 435.1,
+              "mean": 332.5
+            },
+            "all": {
+              "count": 7,
+              "median": 345.8,
+              "min": 265.7,
+              "max": 499.5,
+              "mean": 356.4
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 28.5,
+            "subsequent": {
+              "count": 6,
+              "median": 27.8,
+              "min": 23,
+              "max": 38.9,
+              "mean": 29.6
+            },
+            "all": {
+              "count": 7,
+              "median": 28.5,
+              "min": 23,
+              "max": 38.9,
+              "mean": 29.5
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 471,
+            "subsequent": {
+              "count": 6,
+              "median": 300.1,
+              "min": 242.7,
+              "max": 396.2,
+              "mean": 302.9
+            },
+            "all": {
+              "count": 7,
+              "median": 309.9,
+              "min": 242.7,
+              "max": 471,
+              "mean": 326.9
+            }
+          }
+        }
+      },
+      {
+        "id": "50k-staged-100-clean",
+        "trackedFiles": 50000,
+        "stagedFiles": 100,
+        "case": "clean",
+        "expectedVerdict": "pass",
+        "expectedExitCode": 0,
+        "indexBytes": 4003093,
+        "setup": {
+          "createMs": 403,
+          "commitMs": 1237,
+          "hookInstallMs": 221.8,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 63
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 919,
+            "commitWithHookMs": 1154.5,
+            "commitWithoutHookMs": 21.1,
+            "commitOverheadMs": 1133.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 914.2,
+            "commitWithHookMs": 1059.9,
+            "commitWithoutHookMs": 30.5,
+            "commitOverheadMs": 1029.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 919.2,
+            "commitWithHookMs": 994.1,
+            "commitWithoutHookMs": 20.7,
+            "commitOverheadMs": 973.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 922.4,
+            "commitWithHookMs": 1011.4,
+            "commitWithoutHookMs": 21.2,
+            "commitOverheadMs": 990.2,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 906.8,
+            "commitWithHookMs": 989.2,
+            "commitWithoutHookMs": 20.8,
+            "commitOverheadMs": 968.4,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 902.2,
+            "commitWithHookMs": 1035.4,
+            "commitWithoutHookMs": 22.8,
+            "commitOverheadMs": 1012.6,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 921.2,
+            "commitWithHookMs": 1068.9,
+            "commitWithoutHookMs": 22.8,
+            "commitOverheadMs": 1046.1,
+            "verdict": "pass",
+            "hookVerdict": "pass",
+            "headUnchanged": false,
+            "scannedStagedFiles": 100
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 919,
+            "subsequent": {
+              "count": 6,
+              "median": 916.7,
+              "min": 902.2,
+              "max": 922.4,
+              "mean": 914.3
+            },
+            "all": {
+              "count": 7,
+              "median": 919,
+              "min": 902.2,
+              "max": 922.4,
+              "mean": 915
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 1154.5,
+            "subsequent": {
+              "count": 6,
+              "median": 1023.4,
+              "min": 989.2,
+              "max": 1068.9,
+              "mean": 1026.5
+            },
+            "all": {
+              "count": 7,
+              "median": 1035.4,
+              "min": 989.2,
+              "max": 1154.5,
+              "mean": 1044.8
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 21.1,
+            "subsequent": {
+              "count": 6,
+              "median": 22,
+              "min": 20.7,
+              "max": 30.5,
+              "mean": 23.1
+            },
+            "all": {
+              "count": 7,
+              "median": 21.2,
+              "min": 20.7,
+              "max": 30.5,
+              "mean": 22.8
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 1133.4,
+            "subsequent": {
+              "count": 6,
+              "median": 1001.4,
+              "min": 968.4,
+              "max": 1046.1,
+              "mean": 1003.4
+            },
+            "all": {
+              "count": 7,
+              "median": 1012.6,
+              "min": 968.4,
+              "max": 1133.4,
+              "mean": 1021.9
+            }
+          }
+        }
+      },
+      {
+        "id": "50k-staged-100-finding",
+        "trackedFiles": 50000,
+        "stagedFiles": 100,
+        "case": "finding",
+        "expectedVerdict": "fail",
+        "expectedExitCode": 1,
+        "indexBytes": 4003093,
+        "setup": {
+          "createMs": 447,
+          "commitMs": 1344,
+          "hookInstallMs": 146.8,
+          "hookPath": ".git/hooks/pre-commit",
+          "stageMs": 56
+        },
+        "samples": [
+          {
+            "repeat": 1,
+            "stagedCheckMs": 924.4,
+            "commitWithHookMs": 1088.3,
+            "commitWithoutHookMs": 23.4,
+            "commitOverheadMs": 1064.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 2,
+            "stagedCheckMs": 914.4,
+            "commitWithHookMs": 942,
+            "commitWithoutHookMs": 26.9,
+            "commitOverheadMs": 915.1,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 3,
+            "stagedCheckMs": 915.5,
+            "commitWithHookMs": 948.3,
+            "commitWithoutHookMs": 26,
+            "commitOverheadMs": 922.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 4,
+            "stagedCheckMs": 903.9,
+            "commitWithHookMs": 942.4,
+            "commitWithoutHookMs": 24.1,
+            "commitOverheadMs": 918.3,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 5,
+            "stagedCheckMs": 949.9,
+            "commitWithHookMs": 1000.4,
+            "commitWithoutHookMs": 27.6,
+            "commitOverheadMs": 972.8,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 6,
+            "stagedCheckMs": 929.4,
+            "commitWithHookMs": 925.7,
+            "commitWithoutHookMs": 24.9,
+            "commitOverheadMs": 900.8,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          },
+          {
+            "repeat": 7,
+            "stagedCheckMs": 917.4,
+            "commitWithHookMs": 962.5,
+            "commitWithoutHookMs": 26.6,
+            "commitOverheadMs": 935.9,
+            "verdict": "fail",
+            "hookVerdict": "fail",
+            "headUnchanged": true,
+            "scannedStagedFiles": null
+          }
+        ],
+        "summary": {
+          "stagedCheckMs": {
+            "firstPass": 924.4,
+            "subsequent": {
+              "count": 6,
+              "median": 916.5,
+              "min": 903.9,
+              "max": 949.9,
+              "mean": 921.8
+            },
+            "all": {
+              "count": 7,
+              "median": 917.4,
+              "min": 903.9,
+              "max": 949.9,
+              "mean": 922.1
+            }
+          },
+          "commitWithHookMs": {
+            "firstPass": 1088.3,
+            "subsequent": {
+              "count": 6,
+              "median": 945.3,
+              "min": 925.7,
+              "max": 1000.4,
+              "mean": 953.5
+            },
+            "all": {
+              "count": 7,
+              "median": 948.3,
+              "min": 925.7,
+              "max": 1088.3,
+              "mean": 972.8
+            }
+          },
+          "commitWithoutHookMs": {
+            "firstPass": 23.4,
+            "subsequent": {
+              "count": 6,
+              "median": 26.3,
+              "min": 24.1,
+              "max": 27.6,
+              "mean": 26
+            },
+            "all": {
+              "count": 7,
+              "median": 26,
+              "min": 23.4,
+              "max": 27.6,
+              "mean": 25.6
+            }
+          },
+          "commitOverheadMs": {
+            "firstPass": 1064.9,
+            "subsequent": {
+              "count": 6,
+              "median": 920.3,
+              "min": 900.8,
+              "max": 972.8,
+              "mean": 927.5
+            },
+            "all": {
+              "count": 7,
+              "median": 922.3,
+              "min": 900.8,
+              "max": 1064.9,
+              "mean": 947.2
+            }
+          }
+        }
+      }
+    ]
+  },
+  "failures": []
+}

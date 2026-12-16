@@ -19,7 +19,7 @@ import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
-const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "..");
+export const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "..");
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 const PACKAGES = ["decoy", "core", "catalog", "cli"];
 const STEPS = ["initPreview", "initApply", "check"];
@@ -31,7 +31,7 @@ const STEP_COMMANDS = {
 // Clean fixtures own no Luregate files, so the first minute must add exactly these three.
 export const ONBOARDING_CREATED_FILES = [".github/workflows/luregate.yml", "AGENTS.md", "luregate.config.json"];
 const OPTIONAL_SCANNERS = ["gitleaks", "betterleaks", "trivy", "opengrep", "semgrep", "nuclei"];
-const NPM_ENV = {
+export const NPM_ENV = {
   npm_config_update_notifier: "false",
   npm_config_color: "false",
   npm_config_fund: "false",
@@ -98,7 +98,7 @@ function elapsedMs(started) {
   return Number(process.hrtime.bigint() - started) / 1e6;
 }
 
-function run(command, args, { cwd, env, timeoutMs }) {
+export function run(command, args, { cwd, env, timeoutMs }) {
   const started = process.hrtime.bigint();
   const res = spawnSync(command, args, {
     cwd,
@@ -146,7 +146,7 @@ export function diffTrees(before, after) {
   return { added, removed, modified };
 }
 
-function measureTree(root) {
+export function measureTree(root) {
   let files = 0;
   let bytes = 0;
   const walk = (dir) => {
@@ -164,7 +164,7 @@ function measureTree(root) {
   return { files, bytes };
 }
 
-function stripAnsi(text) {
+export function stripAnsi(text) {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
@@ -239,7 +239,7 @@ export function fileSystemForPath(path, mountsText) {
   return best?.fstype ?? null;
 }
 
-function describeFileSystem(path) {
+export function describeFileSystem(path) {
   if (platform() !== "linux") return null;
   try {
     return fileSystemForPath(path, readFileSync("/proc/mounts", "utf8"));
@@ -248,7 +248,7 @@ function describeFileSystem(path) {
   }
 }
 
-function loadFixtures(fixturesDir, only) {
+export function loadFixtures(fixturesDir, only) {
   const manifestPath = join(fixturesDir, "expectations.json");
   if (!existsSync(manifestPath)) {
     throw new Error(`Fixture manifest not found: ${relative(process.cwd(), manifestPath)}`);
@@ -275,11 +275,11 @@ function loadFixtures(fixturesDir, only) {
   return fixtures;
 }
 
-function scannersOnHostPath() {
+export function scannersOnHostPath() {
   return OPTIONAL_SCANNERS.filter((tool) => spawnSync(tool, ["--version"], { encoding: "utf8", timeout: 10_000 }).status === 0);
 }
 
-function describeSource() {
+export function describeSource() {
   const git = (args) => spawnSync("git", args, { cwd: REPO_ROOT, encoding: "utf8" });
   const commit = git(["rev-parse", "HEAD"]);
   if (commit.status !== 0) return { commit: null, packageSourcesClean: null };
@@ -287,7 +287,7 @@ function describeSource() {
   return { commit: commit.stdout.trim(), packageSourcesClean: status.status === 0 && status.stdout.trim() === "" };
 }
 
-function buildRepo(env) {
+export function buildRepo(env) {
   if (!existsSync(join(REPO_ROOT, "node_modules", "typescript", "package.json"))) {
     throw new Error('TypeScript is not installed in the checkout. Run "npm ci --ignore-scripts" first (preparation only, never part of the measured flow).');
   }
@@ -298,7 +298,7 @@ function buildRepo(env) {
   return res.ms;
 }
 
-function packPackages(packsDir, env) {
+export function packPackages(packsDir, env) {
   for (const name of PACKAGES) {
     if (!existsSync(join(REPO_ROOT, "packages", name, "dist"))) {
       throw new Error(`"${name}" has no dist/ output. Build first or drop --skip-build.`);
@@ -327,7 +327,7 @@ function packPackages(packsDir, env) {
   return { ms: res.ms, packages, tarballBytes: packages.reduce((sum, p) => sum + p.tarballBytes, 0) };
 }
 
-function installCli(packsDir, installDir, cacheDir, env) {
+export function installCli(packsDir, installDir, cacheDir, env) {
   writeFileSync(
     join(installDir, "package.json"),
     `${JSON.stringify({ name: "luregate-onboarding-benchmark", private: true }, null, 2)}\n`,
@@ -369,7 +369,7 @@ function installCli(packsDir, installDir, cacheDir, env) {
   return { ms: res.ms, bin, versions, ...measureTree(join(installDir, "node_modules")) };
 }
 
-function controlledEnvironment(installDir, homeDir) {
+export function controlledEnvironment(installDir, homeDir) {
   return {
     PATH: `${join(installDir, "node_modules", ".bin")}${delimiter}${dirname(process.execPath)}`,
     HOME: homeDir,
@@ -390,7 +390,7 @@ function summarizeFixture(samples) {
   return summary;
 }
 
-function describeExit(res) {
+export function describeExit(res) {
   const lastLine = (res.stderr.trim() || res.stdout.trim()).split("\n").at(-1) ?? "";
   return `Exited with ${res.status ?? "no status"}${res.signal ? ` (${res.signal})` : ""}: ${lastLine}`;
 }
