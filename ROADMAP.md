@@ -2,17 +2,17 @@
 
 **Proposed delivery order** · [Architecture and contracts](docs/architecture.md) · [Current capabilities](README.md) · [Security coverage map](docs/coverage-map.md)
 
-These milestones describe future work. Each exit test should become a reproducible repository test or release check. Estimates assume one experienced full-time maintainer and exclude external audits and ongoing integration maintenance.
+Each milestone has an exit test that should be reproducible in the repository or during release verification.
 
-| Milestone | Estimate | Exit test |
-| --- | --- | --- |
-| 0 · Reliable results | 1–2 weeks | Missing or invalid results never count as successful checks |
-| 1 · First minute | 2–3 weeks | Installed CLI completes a useful offline check in under 60 seconds on reference repositories |
-| 2 · Adapter contracts | 3–4 weeks | A new built-in check requires no orchestration changes |
-| 3 · Portable CI | 2–3 weeks | GitHub, GitLab and Bitbucket produce equivalent findings and verdicts on the same fixtures |
-| 4 · Runtime operations | 4–6 weeks | Single-host and shared-state deployments pass isolation, concurrency and recovery tests |
-| 5 · Release verification | 3–4 weeks | A deployment can show both pre-release results and verified runtime coverage |
-| 6 · Community extensions | After contract stabilization | An independent adapter passes a published compatibility suite |
+| Milestone | Exit test |
+| --- | --- |
+| 0 · Reliable results | Missing or invalid results never count as successful checks |
+| 1 · First minute | Installed CLI completes a useful offline check in under 60 seconds on reference repositories |
+| 2 · Adapter contracts | A new built-in check requires no orchestration changes |
+| 3 · Portable CI | GitHub, GitLab and Bitbucket produce equivalent findings and verdicts on the same fixtures |
+| 4 · Runtime operations | Single-host and shared-state deployments pass isolation, concurrency and recovery tests |
+| 5 · Release verification | A deployment can show both pre-release results and verified runtime coverage |
+| 6 · Community extensions | An independent adapter passes a published compatibility suite |
 
 ## Agent compatibility across milestones
 
