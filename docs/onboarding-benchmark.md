@@ -4,6 +4,8 @@
 
 `scripts/benchmark-onboarding.mjs` measures the [roadmap](../ROADMAP.md) exit test for milestone 1: *an installed CLI completes a useful offline check in under 60 seconds on reference repositories*. It installs the CLI from local packages into a temporary prefix outside the checkout, without publication or network, then times `luregate init`, `luregate init --apply` and `luregate check` on fresh copies of the five fixture repositories, verifying at every step that the verdict is real and that a check actually executed.
 
+The companion [practical benchmark](practical-benchmark.md) reuses this script's preparation to measure repeated `luregate check` runs and staged-file hook latency across repository sizes. The first-minute results below are kept as recorded.
+
 ## Result of the recorded run
 
 **All 35 runs passed.** The three commands took **0.48–0.93 seconds** per project, below the 60-second budget.

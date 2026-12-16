@@ -47,7 +47,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 
 ## Practical benchmarks
 
-- [ ] **Milestone 1** — Extend the offline onboarding benchmark to measure repeat checks and staged-file hook latency across repository sizes. Report cold and warm runs separately and verify the expected verdict before counting a run as successful.
+- [x] **Milestone 1** — Extend the [offline onboarding benchmark](docs/practical-benchmark.md) to measure repeat checks and staged-file hook latency across repository sizes. Report cold and warm runs separately and verify the expected verdict before counting a run as successful.
 - [ ] **Milestone 2** — Compare the same fix-and-recheck tasks with Luregate and with the same scanners run directly. Measure completion rate, time to a verified fix, commands, retries and human interventions. Report developer and agent trials separately, recording agent model, prompt and token use.
 - [ ] **Milestone 2** — Use labeled clean and seeded fixtures to publish false positives, missed findings and duplicate reports per check. Report incomplete runs separately.
 - [ ] **Milestone 5** — Publish scripts, sanitized raw results, environment, versions, sample counts, median and p95 timings. Compare releases against a pinned baseline and flag regressions against published budgets.
