@@ -18,7 +18,7 @@ Each milestone has an exit test that should be reproducible in the repository or
 
 Coding agents (including vibe coding workflows) should be able to complete 100% of documented local development workflows through the CLI without a TTY, a hosted account or an MCP server. Track coverage by workflow and reference fixture. Count a workflow as supported only when its end-to-end test passes.
 
-- [ ] **Milestone 1** — Publish a short agent guide and test discovery, initialization, configuration validation, offline checks, fixing a sample finding, rechecking and clean removal from a fresh checkout. Preserve user edits and require explicit opt-in for writes.
+- [x] **Milestone 1** — Publish a short [agent guide](docs/agent-guide.md) and test discovery, initialization, configuration validation, offline checks, fixing a sample finding, rechecking and clean removal from a fresh checkout. Preserve user edits and require explicit opt-in for writes.
 - [ ] **Milestone 2** — Document stable exit codes and versioned, redacted JSON for each step. Include compact diagnostics with file locations and remediation guidance where applicable. Test that agents can distinguish a clean run, findings, skipped checks and execution failures without parsing prose.
 - [ ] **Milestone 5** — Gate releases on the full workflow matrix with stdin closed. Publish coverage and track elapsed time and output size to keep agent feedback fast and concise. Add a test for each new local workflow.
 
