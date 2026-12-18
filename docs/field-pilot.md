@@ -35,7 +35,7 @@ Record the first answer and any later correction separately. Stop at the first c
 
 ## Review findings and verified fixes
 
-Ask the maintainer to classify each failing finding and say whether it would block deployment. Keep unresolved results separate. Record setup problems separately from false alarms. An absence of findings on a real repository cannot establish how many issues Gate missed. Measure those on labeled examples.
+Ask the maintainer to classify each failing finding and say whether it would block deployment. Keep unresolved results separate. Record setup problems separately from false alarms. An absence of findings on a real repository cannot establish how many issues Gate missed. Measure those on [labeled examples](accuracy.md).
 
 Where possible, use a pair of comparable tasks with independent starting states. Keep task complexity, available tools, verification tests and time limit comparable. Alternate which condition goes first across sessions. Give the baseline no Gate output or generated guidance. Separate solo and agent-assisted trials. Record the model, Gate guidance used, retries and human interventions. If the participant already saw the answer or there is no matched task, record the observation without a timing comparison.
 

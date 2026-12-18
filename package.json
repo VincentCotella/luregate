@@ -16,7 +16,7 @@
     "typecheck": "tsc -b --noEmit",
     "generate:workflows": "npm run build && node scripts/generate-workflows.mjs",
     "check:workflows": "npm run build && node scripts/generate-workflows.mjs --check",
-    "test": "npm run build && node --test fixtures/fixtures.test.mjs examples/demo-invoices/verify-evidence.test.mjs packages/core/dist/**/*.test.js packages/decoy/dist/**/*.test.js packages/catalog/dist/**/*.test.js packages/cli/dist/**/*.test.js",
+    "test": "npm run build && node --test fixtures/fixtures.test.mjs examples/demo-invoices/verify-evidence.test.mjs scripts/accuracy/cases.test.mjs scripts/benchmark-accuracy.test.mjs packages/core/dist/**/*.test.js packages/decoy/dist/**/*.test.js packages/catalog/dist/**/*.test.js packages/cli/dist/**/*.test.js",
     "demo": "npm run build && node packages/cli/dist/bin.js demo",
     "doctor": "npm run build && node packages/cli/dist/bin.js doctor",
     "check": "npm run build && node packages/cli/dist/bin.js check"

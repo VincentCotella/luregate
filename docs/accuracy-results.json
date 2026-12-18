@@ -1,0 +1,400 @@
+{
+  "schemaVersion": 1,
+  "totals": {
+    "secrets": {
+      "clean": 3,
+      "seeded": 4,
+      "expectedFindings": 4,
+      "falsePositives": 1,
+      "missed": 1,
+      "duplicates": 0,
+      "incomplete": 1,
+      "unexpected": 0
+    },
+    "rls": {
+      "clean": 3,
+      "seeded": 5,
+      "expectedFindings": 5,
+      "falsePositives": 1,
+      "missed": 1,
+      "duplicates": 0,
+      "incomplete": 1,
+      "unexpected": 0
+    },
+    "api-auth": {
+      "clean": 2,
+      "seeded": 4,
+      "expectedFindings": 5,
+      "falsePositives": 0,
+      "missed": 0,
+      "duplicates": 0,
+      "incomplete": 1,
+      "unexpected": 0
+    }
+  },
+  "results": [
+    {
+      "id": "secrets-clean-publishable-client",
+      "check": "secrets",
+      "label": "clean",
+      "expected": [],
+      "observed": [
+        "SEC-OK"
+      ],
+      "verdict": "pass",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "secrets-clean-placeholder-env",
+      "check": "secrets",
+      "label": "clean",
+      "expected": [],
+      "observed": [
+        "SEC-OK"
+      ],
+      "verdict": "pass",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "secrets-clean-dummy-marker-db-uri",
+      "check": "secrets",
+      "label": "clean",
+      "expected": [],
+      "observed": [
+        "SEC-02"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [
+        "SEC-02"
+      ],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "secrets-fail-browser-service-role",
+      "check": "secrets",
+      "label": "seeded",
+      "expected": [
+        "SEC-01"
+      ],
+      "observed": [
+        "SEC-01"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "secrets-fail-vite-client-env-ref",
+      "check": "secrets",
+      "label": "seeded",
+      "expected": [
+        "SEC-01"
+      ],
+      "observed": [
+        "SEC-OK"
+      ],
+      "verdict": "pass",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [
+        "SEC-01"
+      ],
+      "duplicates": []
+    },
+    {
+      "id": "secrets-fail-hardcoded-source-key",
+      "check": "secrets",
+      "label": "seeded",
+      "expected": [
+        "SEC-02"
+      ],
+      "observed": [
+        "SEC-02"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "secrets-fail-mcp-plaintext-token",
+      "check": "secrets",
+      "label": "seeded",
+      "expected": [
+        "SEC-03"
+      ],
+      "observed": [
+        "SEC-03"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "secrets-incomplete-missing-path",
+      "check": "secrets",
+      "label": "incomplete",
+      "expected": [],
+      "observed": [
+        "SEC-00"
+      ],
+      "verdict": "incomplete",
+      "outcome": "incomplete"
+    },
+    {
+      "id": "rls-clean-owner-select",
+      "check": "rls",
+      "label": "clean",
+      "expected": [],
+      "observed": [
+        "RLS-OK"
+      ],
+      "verdict": "pass",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "rls-clean-multi-migration-fix",
+      "check": "rls",
+      "label": "clean",
+      "expected": [],
+      "observed": [
+        "RLS-OK"
+      ],
+      "verdict": "pass",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "rls-clean-pgdump-subselect-alias",
+      "check": "rls",
+      "label": "clean",
+      "expected": [],
+      "observed": [
+        "RLS-02"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [
+        "RLS-02"
+      ],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "rls-fail-disabled-rls",
+      "check": "rls",
+      "label": "seeded",
+      "expected": [
+        "RLS-01"
+      ],
+      "observed": [
+        "RLS-01"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "rls-fail-permissive-authenticated",
+      "check": "rls",
+      "label": "seeded",
+      "expected": [
+        "RLS-02"
+      ],
+      "observed": [
+        "RLS-02"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "rls-fail-or-bypass-owner",
+      "check": "rls",
+      "label": "seeded",
+      "expected": [
+        "RLS-02"
+      ],
+      "observed": [
+        "RLS-OK"
+      ],
+      "verdict": "pass",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [
+        "RLS-02"
+      ],
+      "duplicates": []
+    },
+    {
+      "id": "rls-fail-deny-all-no-policy",
+      "check": "rls",
+      "label": "seeded",
+      "expected": [
+        "RLS-03"
+      ],
+      "observed": [
+        "RLS-03"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "rls-fail-anon-select",
+      "check": "rls",
+      "label": "seeded",
+      "expected": [
+        "RLS-04"
+      ],
+      "observed": [
+        "RLS-04"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "rls-incomplete-missing-migrations",
+      "check": "rls",
+      "label": "incomplete",
+      "expected": [],
+      "observed": [
+        "RLS-00"
+      ],
+      "verdict": "incomplete",
+      "outcome": "incomplete"
+    },
+    {
+      "id": "api-auth-clean-standard-deny",
+      "check": "api-auth",
+      "label": "clean",
+      "expected": [],
+      "observed": [
+        "AUTH-OK"
+      ],
+      "verdict": "pass",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "api-auth-clean-custom-statuses",
+      "check": "api-auth",
+      "label": "clean",
+      "expected": [],
+      "observed": [
+        "AUTH-OK"
+      ],
+      "verdict": "pass",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "api-auth-fail-unauthenticated-redirect",
+      "check": "api-auth",
+      "label": "seeded",
+      "expected": [
+        "AUTH-01"
+      ],
+      "observed": [
+        "AUTH-01"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "api-auth-fail-cross-user-bola",
+      "check": "api-auth",
+      "label": "seeded",
+      "expected": [
+        "AUTH-02"
+      ],
+      "observed": [
+        "AUTH-02"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "api-auth-fail-deny-all-owner",
+      "check": "api-auth",
+      "label": "seeded",
+      "expected": [
+        "AUTH-03"
+      ],
+      "observed": [
+        "AUTH-03"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "api-auth-fail-public-open-route",
+      "check": "api-auth",
+      "label": "seeded",
+      "expected": [
+        "AUTH-01",
+        "AUTH-02"
+      ],
+      "observed": [
+        "AUTH-01",
+        "AUTH-02"
+      ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
+      "duplicates": []
+    },
+    {
+      "id": "api-auth-incomplete-missing-env",
+      "check": "api-auth",
+      "label": "incomplete",
+      "expected": [],
+      "observed": [
+        "AUTH-00"
+      ],
+      "verdict": "incomplete",
+      "outcome": "incomplete"
+    }
+  ]
+}
