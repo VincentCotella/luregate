@@ -16,6 +16,8 @@ The [onboarding benchmark](docs/onboarding-benchmark.md) covers five small fixtu
 
 ### Test adoption before expanding scope
 
+Use the [observer guide](docs/field-pilot.md) and a private copy of the [session sheet](docs/field-pilot-session.md) for each trial.
+
 - [ ] Observe at least five first-time users on their own projects with permission. Record time from opening the README to the first correctly interpreted result, including setup and failed attempts. Target four out of five within five minutes without coaching.
 - [ ] Ask maintainers to review findings and identify previously unknown issues. Record confirmed issues, false alarms, unresolved results and whether they would block deployment. Measure missed findings separately on labeled examples.
 - [ ] Compare time to a verified fix with and without Gate, including agent-assisted workflows. Recheck both legitimate and forbidden access after each fix.
