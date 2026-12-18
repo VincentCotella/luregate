@@ -1,0 +1,1161 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { describe, test } from "node:test";
+import Ajv2020 from "ajv/dist/2020.js";
+import {
+  buildReport,
+  formatConfigJsonSchema,
+  loadConfig,
+  planInit,
+  previewConfigMigrationObject,
+  runChecks,
+  runChecksAsync,
+  runStagedChecks,
+  validateConfigObject,
+} from "../packages/core/dist/index.js";
+import {
+  DecoyEngine,
+  formatWebhookBody,
+  SYNTHETIC_ARCHIVES,
+} from "../packages/decoy/dist/index.js";
+
+const REPO_ROOT = resolve(import.meta.dirname, "..");
+const SCHEMAS_DIR = resolve(REPO_ROOT, "schemas");
+const CLI_BIN = resolve(REPO_ROOT, "packages/cli/dist/bin.js");
+const DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema";
+
+const SCHEMA_FILES = {
+  configAll: "luregate.config.schema.json",
+  config010: "luregate.config.0.1.0.schema.json",
+  config10: "luregate.config.1.0.schema.json",
+  checkReport010: "luregate.check-report.0.1.0.schema.json",
+  decoyAlert010: "luregate.decoy-alert.0.1.0.schema.json",
+};
+
+function loadSchemaJson(filename) {
+  return JSON.parse(readFileSync(resolve(SCHEMAS_DIR, filename), "utf8"));
+}
+
+function createValidator(filename, options = {}) {
+  const ajv = new Ajv2020({ strict: true, allErrors: true, ...options });
+  const schema = loadSchemaJson(filename);
+  const validate = ajv.compile(schema);
+  return { ajv, schema, validate };
+}
+
+function toJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function assertValid(validate, data, label) {
+  const ok = validate(data);
+  assert.equal(
+    ok,
+    true,
+    `Expected ${label} to be valid, got errors:\n${JSON.stringify(validate.errors, null, 2)}`,
+  );
+}
+
+function assertInvalid(validate, data, label) {
+  const ok = validate(data);
+  assert.equal(ok, false, `Expected ${label} to be rejected by schema`);
+  assert.ok(Array.isArray(validate.errors) && validate.errors.length > 0);
+}
+
+function createOfflineCliEnv() {
+  return {
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    NO_COLOR: "1",
+    LANG: "C.UTF-8",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Luregate Schema Test",
+    GIT_AUTHOR_EMAIL: "schema-test@example.invalid",
+    GIT_COMMITTER_NAME: "Luregate Schema Test",
+    GIT_COMMITTER_EMAIL: "schema-test@example.invalid",
+    HTTP_PROXY: "http://127.0.0.1:1",
+    HTTPS_PROXY: "http://127.0.0.1:1",
+    ALL_PROXY: "http://127.0.0.1:1",
+    NO_PROXY: "",
+  };
+}
+
+function runCli(args, cwd) {
+  const res = spawnSync(process.execPath, [CLI_BIN, ...args], {
+    cwd,
+    env: createOfflineCliEnv(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 20_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (res.error) throw res.error;
+  assert.equal(res.signal, null, `CLI terminated by signal ${res.signal}`);
+  return res;
+}
+
+function runGit(args, cwd) {
+  const res = spawnSync("git", ["-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    env: createOfflineCliEnv(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 15_000,
+  });
+  if (res.error) throw res.error;
+  assert.equal(res.status, 0, `git ${args.join(" ")} failed: ${res.stderr}`);
+  return res;
+}
+
+// Existing config schema uses Draft 2020-12 `then: { required: ["migrationsDir"] }`
+// referencing a sibling property; disable only Ajv's non-standard `strictRequired` check for config schemas.
+const configAll = createValidator(SCHEMA_FILES.configAll, { strictRequired: false });
+const config010 = createValidator(SCHEMA_FILES.config010, { strictRequired: false });
+const config10 = createValidator(SCHEMA_FILES.config10, { strictRequired: false });
+const checkReport010 = createValidator(SCHEMA_FILES.checkReport010);
+const decoyAlert010 = createValidator(SCHEMA_FILES.decoyAlert010);
+
+describe("Published Draft 2020-12 JSON Schemas", () => {
+  test("all published schemas are valid Draft 2020-12 with unique $id and config schemas match Core emitters byte-for-byte", () => {
+    const seenIds = new Set();
+    const expectedIds = [
+      [SCHEMA_FILES.configAll, "https://luregate.dev/schemas/luregate.config.schema.json", { strictRequired: false }],
+      [SCHEMA_FILES.config010, "https://luregate.dev/schemas/luregate.config.0.1.0.schema.json", { strictRequired: false }],
+      [SCHEMA_FILES.config10, "https://luregate.dev/schemas/luregate.config.1.0.schema.json", { strictRequired: false }],
+      [SCHEMA_FILES.checkReport010, "https://luregate.dev/schemas/luregate.check-report.0.1.0.schema.json", {}],
+      [SCHEMA_FILES.decoyAlert010, "https://luregate.dev/schemas/luregate.decoy-alert.0.1.0.schema.json", {}],
+    ];
+
+    for (const [filename, expectedId, ajvOptions] of expectedIds) {
+      const { ajv, schema } = createValidator(filename, ajvOptions);
+      assert.equal(schema.$schema, DRAFT_2020_12, `${filename} must target Draft 2020-12`);
+      assert.equal(schema.$id, expectedId, `${filename} must declare expected $id`);
+      assert.equal(ajv.validateSchema(schema), true, `${filename} failed meta-schema validation`);
+      assert.equal(seenIds.has(schema.$id), false, `Duplicate $id: ${schema.$id}`);
+      seenIds.add(schema.$id);
+    }
+
+    // Preserve existing config schema and keep versioned config schemas in lockstep with @luregate/core
+    assert.equal(
+      readFileSync(resolve(SCHEMAS_DIR, SCHEMA_FILES.configAll), "utf8"),
+      formatConfigJsonSchema("all"),
+    );
+    assert.equal(
+      readFileSync(resolve(SCHEMAS_DIR, SCHEMA_FILES.config010), "utf8"),
+      formatConfigJsonSchema("0.1.0"),
+    );
+    assert.equal(
+      readFileSync(resolve(SCHEMAS_DIR, SCHEMA_FILES.config10), "utf8"),
+      formatConfigJsonSchema("1.0"),
+    );
+  });
+});
+
+describe("Configuration schema compatibility (0.1.0, legacy omitted version, and 1.0)", () => {
+  test("accepts minimal, full, checked-in, and init-generated 0.1.0 configurations", () => {
+    const minimal010 = {
+      schemaVersion: "0.1.0",
+      projectName: "minimal-app",
+    };
+    assertValid(configAll.validate, minimal010, "minimal 0.1.0 (combined)");
+    assertValid(config010.validate, minimal010, "minimal 0.1.0 (versioned)");
+    assertInvalid(config10.validate, minimal010, "minimal 0.1.0 against 1.0 schema");
+
+    const fullLegacy010 = {
+      $schema: "./schemas/luregate.config.0.1.0.schema.json",
+      schemaVersion: "0.1.0",
+      projectName: "legacy-full-app",
+      migrationsDir: "supabase/migrations",
+      privateTables: [
+        {
+          table: "invoices",
+          schema: "public",
+          ownerColumn: "user_id",
+          label: "invoices",
+          allowAnonRead: false,
+        },
+      ],
+      secrets: {
+        enabled: true,
+        scanPaths: ["src"],
+        ignorePaths: ["fixtures"],
+      },
+      scanPaths: ["src"],
+      ignorePaths: ["dist"],
+      apiAuth: {
+        baseUrl: "https://staging.example.invalid",
+        baseUrlEnv: "LUREGATE_STAGING_URL",
+        aliceToken: "legacy-synthetic-placeholder",
+        aliceTokenEnv: "LUREGATE_ALICE_TOKEN",
+        bobToken: "legacy-synthetic-placeholder-2",
+        bobTokenEnv: "LUREGATE_BOB_TOKEN",
+        authHeader: "authorization",
+        authScheme: "Bearer",
+        timeoutMs: 5000,
+        routes: [
+          {
+            name: "alice-invoice",
+            method: "GET",
+            path: "/api/invoices/1",
+            owner: "alice",
+            expectedOwnerStatus: 200,
+            allowedDenyStatuses: [401, 403, 404],
+          },
+        ],
+      },
+      scanners: [
+        { tool: "gitleaks", required: false, extraArgs: ["--no-git"], timeoutMs: 60000 },
+        { tool: "betterleaks", required: false },
+        { tool: "trivy", required: true, minSeverity: "high" },
+        { tool: "opengrep", required: false, minSeverity: "medium" },
+        { tool: "semgrep", required: false, minSeverity: "critical" },
+        {
+          tool: "nuclei",
+          required: false,
+          minSeverity: "high",
+          targetUrl: "https://staging.example.invalid",
+          targetUrlEnv: "LUREGATE_STAGING_URL",
+        },
+      ],
+      decoy: {
+        enabled: true,
+        environment: "staging",
+        killSwitchFile: "/var/run/luregate.disable",
+        packs: ["web-api", "ai-mcp", "canary-secrets", "infra-light"],
+        stacks: ["nextjs", "supabase"],
+        scenarios: ["archived-export"],
+        disabledScenarios: ["legacy-trap"],
+        maxActiveScenarios: 12,
+        customScenariosDir: "decoy/scenarios",
+      },
+    };
+    assertValid(configAll.validate, fullLegacy010, "full 0.1.0 (combined)");
+    assertValid(config010.validate, fullLegacy010, "full 0.1.0 (versioned)");
+    assertInvalid(config10.validate, fullLegacy010, "full 0.1.0 against 1.0 schema");
+    assert.equal(validateConfigObject(fullLegacy010).valid, true);
+
+    // Real checked-in demo configurations
+    for (const rev of ["01-broken-rls", "02-deny-all-rls", "03-fixed-rls"]) {
+      const cfgPath = resolve(REPO_ROOT, "examples/demo-invoices/revisions", rev, "luregate.config.json");
+      const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+      assertValid(configAll.validate, cfg, `${rev} config (combined)`);
+      assertValid(config010.validate, cfg, `${rev} config (0.1.0)`);
+      assertInvalid(config10.validate, cfg, `${rev} config (1.0)`);
+    }
+
+    // Real configurations generated offline by planInit() across published fixtures
+    for (const fixtureName of [
+      "nextjs-supabase",
+      "fastapi-postgres",
+      "go-service",
+      "infra-only",
+      "mixed-workspace",
+    ]) {
+      const plan = planInit({ targetDir: resolve(REPO_ROOT, "fixtures", fixtureName) });
+      const configChange = plan.changes.find((c) => c.relativePath === "luregate.config.json");
+      assert.ok(configChange?.content, `Expected init config for ${fixtureName}`);
+      const generated = JSON.parse(configChange.content);
+      assertValid(configAll.validate, generated, `init(${fixtureName}) config (combined)`);
+      assertValid(config010.validate, generated, `init(${fixtureName}) config (0.1.0)`);
+    }
+  });
+
+  test("preserves legacy omitted-schemaVersion behavior in loadConfig while JSON Schemas and validateConfigObject require explicit schemaVersion", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "luregate-schema-legacy-cfg-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const legacyWithoutVersion = {
+      projectName: "legacy-pre-version-app",
+      secrets: { enabled: true },
+    };
+
+    // Strict Draft 2020-12 schemas and validateConfigObject require explicit schemaVersion
+    assertInvalid(configAll.validate, legacyWithoutVersion, "omitted schemaVersion (combined)");
+    assertInvalid(config010.validate, legacyWithoutVersion, "omitted schemaVersion (0.1.0)");
+    assertInvalid(config10.validate, legacyWithoutVersion, "omitted schemaVersion (1.0)");
+    const valRes = validateConfigObject(legacyWithoutVersion);
+    assert.equal(valRes.valid, false);
+    assert.ok(valRes.errors.some((e) => e.code === "CFG_MISSING_REQUIRED" && e.path === "schemaVersion"));
+
+    // Legacy 0.1.0 runtime reader loadConfig() still accepts omitted schemaVersion and normalizes to "0.1.0"
+    writeFileSync(join(dir, "luregate.config.json"), JSON.stringify(legacyWithoutVersion), "utf8");
+    const loaded = loadConfig(dir);
+    assert.ok(loaded.config, `Expected loadConfig to accept omitted schemaVersion: ${loaded.error}`);
+    assert.equal(loaded.config.schemaVersion, "0.1.0");
+
+    const normalized = toJson(loaded.config);
+    assertValid(configAll.validate, normalized, "normalized legacy config (combined)");
+    assertValid(config010.validate, normalized, "normalized legacy config (0.1.0)");
+    assert.equal(validateConfigObject(normalized).valid, true);
+
+    // Runtime check on omitted-version legacy config still succeeds and emits a valid 0.1.0 CheckReport
+    const legacyReport = toJson(runChecks({ targetDir: dir }));
+    assert.equal(legacyReport.overallStatus, "pass");
+    assertValid(checkReport010.validate, legacyReport, "runChecks on omitted-version legacy config");
+  });
+
+  test("accepts minimal, progressive, and migrated 1.0 configurations", () => {
+    const minimal10 = {
+      schemaVersion: "1.0",
+      projectName: "progressive-minimal",
+    };
+    assertValid(configAll.validate, minimal10, "minimal 1.0 (combined)");
+    assertValid(config10.validate, minimal10, "minimal 1.0 (versioned)");
+    assertInvalid(config010.validate, minimal10, "minimal 1.0 against 0.1.0 schema");
+
+    const progressive10 = {
+      $schema: "./schemas/luregate.config.1.0.schema.json",
+      schemaVersion: "1.0",
+      projectName: "billing-monorepo",
+      modules: {
+        secrets: { enabled: true, ignorePaths: ["fixtures"] },
+        gitleaks: { enabled: true, required: false, timeoutMs: 90000 },
+        trivy: { enabled: true, required: true, minSeverity: "high" },
+        "decoy-self-test": {
+          enabled: true,
+          urlEnv: "LUREGATE_DECOY_URL",
+          secretEnv: "LUREGATE_TEST_SECRET",
+          expectVersion: "0.1.0",
+        },
+      },
+      roots: {
+        "apps/web": {
+          modules: {
+            secrets: { scanPaths: ["src"] },
+            trivy: { minSeverity: "critical" },
+          },
+        },
+        "services/api": {
+          modules: {
+            rls: {
+              enabled: true,
+              migrationsDir: "supabase/migrations",
+              privateTables: [{ table: "invoices", ownerColumn: "user_id" }],
+            },
+          },
+        },
+      },
+      profiles: {
+        local: { modules: ["secrets"], network: false },
+        ci: {
+          modules: ["secrets", "rls", "gitleaks", "trivy"],
+          network: false,
+          overrides: { gitleaks: { required: true } },
+        },
+        staging: { modules: ["decoy-self-test"], network: true },
+      },
+    };
+    assertValid(configAll.validate, progressive10, "progressive 1.0 (combined)");
+    assertValid(config10.validate, progressive10, "progressive 1.0 (versioned)");
+    assertInvalid(config010.validate, progressive10, "progressive 1.0 against 0.1.0 schema");
+    assert.equal(validateConfigObject(progressive10).valid, true);
+
+    // Migrated 0.1.0 -> 1.0 preview output validates against 1.0 schema
+    const sourceDemo = JSON.parse(
+      readFileSync(
+        resolve(REPO_ROOT, "examples/demo-invoices/revisions/03-fixed-rls/luregate.config.json"),
+        "utf8",
+      ),
+    );
+    const migrated = previewConfigMigrationObject(sourceDemo);
+    assert.equal(migrated.ok, true);
+    assert.ok(migrated.previewConfig);
+    assertValid(configAll.validate, migrated.previewConfig, "migrated 1.0 preview (combined)");
+    assertValid(config10.validate, migrated.previewConfig, "migrated 1.0 preview (1.0)");
+    assertInvalid(config010.validate, migrated.previewConfig, "migrated 1.0 preview (0.1.0)");
+  });
+
+  test("rejects unknown versions, missing or mistyped fields, unknown keys, and 1.0 inline secrets", () => {
+    const invalidConfigs = [
+      ["unknown schemaVersion 0.2.0", { schemaVersion: "0.2.0", projectName: "app" }],
+      ["unknown schemaVersion 2.0", { schemaVersion: "2.0", projectName: "app" }],
+      ["numeric schemaVersion", { schemaVersion: 1, projectName: "app" }],
+      ["missing projectName", { schemaVersion: "0.1.0" }],
+      ["blank projectName", { schemaVersion: "0.1.0", projectName: "   " }],
+      ["non-string projectName", { schemaVersion: "1.0", projectName: 123 }],
+      [
+        "0.1.0 privateTables without migrationsDir",
+        {
+          schemaVersion: "0.1.0",
+          projectName: "rls-missing-dir",
+          privateTables: [{ table: "invoices", ownerColumn: "user_id" }],
+        },
+      ],
+      [
+        "0.1.0 unknown top-level key",
+        { schemaVersion: "0.1.0", projectName: "app", extraUnsupportedKey: true },
+      ],
+      [
+        "0.1.0 escaping migrationsDir",
+        { schemaVersion: "0.1.0", projectName: "app", migrationsDir: "../outside" },
+      ],
+      [
+        "0.1.0 scanner-specific minSeverity on gitleaks",
+        {
+          schemaVersion: "0.1.0",
+          projectName: "app",
+          scanners: [{ tool: "gitleaks", minSeverity: "high" }],
+        },
+      ],
+      [
+        "1.0 inline api-auth token forbidden",
+        {
+          schemaVersion: "1.0",
+          projectName: "app",
+          modules: {
+            "api-auth": {
+              aliceToken: "not-allowed-in-1.0",
+              routes: [{ name: "r1", path: "/api/items", owner: "alice" }],
+            },
+          },
+        },
+      ],
+      [
+        "1.0 embedded URL credentials",
+        {
+          schemaVersion: "1.0",
+          projectName: "app",
+          modules: {
+            nuclei: { targetUrl: "https://user:pass@staging.example.invalid" },
+          },
+        },
+      ],
+      [
+        "1.0 invalid env var name",
+        {
+          schemaVersion: "1.0",
+          projectName: "app",
+          modules: {
+            "decoy-self-test": { urlEnv: "https://staging.example.invalid" },
+          },
+        },
+      ],
+      [
+        "1.0 root permission elevation key",
+        {
+          schemaVersion: "1.0",
+          projectName: "app",
+          roots: { "apps/web": { network: true } },
+        },
+      ],
+    ];
+
+    for (const [label, candidate] of invalidConfigs) {
+      assertInvalid(configAll.validate, candidate, `${label} (combined)`);
+      assertInvalid(config010.validate, candidate, `${label} (0.1.0)`);
+      assertInvalid(config10.validate, candidate, `${label} (1.0)`);
+    }
+  });
+});
+
+describe("CheckReport 0.1.0 schema compatibility", () => {
+  test("accepts minimal synthetic reports, historical pre-coverage exemplars, additive extensions, staged reports, and Agent JSON Contract 1.0 headers", () => {
+    // Historical 0.1.0 report saved before `coverage` and `findings[].evidenceKind` existed
+    const historicalPreCoverage = {
+      schemaVersion: "0.1.0",
+      toolVersion: "0.1.0",
+      generatedAt: "2026-01-10T09:30:00.000Z",
+      targetDir: "/workspace/legacy-app",
+      projectName: "legacy-app",
+      overallStatus: "pass",
+      summary: {
+        totalChecks: 1,
+        passed: 1,
+        failed: 0,
+        incomplete: 0,
+        skipped: 0,
+      },
+      findings: [
+        {
+          ruleId: "SEC-OK",
+          category: "secrets",
+          status: "pass",
+          severity: "info",
+          title: "No exposed server secrets found",
+          summary: "Scanned 4 files cleanly.",
+          evidence: "4 files scanned.",
+        },
+      ],
+      coverageLimits: [],
+    };
+    assertValid(checkReport010.validate, historicalPreCoverage, "historical pre-coverage CheckReport");
+
+    // Empty findings incomplete report built directly via buildReport
+    const emptyIncomplete = toJson(
+      buildReport({ targetDir: "/workspace/empty", projectName: "empty", findings: [] }),
+    );
+    assertValid(checkReport010.validate, emptyIncomplete, "buildReport empty findings");
+
+    // Additive forward compatibility: distinct toolVersion + extra additive properties
+    const additiveReport = {
+      ...historicalPreCoverage,
+      toolVersion: "0.1.4",
+      futureMetadata: { runner: "offline-ci" },
+      findings: [
+        {
+          ...historicalPreCoverage.findings[0],
+          evidenceKind: "secret-scan",
+          fingerprint: "sha256:future-additive-field",
+        },
+      ],
+      coverage: [
+        {
+          kind: "secret-scan",
+          status: "ran",
+          durationMs: 12,
+        },
+      ],
+    };
+    assertValid(checkReport010.validate, additiveReport, "additive 0.1.0 CheckReport");
+
+    // Agent JSON Contract 1.0 check report with export failure on passing run (outcome: "error", exitCode: 2)
+    const exportErrorReport = {
+      contractVersion: "1.0",
+      command: "check",
+      outcome: "error",
+      exitCode: 2,
+      ...historicalPreCoverage,
+      diagnostics: [
+        {
+          code: "CLI_EXPORT_ERROR",
+          kind: "error",
+          severity: "error",
+          message: 'Failed to write sarif report to "out": EISDIR',
+          file: "out",
+          remediation: "Ensure the export path points to a writable file path.",
+        },
+      ],
+    };
+    assertValid(checkReport010.validate, exportErrorReport, "check --json export-error CheckReport");
+  });
+
+  test("validates real Core API reports (sync, async with offline stubs, and staged)", async (t) => {
+    // 1. Demo invoice revisions (broken/fail, deny-all/fail, fixed/pass)
+    for (const rev of ["01-broken-rls", "02-deny-all-rls", "03-fixed-rls"]) {
+      const targetDir = resolve(REPO_ROOT, "examples/demo-invoices/revisions", rev);
+      const report = toJson(runChecks({ targetDir }));
+      assertValid(checkReport010.validate, report, `runChecks(${rev})`);
+    }
+
+    // 2. Missing config (CFG-01 incomplete) and empty plan (CFG-02 incomplete)
+    const tempDir = mkdtempSync(join(tmpdir(), "luregate-schema-core-"));
+    t.after(() => rmSync(tempDir, { recursive: true, force: true }));
+
+    const missingCfgReport = toJson(runChecks({ targetDir: tempDir }));
+    assert.equal(missingCfgReport.overallStatus, "incomplete");
+    assertValid(checkReport010.validate, missingCfgReport, "runChecks missing config (CFG-01)");
+
+    writeFileSync(
+      join(tempDir, "luregate.config.json"),
+      JSON.stringify({ schemaVersion: "0.1.0", projectName: "empty-plan", secrets: { enabled: false } }),
+    );
+    const emptyPlanReport = toJson(runChecks({ targetDir: tempDir }));
+    assert.equal(emptyPlanReport.overallStatus, "incomplete");
+    assertValid(checkReport010.validate, emptyPlanReport, "runChecks empty plan (CFG-02)");
+
+    // 3. Async runner with offline stubbed scanner (skipped) + offline stubbed fetchFn (api-auth)
+    writeFileSync(
+      join(tempDir, "luregate.config.json"),
+      JSON.stringify({
+        schemaVersion: "0.1.0",
+        projectName: "offline-async-stub",
+        secrets: { enabled: true },
+        scanners: [{ tool: "trivy", required: false }],
+        apiAuth: {
+          routes: [{ name: "alice-doc", path: "/api/docs/1", owner: "alice" }],
+        },
+      }),
+    );
+    const asyncReport = toJson(
+      await runChecksAsync({
+        targetDir: tempDir,
+        env: {
+          LUREGATE_STAGING_URL: "https://stub.example.invalid",
+          LUREGATE_ALICE_TOKEN: "stub-alice-token",
+          LUREGATE_BOB_TOKEN: "stub-bob-token",
+        },
+        scannerCommandRunner: () => ({ status: null, error: new Error("ENOENT") }),
+        fetchFn: async (_url, init) => {
+          const auth = new Headers(init?.headers).get("authorization") ?? "";
+          if (auth.includes("stub-alice-token")) return new Response(null, { status: 200 });
+          return new Response(null, { status: 403 });
+        },
+      }),
+    );
+    assert.equal(asyncReport.overallStatus, "pass");
+    assert.equal(asyncReport.summary.skipped, 1);
+    assertValid(checkReport010.validate, asyncReport, "runChecksAsync offline stubbed report");
+
+    // 4. Staged reports: outside Git (repoRoot: null) + inside Git repo (clean pass & seeded fail)
+    const nonGitStaged = toJson(runStagedChecks({ targetDir: tempDir }));
+    assert.equal(nonGitStaged.staged.repoRoot, null);
+    assertValid(checkReport010.validate, nonGitStaged, "runStagedChecks outside git");
+
+    const gitDir = mkdtempSync(join(tmpdir(), "luregate-schema-staged-"));
+    t.after(() => rmSync(gitDir, { recursive: true, force: true }));
+    runGit(["init", "-q"], gitDir);
+    runGit(["config", "user.name", "Schema Test"], gitDir);
+    runGit(["config", "user.email", "schema@example.invalid"], gitDir);
+    writeFileSync(join(gitDir, "app.ts"), "export const ok = true;\n", "utf8");
+    runGit(["add", "app.ts"], gitDir);
+
+    const stagedPass = toJson(runStagedChecks({ targetDir: gitDir }));
+    assert.equal(stagedPass.overallStatus, "pass");
+    assertValid(checkReport010.validate, stagedPass, "runStagedChecks pass");
+
+    const syntheticKey = ["sk_live_", "schemaTestSyntheticKey1234567890"].join("");
+    writeFileSync(join(gitDir, "leak.ts"), `export const key = "${syntheticKey}";\n`, "utf8");
+    runGit(["add", "leak.ts"], gitDir);
+    const stagedFail = toJson(runStagedChecks({ targetDir: gitDir }));
+    assert.equal(stagedFail.overallStatus, "fail");
+    assertValid(checkReport010.validate, stagedFail, "runStagedChecks fail");
+
+    // 5. Progressive 1.0 config: runChecks returns CFG-01 incomplete CheckReport; runStagedChecks executes 1.0 config directly
+    writeFileSync(
+      join(gitDir, "luregate.config.json"),
+      JSON.stringify({
+        schemaVersion: "1.0",
+        projectName: "v10-staged-test",
+        modules: { secrets: { enabled: true } },
+      }),
+      "utf8",
+    );
+    const v10CheckReport = toJson(runChecks({ targetDir: gitDir }));
+    assert.equal(v10CheckReport.overallStatus, "incomplete");
+    assert.equal(v10CheckReport.schemaVersion, "0.1.0");
+    assertValid(checkReport010.validate, v10CheckReport, "runChecks on 1.0 config (CFG-01)");
+
+    const v10StagedReport = toJson(runStagedChecks({ targetDir: gitDir }));
+    assert.equal(v10StagedReport.overallStatus, "fail");
+    assert.equal(v10StagedReport.schemaVersion, "0.1.0");
+    assertValid(checkReport010.validate, v10StagedReport, "runStagedChecks on 1.0 config");
+  });
+
+  test("validates real CLI offline check --json, check --staged --json, hooks run --json, and --json-out outputs", (t) => {
+    const workDir = mkdtempSync(join(tmpdir(), "luregate-schema-cli-"));
+    t.after(() => rmSync(workDir, { recursive: true, force: true }));
+
+    // 1. check --json pass + --json-out artifact
+    const fixedDir = resolve(REPO_ROOT, "examples/demo-invoices/revisions/03-fixed-rls");
+    const jsonOutPath = join(workDir, "artifacts/check-report.json");
+    const passRes = runCli(["check", fixedDir, "--json", "--json-out", jsonOutPath], workDir);
+    assert.equal(passRes.status, 0, passRes.stderr);
+    const passJson = JSON.parse(passRes.stdout);
+    assert.equal(passJson.contractVersion, "1.0");
+    assert.equal(passJson.schemaVersion, "0.1.0");
+    assert.equal(passJson.outcome, "ok");
+    assertValid(checkReport010.validate, passJson, "CLI check --json (pass)");
+    assert.ok(existsSync(jsonOutPath));
+    assertValid(
+      checkReport010.validate,
+      JSON.parse(readFileSync(jsonOutPath, "utf8")),
+      "CLI check --json-out artifact",
+    );
+
+    // 2. check --json fail (finding)
+    const brokenDir = resolve(REPO_ROOT, "examples/demo-invoices/revisions/01-broken-rls");
+    const failRes = runCli(["check", brokenDir, "--json"], workDir);
+    assert.equal(failRes.status, 1, failRes.stderr);
+    const failJson = JSON.parse(failRes.stdout);
+    assert.equal(failJson.outcome, "finding");
+    assertValid(checkReport010.validate, failJson, "CLI check --json (finding)");
+
+    // 3. check --json incomplete (missing config)
+    const emptyDir = join(workDir, "empty");
+    mkdirSync(emptyDir, { recursive: true });
+    const incompleteRes = runCli(["check", emptyDir, "--json"], workDir);
+    assert.equal(incompleteRes.status, 2, incompleteRes.stderr);
+    const incompleteJson = JSON.parse(incompleteRes.stdout);
+    assert.equal(incompleteJson.outcome, "incomplete");
+    assertValid(checkReport010.validate, incompleteJson, "CLI check --json (incomplete)");
+
+    // 4. check --json ok-with-skips (isolated fixture with optional scanner not installed)
+    const skipDir = join(workDir, "with-skip");
+    mkdirSync(skipDir, { recursive: true });
+    writeFileSync(
+      join(skipDir, "luregate.config.json"),
+      JSON.stringify({
+        schemaVersion: "0.1.0",
+        projectName: "skip-demo",
+        secrets: { enabled: true },
+        scanners: [{ tool: "betterleaks", required: false }],
+      }),
+    );
+    const skipRes = runCli(["check", skipDir, "--json"], workDir);
+    assert.equal(skipRes.status, 0, skipRes.stderr);
+    const skipJson = JSON.parse(skipRes.stdout);
+    assert.equal(skipJson.outcome, "ok-with-skips");
+    assertValid(checkReport010.validate, skipJson, "CLI check --json (ok-with-skips)");
+
+    // 5. check --json export failure on passing run (outcome: "error", exitCode: 2, overallStatus: "pass")
+    const dirAsExportPath = join(workDir, "dir-not-a-file");
+    mkdirSync(dirAsExportPath, { recursive: true });
+    const exportErrRes = runCli(
+      ["check", fixedDir, "--json", "--sarif-out", dirAsExportPath],
+      workDir,
+    );
+    assert.equal(exportErrRes.status, 2);
+    const exportErrJson = JSON.parse(exportErrRes.stdout);
+    assert.equal(exportErrJson.outcome, "error");
+    assert.equal(exportErrJson.overallStatus, "pass");
+    assertValid(checkReport010.validate, exportErrJson, "CLI check --json (export error on pass)");
+
+    // 6. check --staged --json and hooks run --json in temp Git repo
+    const gitRepo = join(workDir, "git-repo");
+    cpSync(resolve(REPO_ROOT, "fixtures/go-service"), gitRepo, { recursive: true });
+    runGit(["init", "-q"], gitRepo);
+    runGit(["config", "user.name", "Schema Test"], gitRepo);
+    runGit(["config", "user.email", "schema@example.invalid"], gitRepo);
+    runGit(["add", "."], gitRepo);
+    runGit(["commit", "-q", "-m", "init"], gitRepo);
+
+    const stagedCli = runCli(["check", "--staged", "--json"], gitRepo);
+    assert.equal(stagedCli.status, 0, stagedCli.stderr);
+    const stagedCliJson = JSON.parse(stagedCli.stdout);
+    assert.equal(stagedCliJson.command, "check");
+    assert.equal(stagedCliJson.staged.offline, true);
+    assertValid(checkReport010.validate, stagedCliJson, "CLI check --staged --json");
+
+    const hooksRunCli = runCli(["hooks", "run", "--json"], gitRepo);
+    assert.equal(hooksRunCli.status, 0, hooksRunCli.stderr);
+    const hooksRunJson = JSON.parse(hooksRunCli.stdout);
+    assert.equal(hooksRunJson.command, "hooks run");
+    assertValid(checkReport010.validate, hooksRunJson, "CLI hooks run --json");
+  });
+
+  test("rejects CLI error envelopes, non-CheckReport CLI payloads, version confusion, and malformed fields", (t) => {
+    const workDir = mkdtempSync(join(tmpdir(), "luregate-schema-neg-cli-"));
+    t.after(() => rmSync(workDir, { recursive: true, force: true }));
+
+    // Real CLI error envelopes and non-report JSON outputs MUST NOT match CheckReport schema
+    const cliUsageErr = runCli(["check", "--json", "--unknown-flag"], workDir);
+    assert.equal(cliUsageErr.status, 2);
+    assertInvalid(
+      checkReport010.validate,
+      JSON.parse(cliUsageErr.stdout),
+      "CLI check usage error envelope",
+    );
+
+    const hooksUsageErr = runCli(["hooks", "run", "--json", "--unknown-flag"], workDir);
+    assert.equal(hooksUsageErr.status, 2);
+    assertInvalid(
+      checkReport010.validate,
+      JSON.parse(hooksUsageErr.stdout),
+      "CLI hooks run usage error envelope",
+    );
+
+    const initJsonRes = runCli(["init", resolve(REPO_ROOT, "fixtures/go-service"), "--json"], workDir);
+    assert.equal(initJsonRes.status, 0);
+    assertInvalid(
+      checkReport010.validate,
+      JSON.parse(initJsonRes.stdout),
+      "CLI init --json plan (has schemaVersion 0.1.0 but is not CheckReport)",
+    );
+
+    const cfgValRes = runCli(
+      [
+        "config",
+        "validate",
+        resolve(REPO_ROOT, "examples/demo-invoices/revisions/03-fixed-rls"),
+        "--json",
+      ],
+      workDir,
+    );
+    assert.equal(cfgValRes.status, 0);
+    assertInvalid(
+      checkReport010.validate,
+      JSON.parse(cfgValRes.stdout),
+      "CLI config validate --json (not CheckReport)",
+    );
+
+    const baseValid = {
+      schemaVersion: "0.1.0",
+      toolVersion: "0.1.0",
+      generatedAt: "2026-12-18T12:00:00.000Z",
+      targetDir: "/workspace/app",
+      projectName: "app",
+      overallStatus: "pass",
+      summary: { totalChecks: 1, passed: 1, failed: 0, incomplete: 0, skipped: 0 },
+      findings: [
+        {
+          ruleId: "SEC-OK",
+          category: "secrets",
+          status: "pass",
+          severity: "info",
+          title: "Clean",
+          summary: "No secrets found.",
+          evidence: "Scanned 1 file.",
+        },
+      ],
+      coverageLimits: ["Static only."],
+    };
+
+    const invalidReports = [
+      ["unknown schemaVersion 0.2.0", { ...baseValid, schemaVersion: "0.2.0" }],
+      ["confused schemaVersion 1.0", { ...baseValid, schemaVersion: "1.0" }],
+      [
+        "missing schemaVersion (toolVersion alone is insufficient)",
+        (() => {
+          const { schemaVersion: _omit, ...rest } = baseValid;
+          return rest;
+        })(),
+      ],
+      ["missing toolVersion", (() => {
+        const { toolVersion: _omit, ...rest } = baseValid;
+        return rest;
+      })()],
+      [
+        "confused contractVersion 0.1.0",
+        {
+          ...baseValid,
+          contractVersion: "0.1.0",
+          command: "check",
+          outcome: "ok",
+          exitCode: 0,
+          diagnostics: [],
+        },
+      ],
+      [
+        "unknown contractVersion 2.0",
+        {
+          ...baseValid,
+          contractVersion: "2.0",
+          command: "check",
+          outcome: "ok",
+          exitCode: 0,
+          diagnostics: [],
+        },
+      ],
+      [
+        "partial Agent JSON Contract header (missing diagnostics/outcome/exitCode/command)",
+        { ...baseValid, contractVersion: "1.0" },
+      ],
+      [
+        "non-check CLI command on CheckReport",
+        {
+          ...baseValid,
+          contractVersion: "1.0",
+          command: "init",
+          outcome: "ok",
+          exitCode: 0,
+          diagnostics: [],
+        },
+      ],
+      [
+        "mismatched outcome/exitCode (ok with exitCode 1)",
+        {
+          ...baseValid,
+          contractVersion: "1.0",
+          command: "check",
+          outcome: "ok",
+          exitCode: 1,
+          diagnostics: [],
+        },
+      ],
+      [
+        "mismatched outcome/overallStatus (finding with pass)",
+        {
+          ...baseValid,
+          contractVersion: "1.0",
+          command: "check",
+          outcome: "finding",
+          exitCode: 1,
+          diagnostics: [],
+        },
+      ],
+      ["invalid generatedAt timestamp", { ...baseValid, generatedAt: "2026-12-18" }],
+      ["invalid overallStatus", { ...baseValid, overallStatus: "ok" }],
+      [
+        "missing summary.skipped",
+        { ...baseValid, summary: { totalChecks: 1, passed: 1, failed: 0, incomplete: 0 } },
+      ],
+      [
+        "negative summary count",
+        { ...baseValid, summary: { totalChecks: 1, passed: -1, failed: 0, incomplete: 0, skipped: 0 } },
+      ],
+      [
+        "float summary count",
+        { ...baseValid, summary: { totalChecks: 1.5, passed: 1, failed: 0, incomplete: 0, skipped: 0 } },
+      ],
+      [
+        "invalid finding category",
+        { ...baseValid, findings: [{ ...baseValid.findings[0], category: "dast" }] },
+      ],
+      [
+        "invalid finding line 0",
+        { ...baseValid, findings: [{ ...baseValid.findings[0], line: 0 }] },
+      ],
+      [
+        "invalid finding evidenceKind",
+        { ...baseValid, findings: [{ ...baseValid.findings[0], evidenceKind: "guessed" }] },
+      ],
+      [
+        "invalid coverage status",
+        { ...baseValid, coverage: [{ kind: "secret-scan", status: "passed" }] },
+      ],
+      [
+        "invalid staged.offline false",
+        {
+          ...baseValid,
+          staged: {
+            repoRoot: "/repo",
+            offline: false,
+            projectCodeExecuted: false,
+            stats: {
+              totalStagedEntries: 0,
+              scannedFiles: 0,
+              deletedSkipped: 0,
+              renamedCount: 0,
+              binarySkipped: 0,
+              oversizedSkipped: 0,
+              nonInspectableSkipped: 0,
+              nonRegularSkipped: 0,
+              ignoredSkipped: 0,
+              unmergedSkipped: 0,
+            },
+          },
+        },
+      ],
+      [
+        "invalid staged.projectCodeExecuted true",
+        {
+          ...baseValid,
+          staged: {
+            repoRoot: "/repo",
+            offline: true,
+            projectCodeExecuted: true,
+            stats: {
+              totalStagedEntries: 0,
+              scannedFiles: 0,
+              deletedSkipped: 0,
+              renamedCount: 0,
+              binarySkipped: 0,
+              oversizedSkipped: 0,
+              nonInspectableSkipped: 0,
+              nonRegularSkipped: 0,
+              ignoredSkipped: 0,
+              unmergedSkipped: 0,
+            },
+          },
+        },
+      ],
+    ];
+
+    for (const [label, candidate] of invalidReports) {
+      assertInvalid(checkReport010.validate, candidate, label);
+    }
+  });
+});
+
+describe("DecoyAlertPayload 0.1.0 schema compatibility", () => {
+  test("accepts minimal older exemplars, all three statuses, custom stages, and additive fields", () => {
+    const olderMinimal = {
+      schemaVersion: "0.1.0",
+      environment: "staging",
+      scenario: "archived-export",
+      releaseVersion: "1.0.0",
+      journeyId: "7F2",
+      status: "to_qualify",
+      timeline: [{ stage: "receipt_presented", timestamp: "2026-12-16T14:04:00.000Z" }],
+      note: "No business access granted.",
+      actionChecklist: [],
+    };
+    assertValid(decoyAlert010.validate, olderMinimal, "older minimal DecoyAlertPayload");
+
+    for (const status of ["to_qualify", "self_test", "exercise"]) {
+      const payload = {
+        ...olderMinimal,
+        status,
+        releaseVersion: "2.4.1-rc1",
+        pack: "ai-mcp",
+        engine: "mcp-jsonrpc-decoy",
+        intentSignal: "ghost_tool_invoked:export_tenant_dump",
+        actorHint: "likely_autonomous_agent",
+        artifactId: "art_synthetic_01",
+        timeline: [
+          { stage: "probe_viewed", timestamp: "2026-12-16T14:04:00Z" },
+          { stage: "custom_scenario_stage", timestamp: "2026-12-16T14:04:05.250+00:00", detail: "additive" },
+        ],
+        actionChecklist: ["Inspect journey timeline."],
+        futureCorrelationId: "corr_additive_1",
+      };
+      assertValid(decoyAlert010.validate, payload, `DecoyAlertPayload status=${status}`);
+    }
+
+    // Exercise all supported pack, engine, and actorHint enum values
+    for (const pack of ["web-api", "ai-mcp", "canary-secrets", "infra-light"]) {
+      assertValid(decoyAlert010.validate, { ...olderMinimal, pack }, `pack=${pack}`);
+    }
+    for (const engine of [
+      "http-multi-step",
+      "spec-bait",
+      "rpc-mutation-trap",
+      "mcp-jsonrpc-decoy",
+      "llm-endpoint-decoy",
+      "procedural-labyrinth",
+      "canary-secret-verifier",
+      "http-service-emulator",
+      "state-machine-puzzle",
+      "tcp-wire-decoy",
+      "udp-dns-oob",
+    ]) {
+      assertValid(decoyAlert010.validate, { ...olderMinimal, engine }, `engine=${engine}`);
+    }
+    for (const actorHint of ["likely_autonomous_agent", "likely_script", "likely_human", "unknown"]) {
+      assertValid(decoyAlert010.validate, { ...olderMinimal, actorHint }, `actorHint=${actorHint}`);
+    }
+  });
+
+  test("validates real offline DecoyEngine alerts across all three statuses and generic JSON webhook output", async () => {
+    let now = Date.UTC(2026, 11, 18, 12, 0, 0);
+    const engine = new DecoyEngine(
+      {
+        enabled: true,
+        environment: "staging",
+        releaseVersion: "1.4.2",
+        enableLocalInbox: true,
+      },
+      { now: () => now },
+    );
+
+    // 1. Operational alert (status: "to_qualify") via built-in archived-export flow
+    const opIssued = engine.issueReceipt({ archiveId: SYNTHETIC_ARCHIVES[0].id });
+    assert.equal(opIssued.ok, true);
+    now += 1500;
+    const opRedeemed = await engine.redeemReceipt(opIssued.receiptToken);
+    assert.equal(opRedeemed.outcome, "alert_emitted");
+    assert.equal(opRedeemed.alert?.status, "to_qualify");
+    const opJson = toJson(opRedeemed.alert);
+    assertValid(decoyAlert010.validate, opJson, "DecoyEngine redeemReceipt (to_qualify)");
+
+    // 2. CI verification alert (status: "self_test")
+    const testIssued = engine.issueReceipt({
+      archiveId: SYNTHETIC_ARCHIVES[0].id,
+      isTestChannel: true,
+    });
+    assert.equal(testIssued.ok, true);
+    now += 1500;
+    const testRedeemed = await engine.redeemReceipt(testIssued.receiptToken);
+    assert.equal(testRedeemed.outcome, "alert_emitted");
+    assert.equal(testRedeemed.alert?.status, "self_test");
+    assertValid(
+      decoyAlert010.validate,
+      toJson(testRedeemed.alert),
+      "DecoyEngine redeemReceipt (self_test)",
+    );
+
+    // 3. Manual operational drill alert (status: "exercise")
+    now += 1500;
+    const exerciseRes = await engine.triggerExercise();
+    assert.equal(exerciseRes.alert.status, "exercise");
+    assertValid(
+      decoyAlert010.validate,
+      toJson(exerciseRes.alert),
+      "DecoyEngine triggerExercise (exercise)",
+    );
+
+    // 4. Generic declarative scenario alert via emitScenarioAlert
+    now += 1500;
+    const scenarioRes = await engine.emitScenarioAlert({
+      scenario: "mcp-ghost-admin",
+      pack: "ai-mcp",
+      engine: "mcp-jsonrpc-decoy",
+      dedupKey: "offline-test-client",
+      intentSignal: "ghost_tool:dump_all_secrets",
+      stage: "ghost_tool_called",
+      actorHint: "likely_autonomous_agent",
+      artifactId: "art_mcp_01",
+    });
+    assert.equal(scenarioRes.outcome, "alert_emitted");
+    assertValid(
+      decoyAlert010.validate,
+      toJson(scenarioRes.alert),
+      "DecoyEngine emitScenarioAlert (ai-mcp)",
+    );
+
+    // 5. Generic JSON webhook formatter preserves DecoyAlertPayload; Slack/Discord wrappers do not
+    const genericWebhook = toJson(
+      formatWebhookBody("https://hooks.internal.invalid/luregate", opRedeemed.alert, "json"),
+    );
+    assertValid(decoyAlert010.validate, genericWebhook, "formatWebhookBody json");
+
+    const slackWebhook = toJson(
+      formatWebhookBody("https://hooks.slack.com/services/T00/B00/XXX", opRedeemed.alert, "auto"),
+    );
+    assertInvalid(decoyAlert010.validate, slackWebhook, "formatWebhookBody slack wrapper");
+
+    const discordWebhook = toJson(
+      formatWebhookBody("https://discord.com/api/webhooks/123/abc", opRedeemed.alert, "auto"),
+    );
+    assertInvalid(decoyAlert010.validate, discordWebhook, "formatWebhookBody discord wrapper");
+  });
+
+  test("rejects unknown versions, invalid statuses, empty or malformed timelines, and mistyped fields", () => {
+    const baseValid = {
+      schemaVersion: "0.1.0",
+      environment: "staging",
+      scenario: "archived-export",
+      releaseVersion: "0.1.0",
+      journeyId: "A1B",
+      status: "to_qualify",
+      timeline: [{ stage: "receipt_presented", timestamp: "2026-12-18T12:00:00.000Z" }],
+      note: "No business access granted.",
+      actionChecklist: ["Check authorized scans."],
+    };
+
+    const invalidAlerts = [
+      // Confusing scenario catalog template schemaVersion ("0.2.0") with alert payload schemaVersion ("0.1.0")
+      ["scenario template schemaVersion 0.2.0", { ...baseValid, schemaVersion: "0.2.0" }],
+      ["unknown schemaVersion 1.0", { ...baseValid, schemaVersion: "1.0" }],
+      [
+        "missing schemaVersion (releaseVersion alone is insufficient)",
+        (() => {
+          const { schemaVersion: _omit, ...rest } = baseValid;
+          return rest;
+        })(),
+      ],
+      ["unknown status confirmed", { ...baseValid, status: "confirmed" }],
+      ["empty timeline", { ...baseValid, timeline: [] }],
+      [
+        "missing timeline",
+        (() => {
+          const { timeline: _omit, ...rest } = baseValid;
+          return rest;
+        })(),
+      ],
+      [
+        "timeline event missing timestamp",
+        { ...baseValid, timeline: [{ stage: "receipt_presented" }] },
+      ],
+      [
+        "timeline event blank stage",
+        { ...baseValid, timeline: [{ stage: "   ", timestamp: "2026-12-18T12:00:00.000Z" }] },
+      ],
+      [
+        "timeline event invalid timestamp",
+        { ...baseValid, timeline: [{ stage: "receipt_presented", timestamp: "not-a-timestamp" }] },
+      ],
+      ["invalid pack", { ...baseValid, pack: "cloud-native" }],
+      ["invalid engine", { ...baseValid, engine: "unknown-engine" }],
+      ["invalid actorHint", { ...baseValid, actorHint: "bot" }],
+      ["non-array actionChecklist", { ...baseValid, actionChecklist: "check logs" }],
+      ["non-string actionChecklist item", { ...baseValid, actionChecklist: [42] }],
+      ["blank journeyId", { ...baseValid, journeyId: "" }],
+      ["numeric releaseVersion", { ...baseValid, releaseVersion: 1 }],
+      [
+        "missing note",
+        (() => {
+          const { note: _omit, ...rest } = baseValid;
+          return rest;
+        })(),
+      ],
+    ];
+
+    for (const [label, candidate] of invalidAlerts) {
+      assertInvalid(decoyAlert010.validate, candidate, label);
+    }
+  });
+});
