@@ -1,14 +1,16 @@
 # Agent Guide: Local CLI Workflows
 
-**Milestone 1 · Agent compatibility** · [Detection](detection.md) · [Configuration](configuration.md) · [Hooks & Guidance](hooks.md) · [Uninstall](../kits/vibe-coding/UNINSTALL.md)
+**Milestones 1–2 · Agent compatibility** · [Agent JSON Contract](agent-json.md) · [Detection](detection.md) · [Configuration](configuration.md) · [Hooks & Guidance](hooks.md) · [Uninstall](../kits/vibe-coding/UNINSTALL.md)
 
-This guide covers the ten steps tested on five reference projects. The workflow runs without a TTY, hosted account or MCP server.
+This guide covers the ten local steps tested on five reference projects. Every workflow runs without a TTY, hosted account, or MCP server, and exposes stable exit codes plus versioned, redacted JSON (`contractVersion: "1.0"`) so agents can branch without reading terminal prose.
 
 ## Non-Interactive Contract
 
 - **Closed stdin / no TTY**: Every local command exits cleanly with stdin closed (`< /dev/null`) and `NO_COLOR=1`. None prompts interactively.
+- **Versioned, redacted JSON (`contractVersion: "1.0"`)**: Every `--json` output of `init`, `hooks`, `config validate|explain|migrate`, and `check` (including `--staged`, `hooks run`, `--json-out`, and CLI error responses) preserves its root object and adds `contractVersion`, `command`, `outcome`, `exitCode`, and compact redacted `diagnostics[]`. See [Agent JSON Contract](agent-json.md) for the full specification.
+- **No truncated JSON**: Piped `stdout` and `stderr` buffers are flushed before exit so large JSON reports are never truncated.
 - **Offline setup** — The tests isolate `PATH` so external scanners are unavailable and use configurations without HTTP probes. For offline use, disable network checks and exclude external scanners from the environment. Installed tools may perform network requests or write to their own caches.
-- **Writes** — Preview `init`, `hooks install` and `hooks uninstall` before passing `--apply`. The configuration commands only inspect files. Report export options such as `--json-out` write files directly.
+- **Writes** — Preview `init`, `hooks install` and `hooks uninstall` before passing `--apply`. The configuration commands only inspect files. Report export options such as `--json-out` write files directly (and stay byte-for-byte consistent with `--json` stdout).
 - **Preserve user edits**: Existing `luregate.config.json`, `.github/workflows/luregate.yml`, `.cursor/rules/luregate.mdc`, and `supabase/tests/rls_*.sql` are never overwritten. `AGENTS.md`, `CLAUDE.md`, and supported Git hooks receive one delimited block (`<!-- luregate:start -->`…`<!-- luregate:end -->` or `# luregate:hook:start`…`# luregate:hook:end`) without altering surrounding text.
 - **No assumed ownership**: Luregate never infers private tables or owner columns; pass `--table <name> --owner <column>` only after explicit confirmation.
 
@@ -67,10 +69,12 @@ luregate check --staged --json
 luregate hooks run --json
 ```
 
-- **Exit `0`** (`overallStatus: "pass"`): at least one check ran and passed. Missing optional scanners appear as `status: "skipped"` and never count as passed.
-- **Exit `1`** (`overallStatus: "fail"`): read entries in `findings[]` with `status === "fail"`. Use `ruleId`, `file`, `line`, redacted `evidence`, and `assistantPrompt` to fix the root cause. Never weaken `luregate.config.json`, delete tests, or remove workflows to silence a finding.
-- **Exit `2`** (`overallStatus: "incomplete"`): missing/invalid config, empty check plan, or export failure. Fix the configuration before treating a run as clean.
-- Re-run `luregate check --json` (and `luregate check --staged --json` after `git add`) until exit `0`.
+- **Exit `0` + `outcome: "ok"`** (`overallStatus: "pass"`, `summary.skipped === 0`): at least one check ran and passed with no skipped optional checks and `diagnostics: []`.
+- **Exit `0` + `outcome: "ok-with-skips"`** (`overallStatus: "pass"`, `summary.skipped > 0`): executed checks passed, and optional checks were skipped (listed in `diagnostics[]` with `kind: "skipped"`, `findings[]`, and `coverage[]`). Skipped checks never count as passed.
+- **Exit `1` + `outcome: "finding"`** (`overallStatus: "fail"`): read entries in `diagnostics[]` (`kind === "finding"`) or `findings[]` (`status === "fail"`). Use `code`/`ruleId`, `file`, `line`, redacted `evidence`, and `remediation`/`assistantPrompt` to fix the root cause. Never weaken `luregate.config.json`, delete tests, or remove workflows to silence a finding.
+- **Exit `2` + `outcome: "incomplete"`** (`overallStatus: "incomplete"`): missing/invalid config (`CFG-01`), empty or all-skipped plan (`CFG-02`), non-Git staged run (`HOOK-01`), or required scanner failure. Fix prerequisites before treating a run as clean.
+- **Exit `2` + `outcome: "error"`**: CLI usage error (`CLI_USAGE_ERROR`), export write failure on a passing check (`CLI_EXPORT_ERROR`), or runtime failure (`CLI_EXECUTION_ERROR`).
+- Re-run `luregate check --json` (and `luregate check --staged --json` after `git add`) until exit `0`. When using `--json-out <file>` alongside `--json`, the file matches `stdout` byte for byte.
 
 Before reporting a fix, inspect `coverage[]` in JSON or `runs[0].properties.coverage` in SARIF. Each entry has a `kind` and a `status`, plus `tool` for external scanners. A method can have several entries if some routes completed and others failed to respond. Older reports without coverage leave the scope unknown.
 
@@ -102,39 +106,53 @@ luregate hooks status --json
 - Files edited inside Luregate markers or using unsupported formats are left untouched (`action: "preserved"`).
 - Finally, remove remaining unmodified files created by `luregate init` (`luregate.config.json`, `.github/workflows/luregate.yml`, generated `supabase/tests/rls_*.sql`) only after confirming provenance and absence of user edits with `git status` / `git diff` (see [`kits/vibe-coding/UNINSTALL.md`](../kits/vibe-coding/UNINSTALL.md)).
 
-## Exit Code Reference
+## Exit Code and State Matrix
+
+Every stabilized `--json` response includes `contractVersion: "1.0"`, `command`, `outcome`, `exitCode`, and compact redacted `diagnostics[]` (preserving domain `schemaVersion` fields such as config `"0.1.0"` / `"1.0"`). Agents distinguish all five states directly from `(exitCode, outcome)` without parsing prose:
+
+| State | Exit code | `outcome` | Where to inspect |
+| --- | :---: | --- | --- |
+| Clean success | `0` | `"ok"` | Command payload (`plan`, `config`, `findings`, `coverage`) |
+| Success with skipped checks | `0` | `"ok-with-skips"` | `diagnostics[]` (`kind: "skipped"`), `findings[]`, `coverage[]` |
+| Finding / invalid config | `1` | `"finding"` | `diagnostics[]` (`kind: "finding"` with `code`, `file`, `line`/`path`, `remediation`) |
+| Incomplete check | `2` | `"incomplete"` | `diagnostics[]` (`kind: "incomplete"` with `code`, `file`, `remediation`) |
+| Execution / usage error | `2` | `"error"` | `error` and `diagnostics[]` (`kind: "error"` with `code`, `file`, `remediation`) |
 
 | Command | `0` | `1` | `2` |
 | --- | --- | --- | --- |
-| `luregate init` | Dry-run or applied plan succeeded | — | Usage error, invalid override, or incomplete ownership |
-| `luregate config validate\|explain\|migrate` | Valid config / explanation / dry-run preview | Invalid config, unknown `--root` or `--profile` | Usage error or missing/unreadable config file |
-| `luregate check`, `luregate hooks run` | All executed checks passed (`pass`) | One or more findings failed (`fail`) | Incomplete check (`incomplete`), missing config, or export error |
-| `luregate hooks status\|install\|uninstall` | Status or dry-run/applied plan succeeded | — | Usage error, missing target flag, or unsafe hook path |
-| `luregate doctor` | Required prerequisites and config present | — | Missing required prerequisite or config |
+| `luregate init` | Dry-run or applied plan succeeded (`ok`) | — | Usage error, invalid override, overrides file error, unsafe path, or incomplete ownership (`error`) |
+| `luregate config validate\|explain\|migrate` | Valid config / explanation / dry-run preview (`ok`) | Invalid config, unknown `--root` or `--profile` (`finding`) | Usage error or missing/unreadable config file (`error`) |
+| `luregate check`, `luregate hooks run` | Executed checks passed (`ok` or `ok-with-skips`) | One or more findings failed (`finding`) | Incomplete check (`incomplete`), or usage / export / runtime error (`error`) |
+| `luregate hooks status\|install\|uninstall` | Status or dry-run/applied plan succeeded (`ok`) | — | Usage error, missing target flag, or unsafe hook path (`error`) |
+| `luregate doctor` | Required prerequisites and config present (text only) | — | Missing required prerequisite or config (text only) |
+
+See [Agent JSON Contract](agent-json.md) for the full diagnostic schema, error envelope format, redaction rules, and `--json-out` consistency rules.
 
 ## Verified Workflow Coverage
 
-Coverage is enforced end-to-end by [`packages/cli/src/agent-workflow.test.ts`](../packages/cli/src/agent-workflow.test.ts) on fresh temporary Git checkouts of all five reference fixtures with stdin closed and external scanners excluded from `PATH`:
+Coverage is enforced end-to-end by [`packages/cli/src/agent-workflow.test.ts`](../packages/cli/src/agent-workflow.test.ts) and [`packages/cli/src/agent-json.test.ts`](../packages/cli/src/agent-json.test.ts) on fresh temporary Git checkouts of all five reference fixtures with stdin closed, no TTY, isolated `PATH`, and unreachable proxy variables:
 
 ```bash
 npm test
-# Or run the agent E2E suite directly after build:
-node --test packages/cli/dist/agent-workflow.test.js
+# Or run the agent E2E and JSON contract suites directly after build:
+node --test packages/cli/dist/agent-workflow.test.js packages/cli/dist/agent-json.test.js
 ```
 
 | Reference fixture | Discovery dry-run | Hooks dry-run | Explicit init & opt-ins | Config validate / explain / migrate / doctor | Baseline offline check | Synthetic finding (`exit 1`, redacted) | Fix & recheck (`exit 0`) | User edits added | Removal dry-run | Clean removal preserving edits | Coverage |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `nextjs-supabase` | Pass | Pass | Pass | Pass | Pass | Pass (`SEC-01`) | Pass | Pass | Pass | Pass | 10/10 |
-| `fastapi-postgres` | Pass | Pass | Pass | Pass | Pass | Pass (`SEC-02`) | Pass | Pass | Pass | Pass | 10/10 |
-| `go-service` | Pass | Pass | Pass | Pass | Pass | Pass (`SEC-02`) | Pass | Pass | Pass | Pass | 10/10 |
-| `infra-only` | Pass | Pass | Pass | Pass | Pass | Pass (`SEC-02`) | Pass | Pass | Pass | Pass | 10/10 |
-| `mixed-workspace` | Pass | Pass | Pass | Pass | Pass | Pass (`SEC-01`) | Pass | Pass | Pass | Pass | 10/10 |
+| `nextjs-supabase` | Pass | Pass | Pass | Pass | Pass (`ok`) | Pass (`SEC-01`) | Pass | Pass | Pass | Pass | 10/10 |
+| `fastapi-postgres` | Pass | Pass | Pass | Pass | Pass (`ok-with-skips`) | Pass (`SEC-02`) | Pass | Pass | Pass | Pass | 10/10 |
+| `go-service` | Pass | Pass | Pass | Pass | Pass (`ok-with-skips`) | Pass (`SEC-02`) | Pass | Pass | Pass | Pass | 10/10 |
+| `infra-only` | Pass | Pass | Pass | Pass | Pass (`ok-with-skips`) | Pass (`SEC-02`) | Pass | Pass | Pass | Pass | 10/10 |
+| `mixed-workspace` | Pass | Pass | Pass | Pass | Pass (`ok-with-skips`) | Pass (`SEC-01`) | Pass | Pass | Pass | Pass | 10/10 |
 
-Additional E2E checks in the same suite verify byte-for-byte restoration of pre-existing rules/hooks, preservation of user edits inside Luregate markers, the Supabase explicit `--table`/`--owner` RLS finding (`RLS-02`) fix-and-recheck flow, and fail-closed `exit 2` behavior on uninitialized checkouts.
+Additional E2E checks verify five-state discrimination (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), JSON error envelopes on all four command families, synthetic sentinel redaction across success and error paths, `--json-out` / `stdout` parity including export failures, non-truncation of large (> 150 KiB) piped JSON payloads, byte-for-byte restoration of pre-existing rules/hooks, preservation of user edits inside Luregate markers, and the Supabase explicit `--table`/`--owner` RLS (`RLS-02`) fix-and-recheck flow.
 
-## Current Limits (Milestone 1)
+## Current Limits (Milestone 2)
 
-- `luregate doctor` outputs terminal text only (no `--json` mode yet).
+- `luregate doctor` outputs terminal text only (no `--json` mode).
+- `luregate config schema` outputs raw Draft 2020-12 JSON Schema and does not accept `--json`.
 - `luregate hooks uninstall --all` reverts managed hooks and assistant guidance (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/luregate.mdc`); removing `luregate.config.json`, `.github/workflows/luregate.yml`, and `supabase/tests/rls_*.sql` remains an explicit git-verified step per `UNINSTALL.md` so customized files are never deleted automatically.
-- `luregate check` executes `0.1.0` configurations directly; progressive `1.0` configurations are validated, explained, and previewed via `luregate config`.
-- Uniform versioned/redacted JSON error envelopes across every command belong to Milestone 2, and release gating with elapsed-time and output-size budgets belongs to Milestone 5.
+- `luregate check` executes `schemaVersion: "0.1.0"` configurations directly and returns `incomplete` (`CFG-01`, exit `2`) on `"1.0"` configurations; `luregate check --staged` and `luregate config` support both `"0.1.0"` and `"1.0"`.
+- Network/decoy commands (`self-test`, `exercise`, `catalog`, `canary`, `demo`) are outside the Milestone 2 local agent JSON contract.
+- Release gating with elapsed-time and output-size budgets belongs to Milestone 5.

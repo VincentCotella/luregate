@@ -10,6 +10,16 @@ import {
   type RunChecksOptions,
   type RunStagedChecksOptions,
 } from "@luregate/core";
+import {
+  AGENT_JSON_CONTRACT_VERSION,
+  buildCheckDiagnostics,
+  buildCliErrorEnvelope,
+  computeCheckOutcome,
+  hasJsonFlag,
+  redactCliText,
+  toDiagnosticFile,
+  type AgentDiagnostic,
+} from "./agent-json.js";
 
 export type CheckStdoutFormat = "terminal" | "json" | "markdown" | "sarif";
 export type CheckExportFormat = "json" | "markdown" | "sarif";
@@ -37,6 +47,13 @@ export interface RunCheckCommandDeps {
   writeStdout?: (line: string) => void;
   writeStderr?: (line: string) => void;
   cwd?: string;
+  commandName?: "check" | "hooks run";
+}
+
+export interface RenderCheckReportOptions {
+  command?: "check" | "hooks run";
+  configPath?: string;
+  exportDiagnostics?: AgentDiagnostic[];
 }
 
 const VALUE_OPTION_PREFIXES = [
@@ -98,7 +115,7 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
     const resolvedPath = resolve(cwd, rawPath);
     const existing = outputFormatByResolvedPath.get(resolvedPath);
     if (existing && existing !== format) {
-      return `Conflicting output formats (${existing} and ${format}) for path "${rawPath}".`;
+      return `Conflicting output formats (${existing} and ${format}) for path "${redactCliText(rawPath)}".`;
     }
     if (!existing) {
       outputFormatByResolvedPath.set(resolvedPath, format);
@@ -156,11 +173,11 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
         continue;
       }
 
-      return { ok: false, error: `Unknown option for "luregate check": ${arg}` };
+      return { ok: false, error: `Unknown option for "luregate check": ${redactCliText(arg)}` };
     }
 
     if (hasTargetDir) {
-      return { ok: false, error: `Unexpected positional argument for "luregate check": ${arg}` };
+      return { ok: false, error: `Unexpected positional argument for "luregate check": ${redactCliText(arg)}` };
     }
     targetDir = arg;
     hasTargetDir = true;
@@ -178,9 +195,30 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
   };
 }
 
-export function renderCheckReport(report: CheckReport, format: CheckStdoutFormat): string {
+export function renderCheckReport(
+  report: CheckReport,
+  format: CheckStdoutFormat,
+  options: RenderCheckReportOptions = {},
+): string {
   if (format === "json") {
-    return JSON.stringify(report, null, 2);
+    const exportDiagnostics = options.exportDiagnostics ?? [];
+    const { outcome, exitCode } = computeCheckOutcome(report, exportDiagnostics.length);
+    const diagnostics = buildCheckDiagnostics(report, {
+      configPath: options.configPath,
+      exportDiagnostics,
+    });
+    return JSON.stringify(
+      {
+        contractVersion: AGENT_JSON_CONTRACT_VERSION,
+        command: options.command ?? "check",
+        outcome,
+        exitCode,
+        ...report,
+        diagnostics,
+      },
+      null,
+      2,
+    );
   }
   if (format === "markdown") {
     return formatMarkdownReport(report);
@@ -200,54 +238,138 @@ export async function runCheckCommand(
   const writeStderr = deps.writeStderr ?? ((line: string) => console.error(line));
   const executeChecks = deps.runChecks ?? runChecksAsync;
   const executeStaged = deps.runStaged ?? runStagedChecks;
+  const command = deps.commandName ?? "check";
+  const wantsJson = hasJsonFlag(args);
 
   const parsed = parseCheckArgs(args, cwd);
   if (!parsed.ok) {
-    writeStderr(parsed.error);
+    const safeError = redactCliText(parsed.error);
+    if (wantsJson) {
+      const envelope = buildCliErrorEnvelope({
+        command,
+        code: "CLI_USAGE_ERROR",
+        message: safeError,
+        remediation:
+          command === "hooks run"
+            ? "Run `luregate help` for supported `luregate hooks run` options."
+            : "Run `luregate help` for supported `luregate check` flags and export options.",
+      });
+      writeStdout(JSON.stringify(envelope, null, 2));
+    } else {
+      writeStderr(safeError);
+    }
     return 2;
   }
 
   const targetDir = resolve(cwd, parsed.value.targetDir);
   const configPath = parsed.value.configPath ? resolve(cwd, parsed.value.configPath) : undefined;
 
-  const report = parsed.value.staged
-    ? executeStaged({ targetDir, configPath })
-    : await executeChecks({ targetDir, configPath });
+  let report: CheckReport;
+  try {
+    report = parsed.value.staged
+      ? executeStaged({ targetDir, configPath })
+      : await executeChecks({ targetDir, configPath });
+  } catch (err) {
+    const safeMessage = redactCliText(err instanceof Error ? err.message : String(err));
+    if (parsed.value.stdoutFormat === "json") {
+      const envelope = buildCliErrorEnvelope({
+        command,
+        code: "CLI_EXECUTION_ERROR",
+        message: safeMessage,
+        remediation:
+          "Verify the target directory and configuration file are accessible, then re-run the check.",
+      });
+      writeStdout(JSON.stringify(envelope, null, 2));
+    } else {
+      writeStderr(`luregate ${command}: ${safeMessage}`);
+    }
+    return 2;
+  }
 
-  const renderedCache = new Map<CheckStdoutFormat, string>();
-  const getRendered = (format: CheckStdoutFormat): string => {
-    const cached = renderedCache.get(format);
+  const exportDiagnostics: AgentDiagnostic[] = [];
+  const nonJsonCache = new Map<Exclude<CheckStdoutFormat, "json">, string>();
+  const getNonJsonRendered = (format: Exclude<CheckStdoutFormat, "json">): string => {
+    const cached = nonJsonCache.get(format);
     if (cached !== undefined) return cached;
     const rendered = renderCheckReport(report, format);
-    renderedCache.set(format, rendered);
+    nonJsonCache.set(format, rendered);
     return rendered;
   };
+  const renderJson = (): string =>
+    renderCheckReport(report, "json", {
+      command,
+      configPath,
+      exportDiagnostics,
+    });
 
-  let hadExportFailure = false;
-  for (const output of parsed.value.outputs) {
+  const nonJsonOutputs = parsed.value.outputs.filter((o) => o.format !== "json");
+  const jsonOutputs = parsed.value.outputs.filter((o) => o.format === "json");
+
+  const recordExportFailure = (output: CheckOutputTarget, err: unknown): void => {
+    const detail = redactCliText(err instanceof Error ? err.message : String(err));
+    const safePath = redactCliText(output.path);
+    const message = `Failed to write ${output.format} report to "${safePath}": ${detail}`;
+    exportDiagnostics.push({
+      code: "CLI_EXPORT_ERROR",
+      kind: "error",
+      severity: "error",
+      message,
+      file: toDiagnosticFile(cwd, resolve(cwd, output.path)),
+      remediation:
+        "Ensure the export path points to a writable file path (not an existing directory) and re-run the command.",
+    });
+    if (parsed.value.stdoutFormat !== "json") {
+      writeStderr(message);
+    }
+  };
+
+  // Write non-JSON exports first so any export failure is reflected consistently in `--json-out` and `--json` stdout.
+  for (const output of nonJsonOutputs) {
     const outputPath = resolve(cwd, output.path);
     try {
       mkdirSync(dirname(outputPath), { recursive: true });
-      const content = getRendered(output.format);
+      const content = getNonJsonRendered(output.format as Exclude<CheckStdoutFormat, "json">);
       writeFileSync(outputPath, content.endsWith("\n") ? content : `${content}\n`, "utf8");
     } catch (err) {
-      hadExportFailure = true;
-      const detail = err instanceof Error ? err.message : String(err);
-      writeStderr(`Failed to write ${output.format} report to "${output.path}": ${detail}`);
+      recordExportFailure(output, err);
     }
   }
 
-  writeStdout(getRendered(parsed.value.stdoutFormat));
+  let jsonContent: string | undefined;
+  const writtenJsonPaths: string[] = [];
+  let hadJsonExportFailure = false;
 
-  const verdictExitCode =
-    report.overallStatus === "pass"
-      ? 0
-      : report.overallStatus === "fail"
-        ? 1
-        : 2;
-
-  if (hadExportFailure && verdictExitCode === 0) {
-    return 2;
+  for (const output of jsonOutputs) {
+    const outputPath = resolve(cwd, output.path);
+    try {
+      mkdirSync(dirname(outputPath), { recursive: true });
+      jsonContent ??= renderJson();
+      writeFileSync(outputPath, jsonContent.endsWith("\n") ? jsonContent : `${jsonContent}\n`, "utf8");
+      writtenJsonPaths.push(outputPath);
+    } catch (err) {
+      hadJsonExportFailure = true;
+      recordExportFailure(output, err);
+    }
   }
-  return verdictExitCode;
+
+  // If one `--json-out` target failed after an earlier `--json-out` succeeded, re-sync written files with final JSON.
+  if (hadJsonExportFailure) {
+    jsonContent = renderJson();
+    for (const writtenPath of writtenJsonPaths) {
+      try {
+        writeFileSync(writtenPath, jsonContent.endsWith("\n") ? jsonContent : `${jsonContent}\n`, "utf8");
+      } catch {
+        // Already recorded failure context; leave best-effort sync non-fatal.
+      }
+    }
+  }
+
+  if (parsed.value.stdoutFormat === "json") {
+    jsonContent ??= renderJson();
+    writeStdout(jsonContent);
+  } else {
+    writeStdout(getNonJsonRendered(parsed.value.stdoutFormat));
+  }
+
+  return computeCheckOutcome(report, exportDiagnostics.length).exitCode;
 }

@@ -30,6 +30,14 @@ import {
   type InitJsonOutput,
 } from "@luregate/core";
 
+import {
+  AGENT_JSON_CONTRACT_VERSION,
+  type AgentDiagnostic,
+  type AgentJsonCommand,
+  type AgentJsonContractFields,
+  type AgentJsonOutcome,
+} from "./agent-json.js";
+
 const CLI_PATH = fileURLToPath(new URL("./bin.js", import.meta.url));
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const FIXTURES_DIR = resolve(REPO_ROOT, "fixtures");
@@ -139,7 +147,7 @@ interface CommandResult {
   stderr: string;
 }
 
-interface HooksMutationJson {
+interface HooksMutationJson extends AgentJsonContractFields {
   mode: "dry-run" | "applied";
   targetDir: string;
   pendingChanges: number;
@@ -150,6 +158,28 @@ interface HooksMutationJson {
     action: string;
     reason: string;
   }>;
+}
+
+type ContractInitJson = InitJsonOutput & AgentJsonContractFields;
+type ContractHooksStatusJson = HooksStatusReport & AgentJsonContractFields;
+type ContractConfigValidationJson = ConfigValidationResult & AgentJsonContractFields;
+type ContractConfigExplainJson = ConfigExplainResult & AgentJsonContractFields;
+type ContractConfigMigrateJson = ConfigMigrationPreviewResult & AgentJsonContractFields;
+type ContractCheckJson = CheckReport & AgentJsonContractFields;
+
+function assertContractHeader(
+  payload: AgentJsonContractFields,
+  expected: {
+    command: AgentJsonCommand;
+    outcome: AgentJsonOutcome;
+    exitCode: 0 | 1 | 2;
+  },
+): void {
+  assert.equal(payload.contractVersion, AGENT_JSON_CONTRACT_VERSION);
+  assert.equal(payload.command, expected.command);
+  assert.equal(payload.outcome, expected.outcome);
+  assert.equal(payload.exitCode, expected.exitCode);
+  assert.ok(Array.isArray(payload.diagnostics));
 }
 
 function locateBinary(name: string, fallbacks: string[]): string {
@@ -370,7 +400,10 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
         const res = runCliClosedStdin(["init", "--json"], repoDir, env);
         assert.equal(res.status, 0, res.stderr);
         assert.equal(res.stderr, "");
-        const parsed = JSON.parse(res.stdout) as InitJsonOutput;
+        const parsed = JSON.parse(res.stdout) as ContractInitJson;
+        assertContractHeader(parsed, { command: "init", outcome: "ok", exitCode: 0 });
+        assert.deepEqual(parsed.diagnostics, []);
+        assert.equal(parsed.schemaVersion, "0.1.0");
 
         assert.equal(parsed.mode, "dry-run");
         assert.equal(parsed.detection.guarantees.offline, true);
@@ -412,7 +445,9 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
       recordStep("hooks-preview-dry-run", () => {
         const statusRes = runCliClosedStdin(["hooks", "status", "--json"], repoDir, env);
         assert.equal(statusRes.status, 0, statusRes.stderr);
-        const statusJson = JSON.parse(statusRes.stdout) as HooksStatusReport;
+        const statusJson = JSON.parse(statusRes.stdout) as ContractHooksStatusJson;
+        assertContractHeader(statusJson, { command: "hooks status", outcome: "ok", exitCode: 0 });
+        assert.deepEqual(statusJson.diagnostics, []);
         assert.ok(statusJson.gitRepoRoot);
         assert.ok(statusJson.hooks.every((h) => h.status === "absent"));
         assert.ok(statusJson.guidance.every((g) => g.status === "absent"));
@@ -424,6 +459,8 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
         );
         assert.equal(previewRes.status, 0, previewRes.stderr);
         const previewJson = JSON.parse(previewRes.stdout) as HooksMutationJson;
+        assertContractHeader(previewJson, { command: "hooks install", outcome: "ok", exitCode: 0 });
+        assert.deepEqual(previewJson.diagnostics, []);
         assert.equal(previewJson.mode, "dry-run");
         assert.equal(previewJson.pendingChanges, 3);
 
@@ -482,17 +519,21 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
 
         const validateRes = runCliClosedStdin(["config", "validate", "--json"], repoDir, env);
         assert.equal(validateRes.status, 0, validateRes.stderr);
-        const validateJson = JSON.parse(validateRes.stdout) as ConfigValidationResult;
+        const validateJson = JSON.parse(validateRes.stdout) as ContractConfigValidationJson;
+        assertContractHeader(validateJson, { command: "config validate", outcome: "ok", exitCode: 0 });
         assert.equal(validateJson.valid, true);
         assert.equal(validateJson.schemaVersion, "0.1.0");
         assert.equal(validateJson.errors.length, 0);
+        assert.deepEqual(validateJson.diagnostics, []);
         assert.equal(validateJson.guarantees.offline, true);
         assert.equal(validateJson.guarantees.filesWritten, false);
         assert.equal(validateJson.guarantees.scannersExecuted, false);
 
         const explainRes = runCliClosedStdin(["config", "explain", "--json"], repoDir, env);
         assert.equal(explainRes.status, 0, explainRes.stderr);
-        const explainJson = JSON.parse(explainRes.stdout) as ConfigExplainResult;
+        const explainJson = JSON.parse(explainRes.stdout) as ContractConfigExplainJson;
+        assertContractHeader(explainJson, { command: "config explain", outcome: "ok", exitCode: 0 });
+        assert.equal(explainJson.schemaVersion, "0.1.0");
         assert.equal(explainJson.ok, true);
         assert.equal(explainJson.guarantees.offline, true);
         assert.ok(
@@ -502,7 +543,8 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
 
         const migrateRes = runCliClosedStdin(["config", "migrate", "--json"], repoDir, env);
         assert.equal(migrateRes.status, 0, migrateRes.stderr);
-        const migrateJson = JSON.parse(migrateRes.stdout) as ConfigMigrationPreviewResult;
+        const migrateJson = JSON.parse(migrateRes.stdout) as ContractConfigMigrateJson;
+        assertContractHeader(migrateJson, { command: "config migrate", outcome: "ok", exitCode: 0 });
         assert.equal(migrateJson.ok, true);
         assert.equal(migrateJson.mutated, false);
         assert.equal(migrateJson.fromVersion, "0.1.0");
@@ -526,7 +568,7 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
       recordStep("baseline-offline-check", () => {
         const checkRes = runCliClosedStdin(["check", "--json"], repoDir, env);
         assert.equal(checkRes.status, 0, checkRes.stderr);
-        const report = JSON.parse(checkRes.stdout) as CheckReport;
+        const report = JSON.parse(checkRes.stdout) as ContractCheckJson;
         assert.equal(report.overallStatus, "pass");
         assert.equal(report.summary.failed, 0);
         assert.equal(report.summary.incomplete, 0);
@@ -538,23 +580,33 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
         assert.ok(scannedMatch && Number(scannedMatch[1]) > 0, `Expected N > 0 files scanned: ${secOk.summary}`);
 
         if (fixture.id === "nextjs-supabase") {
+          assertContractHeader(report, { command: "check", outcome: "ok", exitCode: 0 });
+          assert.deepEqual(report.diagnostics, []);
           assert.equal(report.summary.skipped, 0);
           assert.deepEqual(report.coverage?.filter((entry) => entry.status === "ran"), [
             { kind: "secret-scan", status: "ran" },
           ]);
           assert.equal(report.coverage?.find((entry) => entry.kind === "static-sql")?.status, "needs-configuration");
         } else {
+          assertContractHeader(report, { command: "check", outcome: "ok-with-skips", exitCode: 0 });
           assert.equal(report.summary.skipped, 2);
           const skippedIds = report.findings
             .filter((f) => f.status === "skipped")
             .map((f) => f.ruleId)
             .sort();
           assert.deepEqual(skippedIds, ["EXT-GITLEAKS-MISSING", "EXT-TRIVY-MISSING"]);
+          assert.deepEqual(
+            report.diagnostics.map((d: AgentDiagnostic) => `${d.kind}:${d.code}`).sort(),
+            ["skipped:EXT-GITLEAKS-MISSING", "skipped:EXT-TRIVY-MISSING"],
+          );
+          assert.ok(report.diagnostics.every((d) => Boolean(d.tool) && Boolean(d.remediation)));
         }
 
         const stagedRes = runCliClosedStdin(["check", "--staged", "--json"], repoDir, env);
         assert.equal(stagedRes.status, 0, stagedRes.stderr);
-        const stagedReport = JSON.parse(stagedRes.stdout) as CheckReport;
+        const stagedReport = JSON.parse(stagedRes.stdout) as ContractCheckJson;
+        assertContractHeader(stagedReport, { command: "check", outcome: "ok", exitCode: 0 });
+        assert.deepEqual(stagedReport.diagnostics, []);
         assert.equal(stagedReport.overallStatus, "pass");
       });
 
@@ -572,9 +624,17 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
           false,
           `${fixture.id}: raw synthetic secret must never appear in check output`,
         );
-        const failReport = JSON.parse(failRes.stdout) as CheckReport;
+        const failReport = JSON.parse(failRes.stdout) as ContractCheckJson;
+        assertContractHeader(failReport, { command: "check", outcome: "finding", exitCode: 1 });
         assert.equal(failReport.overallStatus, "fail");
         assert.ok(failReport.summary.failed >= 1);
+        const failDiag = failReport.diagnostics.find(
+          (d) => d.kind === "finding" && d.code === sample.expectedRuleId,
+        );
+        assert.ok(failDiag, `${fixture.id}: expected ${sample.expectedRuleId} diagnostic`);
+        assert.equal(failDiag.file, sample.relativePath);
+        assert.ok(typeof failDiag.line === "number" && failDiag.line >= 1);
+        assert.ok(failDiag.remediation && failDiag.remediation.length > 0);
 
         const finding = failReport.findings.find(
           (f) => f.status === "fail" && f.ruleId === sample.expectedRuleId,
@@ -593,8 +653,19 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
           false,
           `${fixture.id}: raw synthetic secret must never appear in staged output`,
         );
-        const stagedFailReport = JSON.parse(stagedFail.stdout) as CheckReport;
+        const stagedFailReport = JSON.parse(stagedFail.stdout) as ContractCheckJson;
+        assertContractHeader(stagedFailReport, { command: "hooks run", outcome: "finding", exitCode: 1 });
         assert.equal(stagedFailReport.overallStatus, "fail");
+        assert.ok(
+          stagedFailReport.diagnostics.some(
+            (d) =>
+              d.kind === "finding" &&
+              d.code === sample.expectedRuleId &&
+              d.file === sample.relativePath &&
+              typeof d.line === "number" &&
+              Boolean(d.remediation),
+          ),
+        );
         assert.ok(
           stagedFailReport.findings.some(
             (f) => f.status === "fail" && f.ruleId === sample.expectedRuleId && f.file === sample.relativePath,
@@ -874,15 +945,28 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
 
     const validateMissing = runCliClosedStdin(["config", "validate", "--json"], repoDir, env);
     assert.equal(validateMissing.status, 2);
-    const validateJson = JSON.parse(validateMissing.stdout) as ConfigValidationResult;
+    assert.equal(validateMissing.stderr, "");
+    const validateJson = JSON.parse(validateMissing.stdout) as ContractConfigValidationJson;
+    assertContractHeader(validateJson, { command: "config validate", outcome: "error", exitCode: 2 });
     assert.equal(validateJson.valid, false);
     assert.equal(validateJson.fileMissing, true);
+    assert.equal(validateJson.schemaVersion, undefined);
+    assert.equal(validateJson.diagnostics[0]?.code, "CFG_FILE_NOT_FOUND");
+    assert.equal(validateJson.diagnostics[0]?.kind, "error");
+    assert.equal(validateJson.diagnostics[0]?.file, "luregate.config.json");
+    assert.ok(validateJson.diagnostics[0]?.remediation);
 
     const checkMissing = runCliClosedStdin(["check", "--json"], repoDir, env);
     assert.equal(checkMissing.status, 2);
-    const checkJson = JSON.parse(checkMissing.stdout) as CheckReport;
+    assert.equal(checkMissing.stderr, "");
+    const checkJson = JSON.parse(checkMissing.stdout) as ContractCheckJson;
+    assertContractHeader(checkJson, { command: "check", outcome: "incomplete", exitCode: 2 });
     assert.equal(checkJson.overallStatus, "incomplete");
     assert.ok(checkJson.findings.some((f) => f.ruleId === "CFG-01" && f.status === "incomplete"));
+    assert.equal(checkJson.diagnostics[0]?.code, "CFG-01");
+    assert.equal(checkJson.diagnostics[0]?.kind, "incomplete");
+    assert.equal(checkJson.diagnostics[0]?.file, "luregate.config.json");
+    assert.ok(checkJson.diagnostics[0]?.remediation);
 
     const doctorMissing = runCliClosedStdin(["doctor"], repoDir, env);
     assert.equal(doctorMissing.status, 2);

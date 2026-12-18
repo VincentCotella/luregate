@@ -13,6 +13,15 @@ import {
   type GuidanceTarget,
   type HookIntegration,
 } from "@luregate/core";
+import {
+  AGENT_JSON_CONTRACT_VERSION,
+  buildCliErrorEnvelope,
+  buildHooksMutationDiagnostics,
+  buildHooksStatusDiagnostics,
+  hasJsonFlag,
+  redactCliText,
+  type AgentJsonCommand,
+} from "./agent-json.js";
 import { runCheckCommand } from "./check.js";
 
 export type HooksSubcommand = "install" | "uninstall" | "status" | "run";
@@ -46,7 +55,7 @@ export function parseHooksArgs(args: string[]): ParsedHooksArgs {
   if (sub !== "install" && sub !== "uninstall" && sub !== "status" && sub !== "run") {
     throw new Error(
       sub
-        ? `Unknown hooks subcommand: "${sub}".\n${HOOKS_USAGE}`
+        ? `Unknown hooks subcommand: "${redactCliText(sub)}".\n${HOOKS_USAGE}`
         : `Missing hooks subcommand.\n${HOOKS_USAGE}`,
     );
   }
@@ -88,7 +97,7 @@ export function parseHooksArgs(args: string[]): ParsedHooksArgs {
       }
 
       if (sub === "status") {
-        throw new Error(`Unknown option for "luregate hooks status": ${arg}`);
+        throw new Error(`Unknown option for "luregate hooks status": ${redactCliText(arg)}`);
       }
 
       if (arg === "--apply") {
@@ -137,11 +146,11 @@ export function parseHooksArgs(args: string[]): ParsedHooksArgs {
         continue;
       }
 
-      throw new Error(`Unknown option for "luregate hooks ${sub}": ${arg}`);
+      throw new Error(`Unknown option for "luregate hooks ${sub}": ${redactCliText(arg)}`);
     }
 
     if (hasTargetDir) {
-      throw new Error(`Unexpected positional argument for "luregate hooks ${sub}": ${arg}`);
+      throw new Error(`Unexpected positional argument for "luregate hooks ${sub}": ${redactCliText(arg)}`);
     }
     targetDir = arg;
     hasTargetDir = true;
@@ -158,6 +167,52 @@ export function parseHooksArgs(args: string[]): ParsedHooksArgs {
   };
 }
 
+function inferHooksCommand(args: string[]): AgentJsonCommand {
+  const sub = args[0];
+  if (sub === "status") return "hooks status";
+  if (sub === "install") return "hooks install";
+  if (sub === "uninstall") return "hooks uninstall";
+  if (sub === "run") return "hooks run";
+  return "hooks";
+}
+
+function classifyHooksError(
+  sub: "install" | "uninstall" | "status",
+  message: string,
+): { code: string; remediation: string } {
+  if (
+    message.includes("Select at least one") ||
+    message.includes("Specify at least one") ||
+    message.includes("No hook or guidance target")
+  ) {
+    return {
+      code: "CLI_USAGE_ERROR",
+      remediation:
+        sub === "uninstall"
+          ? "Pass at least one target flag such as `--native`, `--claude`, `--cursor`, or `--all`."
+          : "Pass at least one target flag such as `--native`, `--pre-commit`, `--husky`, `--lefthook`, `--agents`, `--claude`, or `--cursor`.",
+    };
+  }
+  if (
+    message.includes("Refusing to") ||
+    message.includes("outside the repository") ||
+    message.includes("core.hooksPath") ||
+    message.includes("symlink") ||
+    message.includes("Not inside a Git") ||
+    message.includes("Git repository")
+  ) {
+    return {
+      code: "CLI_UNSAFE_PATH",
+      remediation:
+        "Ensure you are inside a Git repository with a repository-local hooks directory, or use a declarative hook manager (`--pre-commit`, `--husky`, `--lefthook`).",
+    };
+  }
+  return {
+    code: "CLI_EXECUTION_ERROR",
+    remediation: `Inspect repository state and permissions, then retry \`luregate hooks ${sub} --json\`.`,
+  };
+}
+
 export async function runHooksCommand(
   args: string[],
   deps: RunHooksCommandDeps = {},
@@ -165,12 +220,26 @@ export async function runHooksCommand(
   const cwd = deps.cwd ?? process.cwd();
   const writeStdout = deps.writeStdout ?? ((line: string) => console.log(line));
   const writeStderr = deps.writeStderr ?? ((line: string) => console.error(line));
+  const wantsJson = hasJsonFlag(args);
 
   let parsed: ParsedHooksArgs;
   try {
     parsed = parseHooksArgs(args);
   } catch (err) {
-    writeStderr(`luregate hooks: ${err instanceof Error ? err.message : String(err)}`);
+    const safeMessage = redactCliText(err instanceof Error ? err.message : String(err));
+    if (wantsJson) {
+      const firstLine = safeMessage.split("\n")[0] ?? safeMessage;
+      const envelope = buildCliErrorEnvelope({
+        command: inferHooksCommand(args),
+        code: "CLI_USAGE_ERROR",
+        message: firstLine,
+        remediation:
+          "Use `luregate hooks status|install|uninstall|run` with valid options (run `luregate help` for usage).",
+      });
+      writeStdout(JSON.stringify(envelope, null, 2));
+    } else {
+      writeStderr(`luregate hooks: ${safeMessage}`);
+    }
     return 2;
   }
 
@@ -182,19 +251,45 @@ export async function runHooksCommand(
       cwd,
       writeStdout,
       writeStderr,
+      commandName: "hooks run",
     });
   }
 
   const targetDir = resolve(cwd, parsed.targetDir);
 
   if (parsed.subcommand === "status") {
-    const status = inspectHooksStatus(targetDir);
-    if (parsed.asJson) {
-      writeStdout(JSON.stringify(status, null, 2));
-    } else {
-      writeStdout(formatHooksStatus(status));
+    try {
+      const status = inspectHooksStatus(targetDir);
+      if (parsed.asJson) {
+        const payload = {
+          contractVersion: AGENT_JSON_CONTRACT_VERSION,
+          command: "hooks status" as const,
+          outcome: "ok" as const,
+          exitCode: 0 as const,
+          ...status,
+          diagnostics: buildHooksStatusDiagnostics(status),
+        };
+        writeStdout(JSON.stringify(payload, null, 2));
+      } else {
+        writeStdout(formatHooksStatus(status));
+      }
+      return 0;
+    } catch (err) {
+      const safeMessage = redactCliText(err instanceof Error ? err.message : String(err));
+      if (parsed.asJson) {
+        const classified = classifyHooksError("status", safeMessage);
+        const envelope = buildCliErrorEnvelope({
+          command: "hooks status",
+          code: classified.code,
+          message: safeMessage,
+          remediation: classified.remediation,
+        });
+        writeStdout(JSON.stringify(envelope, null, 2));
+      } else {
+        writeStderr(`luregate hooks status: ${safeMessage}`);
+      }
+      return 2;
     }
-    return 0;
   }
 
   if (parsed.subcommand === "install") {
@@ -211,19 +306,25 @@ export async function runHooksCommand(
         const pendingChanges = plan.changes.filter(
           (c) => c.action !== "unchanged" && c.action !== "preserved",
         ).length;
+        const changes = plan.changes.map((c) => ({
+          kind: c.kind,
+          target: c.target,
+          relativePath: c.relativePath,
+          action: c.action,
+          reason: c.reason,
+        }));
         writeStdout(
           JSON.stringify(
             {
+              contractVersion: AGENT_JSON_CONTRACT_VERSION,
+              command: "hooks install",
+              outcome: "ok",
+              exitCode: 0,
               mode: parsed.apply ? "applied" : "dry-run",
               targetDir: plan.targetDir,
               pendingChanges,
-              changes: plan.changes.map((c) => ({
-                kind: c.kind,
-                target: c.target,
-                relativePath: c.relativePath,
-                action: c.action,
-                reason: c.reason,
-              })),
+              changes,
+              diagnostics: buildHooksMutationDiagnostics(changes),
             },
             null,
             2,
@@ -234,7 +335,19 @@ export async function runHooksCommand(
       }
       return 0;
     } catch (err) {
-      writeStderr(`luregate hooks install: ${err instanceof Error ? err.message : String(err)}`);
+      const safeMessage = redactCliText(err instanceof Error ? err.message : String(err));
+      if (parsed.asJson) {
+        const classified = classifyHooksError("install", safeMessage);
+        const envelope = buildCliErrorEnvelope({
+          command: "hooks install",
+          code: classified.code,
+          message: safeMessage,
+          remediation: classified.remediation,
+        });
+        writeStdout(JSON.stringify(envelope, null, 2));
+      } else {
+        writeStderr(`luregate hooks install: ${safeMessage}`);
+      }
       return 2;
     }
   }
@@ -253,19 +366,25 @@ export async function runHooksCommand(
       const pendingChanges = plan.changes.filter(
         (c) => c.action !== "unchanged" && c.action !== "preserved",
       ).length;
+      const changes = plan.changes.map((c) => ({
+        kind: c.kind,
+        target: c.target,
+        relativePath: c.relativePath,
+        action: c.action,
+        reason: c.reason,
+      }));
       writeStdout(
         JSON.stringify(
           {
+            contractVersion: AGENT_JSON_CONTRACT_VERSION,
+            command: "hooks uninstall",
+            outcome: "ok",
+            exitCode: 0,
             mode: parsed.apply ? "applied" : "dry-run",
             targetDir: plan.targetDir,
             pendingChanges,
-            changes: plan.changes.map((c) => ({
-              kind: c.kind,
-              target: c.target,
-              relativePath: c.relativePath,
-              action: c.action,
-              reason: c.reason,
-            })),
+            changes,
+            diagnostics: buildHooksMutationDiagnostics(changes),
           },
           null,
           2,
@@ -276,7 +395,19 @@ export async function runHooksCommand(
     }
     return 0;
   } catch (err) {
-    writeStderr(`luregate hooks uninstall: ${err instanceof Error ? err.message : String(err)}`);
+    const safeMessage = redactCliText(err instanceof Error ? err.message : String(err));
+    if (parsed.asJson) {
+      const classified = classifyHooksError("uninstall", safeMessage);
+      const envelope = buildCliErrorEnvelope({
+        command: "hooks uninstall",
+        code: classified.code,
+        message: safeMessage,
+        remediation: classified.remediation,
+      });
+      writeStdout(JSON.stringify(envelope, null, 2));
+    } else {
+      writeStderr(`luregate hooks uninstall: ${safeMessage}`);
+    }
     return 2;
   }
 }

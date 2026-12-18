@@ -15,6 +15,7 @@ import {
   styleAnsi,
   type ExternalScannerTool,
 } from "@luregate/core";
+import { flushOutputStreams, redactCliText } from "./agent-json.js";
 import { runCheckCommand } from "./check.js";
 import { runConfigCommand } from "./config.js";
 import { runHooksCommand } from "./hooks.js";
@@ -600,62 +601,70 @@ function cmdCatalog(args: string[]): number {
   return 0;
 }
 
-async function main(): Promise<void> {
-  const [, , command, ...rest] = process.argv;
-
+async function dispatch(command: string | undefined, rest: string[]): Promise<number> {
   if (!command || command === "help" || command === "--help" || command === "-h") {
     printHelp();
-    process.exit(0);
+    return 0;
   }
 
   if (command === "doctor") {
-    process.exit(cmdDoctor(rest[0] ?? "."));
+    return cmdDoctor(rest[0] ?? ".");
   }
 
   if (command === "init") {
-    try {
-      process.exitCode = cmdInit(rest);
-    } catch (error) {
-      console.error("luregate init:", error instanceof Error ? error.message : String(error));
-      process.exitCode = 2;
-    }
-    return;
+    return cmdInit(rest);
   }
 
   if (command === "hooks") {
-    process.exit(await runHooksCommand(rest));
+    return runHooksCommand(rest);
   }
 
   if (command === "config") {
-    process.exit(runConfigCommand(rest));
+    return runConfigCommand(rest);
   }
 
   if (command === "check") {
-    process.exit(await cmdCheck(rest));
+    return cmdCheck(rest);
   }
 
   if (command === "self-test") {
-    process.exit(await cmdSelfTest(rest));
+    return cmdSelfTest(rest);
   }
 
   if (command === "exercise") {
-    process.exit(await cmdExercise(rest));
+    return cmdExercise(rest);
   }
 
   if (command === "catalog") {
-    process.exit(cmdCatalog(rest));
+    return cmdCatalog(rest);
   }
 
   if (command === "canary") {
-    process.exit(cmdCanary(rest));
+    return cmdCanary(rest);
   }
 
   if (command === "demo") {
-    process.exit(await cmdDemo());
+    return cmdDemo();
   }
 
-  console.error(`Unknown command: "${command}". Run "luregate help" for usage.`);
-  process.exit(2);
+  console.error(`Unknown command: "${redactCliText(command)}". Run "luregate help" for usage.`);
+  return 2;
+}
+
+async function main(): Promise<void> {
+  const [, , command, ...rest] = process.argv;
+  let exitCode = 0;
+
+  try {
+    exitCode = await dispatch(command, rest);
+  } catch (error) {
+    const safeMessage = redactCliText(error instanceof Error ? error.message : String(error));
+    console.error(`luregate: ${safeMessage}`);
+    exitCode = 2;
+  }
+
+  process.exitCode = exitCode;
+  await flushOutputStreams();
 }
 
 void main();
