@@ -47,6 +47,84 @@ function splitSqlStatements(sql: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+const SQL_OP_CHAR = /[!<>=:+\-*/~@#^&|?%`]/;
+const AUTH_UID_CALL = `(?:auth|"auth")\\s*\\.\\s*(?:uid|"uid")\\s*\\(\\s*\\)`;
+const AUTH_UID_DIRECT_RE = new RegExp(`^${AUTH_UID_CALL}$`, "i");
+const AUTH_UID_SUBSELECT_RE = new RegExp(
+  `^select\\s+(?:${AUTH_UID_CALL}|\\(\\s*${AUTH_UID_CALL}\\s*\\))(?:\\s+(?:(as)\\s+)?([a-z_][a-z0-9_$]*|"(?:[^"]|"")+"))?$`,
+  "i",
+);
+const SUBSELECT_CLAUSE_KEYWORDS = new Set([
+  "from",
+  "where",
+  "group",
+  "having",
+  "order",
+  "limit",
+  "offset",
+  "union",
+  "intersect",
+  "except",
+  "for",
+  "fetch",
+  "window",
+  "into",
+]);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isIdentChar(ch: string): boolean {
+  return /[a-zA-Z0-9_$]/.test(ch);
+}
+
+function isPrecededByDot(input: string, index: number): boolean {
+  let i = index - 1;
+  while (i >= 0 && /\s/.test(input[i]!)) {
+    i--;
+  }
+  return i >= 0 && input[i] === ".";
+}
+
+function advanceQuoted(input: string, index: number): number {
+  const ch = input[index];
+  if (ch === "'" || ch === '"') {
+    const isEscapeString =
+      ch === "'" &&
+      index > 0 &&
+      (input[index - 1] === "e" || input[index - 1] === "E") &&
+      (index === 1 || !isIdentChar(input[index - 2]!));
+    let i = index + 1;
+    while (i < input.length) {
+      if (isEscapeString && input[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (input[i] === ch) {
+        if (input[i + 1] === ch) {
+          i += 2;
+          continue;
+        }
+        return i + 1;
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  if (ch === "$" && (index === 0 || !isIdentChar(input[index - 1]!))) {
+    const tagMatch = /^\$(?:[a-zA-Z_][a-zA-Z0-9_]*)?\$/.exec(input.slice(index));
+    if (tagMatch) {
+      const tag = tagMatch[0];
+      const end = input.indexOf(tag, index + tag.length);
+      return end === -1 ? -1 : end + tag.length;
+    }
+  }
+
+  return index;
+}
+
 function extractParenExpr(statement: string, keyword: "USING" | "WITH CHECK"): string | null {
   const regex = new RegExp(`\\b${keyword.replace(" ", "\\s+")}\\s*\\(`, "i");
   const match = regex.exec(statement);
@@ -55,6 +133,12 @@ function extractParenExpr(statement: string, keyword: "USING" | "WITH CHECK"): s
   let depth = 0;
   const start = match.index + match[0].length - 1;
   for (let i = start; i < statement.length; i++) {
+    const next = advanceQuoted(statement, i);
+    if (next === -1) return null;
+    if (next !== i) {
+      i = next - 1;
+      continue;
+    }
     const ch = statement[i];
     if (ch === "(") depth++;
     else if (ch === ")") {
@@ -191,21 +275,198 @@ function isAlwaysFalseExpr(expr: string): boolean {
   );
 }
 
-function hasOwnerEqualityCheck(expr: string, ownerColumn: string): boolean {
-  const compact = expr.replace(/\s+/g, " ").trim().toLowerCase();
-  const col = ownerColumn.toLowerCase();
+function readIdentEnd(input: string, start: number): number {
+  let end = start + 1;
+  while (end < input.length && isIdentChar(input[end]!)) {
+    end++;
+  }
+  return end;
+}
 
-  if (/\bor\s+(?:true|1\s*=\s*1)\b/i.test(compact)) {
-    return false;
+function scanTopLevel(
+  input: string,
+  onWord?: (word: string, start: number, end: number) => boolean | void,
+  onChar?: (ch: string, index: number) => boolean | void,
+): boolean {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let caseDepth = 0;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    const next = advanceQuoted(input, i);
+    if (next === -1) return false;
+    if (next !== i) {
+      i = next - 1;
+      continue;
+    }
+
+    if (ch === "(") parenDepth++;
+    else if (ch === ")") {
+      if (parenDepth === 0) return false;
+      parenDepth--;
+    } else if (ch === "[") bracketDepth++;
+    else if (ch === "]") {
+      if (bracketDepth === 0) return false;
+      bracketDepth--;
+    } else if (isIdentChar(ch)) {
+      const end = readIdentEnd(input, i);
+      if (!isPrecededByDot(input, i)) {
+        const word = input.slice(i, end).toUpperCase();
+        if (word === "CASE") {
+          caseDepth++;
+        } else if (word === "END") {
+          if (caseDepth === 0) return false;
+          caseDepth--;
+        } else if (parenDepth === 0 && bracketDepth === 0 && caseDepth === 0) {
+          if (onWord?.(word, i, end) === false) return false;
+        }
+      }
+      i = end - 1;
+    } else if (parenDepth === 0 && bracketDepth === 0 && caseDepth === 0) {
+      if (onChar?.(ch, i) === false) return false;
+    }
   }
 
-  const authUid = `(?:\\(\\s*select\\s+auth\\.uid\\(\\)\\s*\\)|auth\\.uid\\(\\))`;
-  const colRef = `(?:[a-z0-9_]+\\.)?"?${col.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"?`;
+  return parenDepth === 0 && bracketDepth === 0 && caseDepth === 0;
+}
 
-  const leftMatch = new RegExp(`${authUid}\\s*=\\s*${colRef}`, "i");
-  const rightMatch = new RegExp(`${colRef}\\s*=\\s*${authUid}`, "i");
+function stripOuterParens(expr: string): string {
+  let current = expr.trim();
+  while (current.startsWith("(") && current.endsWith(")")) {
+    let depth = 0;
+    let wrapsWhole = true;
+    for (let i = 0; i < current.length; i++) {
+      const next = advanceQuoted(current, i);
+      if (next === -1) return current;
+      if (next !== i) {
+        i = next - 1;
+        continue;
+      }
+      const ch = current[i];
+      if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth === 0 && i < current.length - 1) {
+          wrapsWhole = false;
+          break;
+        }
+      }
+    }
+    if (!wrapsWhole || depth !== 0) break;
+    current = current.slice(1, -1).trim();
+  }
+  return current;
+}
 
-  return leftMatch.test(compact) || rightMatch.test(compact);
+function splitTopLevelLogical(expr: string, operator: "OR" | "AND"): string[] | null {
+  let pendingBetween = false;
+  const parts: string[] = [];
+  let partStart = 0;
+
+  const ok = scanTopLevel(expr, (word, start, end) => {
+    if (word === "BETWEEN") {
+      pendingBetween = true;
+    } else if (word === "AND" && pendingBetween) {
+      pendingBetween = false;
+    } else if (word === operator) {
+      const segment = expr.slice(partStart, start).trim();
+      if (!segment) return false;
+      parts.push(segment);
+      partStart = end;
+      pendingBetween = false;
+    }
+  });
+
+  if (!ok) return null;
+  const tail = expr.slice(partStart).trim();
+  if (!tail) return null;
+  parts.push(tail);
+  return parts;
+}
+
+function splitSingleTopLevelEquals(expr: string): [string, string] | null {
+  let eqIndex = -1;
+
+  const ok = scanTopLevel(expr, undefined, (ch, index) => {
+    if (ch !== "=") return;
+    const prev = index > 0 ? expr[index - 1]! : "";
+    const after = index + 1 < expr.length ? expr[index + 1]! : "";
+    if (SQL_OP_CHAR.test(prev) || SQL_OP_CHAR.test(after)) return;
+    if (eqIndex !== -1) return false;
+    eqIndex = index;
+  });
+
+  if (!ok || eqIndex === -1) return null;
+  const lhs = expr.slice(0, eqIndex).trim();
+  const rhs = expr.slice(eqIndex + 1).trim();
+  return lhs && rhs ? [lhs, rhs] : null;
+}
+
+function isAuthUidExpr(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const unwrapped = stripOuterParens(trimmed);
+
+  if (AUTH_UID_DIRECT_RE.test(unwrapped)) {
+    return true;
+  }
+
+  if (unwrapped !== trimmed) {
+    const match = AUTH_UID_SUBSELECT_RE.exec(unwrapped);
+    if (match) {
+      const asKeyword = match[1];
+      const alias = match[2];
+      if (!alias || asKeyword || alias.startsWith('"')) {
+        return true;
+      }
+      return !SUBSELECT_CLAUSE_KEYWORDS.has(alias.toLowerCase());
+    }
+  }
+
+  return false;
+}
+
+function isOwnerColumnRef(raw: string, ownerColumn: string): boolean {
+  const col = normalizeIdentifier(ownerColumn);
+  if (!col) return false;
+  const unwrapped = stripOuterParens(raw.trim());
+  const escapedCol = escapeRegExp(col);
+  const qualifier = `(?:"(?:[^"]|"")+"|[a-z0-9_]+)`;
+  const pattern = new RegExp(
+    `^(?:${qualifier}\\s*\\.\\s*){0,2}(?:${escapedCol}|"${escapedCol}")$`,
+    "i",
+  );
+  return pattern.test(unwrapped);
+}
+
+function isAtomicOwnerEquality(expr: string, ownerColumn: string): boolean {
+  const pair = splitSingleTopLevelEquals(expr);
+  if (!pair) return false;
+  const [lhs, rhs] = pair;
+  return (
+    (isAuthUidExpr(lhs) && isOwnerColumnRef(rhs, ownerColumn)) ||
+    (isOwnerColumnRef(lhs, ownerColumn) && isAuthUidExpr(rhs))
+  );
+}
+
+function hasOwnerEqualityCheck(expr: string, ownerColumn: string): boolean {
+  const unwrapped = stripOuterParens(expr);
+  if (!unwrapped) return false;
+
+  const orBranches = splitTopLevelLogical(unwrapped, "OR");
+  if (!orBranches) return false;
+  if (orBranches.length > 1) {
+    return orBranches.every((branch) => hasOwnerEqualityCheck(branch, ownerColumn));
+  }
+
+  const andBranches = splitTopLevelLogical(unwrapped, "AND");
+  if (!andBranches) return false;
+  if (andBranches.length > 1) {
+    return andBranches.some((branch) => hasOwnerEqualityCheck(branch, ownerColumn));
+  }
+
+  return isAtomicOwnerEquality(unwrapped, ownerColumn);
 }
 
 export function runRlsChecks(
