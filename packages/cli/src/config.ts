@@ -6,10 +6,19 @@ import {
   formatConfigMigrationTerminal,
   formatConfigValidationTerminal,
   previewConfigMigrationFile,
-  redactSecretText,
   validateConfigFile,
   type ConfigJsonSchemaTarget,
 } from "@luregate/core";
+import {
+  AGENT_JSON_CONTRACT_VERSION,
+  buildCliErrorEnvelope,
+  buildConfigDiagnostics,
+  hasJsonFlag,
+  redactCliText,
+  sanitizeJsonValue,
+  type AgentJsonCommand,
+  type AgentJsonOutcome,
+} from "./agent-json.js";
 
 export type ConfigSubcommand = "validate" | "schema" | "explain" | "migrate" | "help";
 
@@ -111,7 +120,7 @@ export function parseConfigArgs(args: string[]): ParseConfigArgsResult {
   ) {
     return {
       ok: false,
-      error: `Unknown config subcommand "${redactSecretText(rawSub)}". Supported: validate, schema, explain, migrate.`,
+      error: `Unknown config subcommand "${redactCliText(rawSub)}". Supported: validate, schema, explain, migrate.`,
     };
   }
 
@@ -133,7 +142,7 @@ export function parseConfigArgs(args: string[]): ParseConfigArgsResult {
         if (read.value !== "all" && read.value !== "0.1.0" && read.value !== "1.0") {
           return {
             ok: false,
-            error: `Invalid value "${redactSecretText(read.value)}" for --version (supported: all, 0.1.0, 1.0).`,
+            error: `Invalid value "${redactCliText(read.value)}" for --version (supported: all, 0.1.0, 1.0).`,
           };
         }
         version = read.value;
@@ -141,7 +150,7 @@ export function parseConfigArgs(args: string[]): ParseConfigArgsResult {
       }
       return {
         ok: false,
-        error: `Unknown argument for "luregate config schema": ${redactSecretText(arg)}`,
+        error: `Unknown argument for "luregate config schema": ${redactCliText(arg)}`,
       };
     }
     return { ok: true, value: { subcommand: "schema", version } };
@@ -202,14 +211,14 @@ export function parseConfigArgs(args: string[]): ParseConfigArgsResult {
 
       return {
         ok: false,
-        error: `Unknown option for "luregate config ${rawSub}": ${redactSecretText(arg)}`,
+        error: `Unknown option for "luregate config ${rawSub}": ${redactCliText(arg)}`,
       };
     }
 
     if (hasTargetDir) {
       return {
         ok: false,
-        error: `Unexpected positional argument for "luregate config ${rawSub}": ${redactSecretText(arg)}`,
+        error: `Unexpected positional argument for "luregate config ${rawSub}": ${redactCliText(arg)}`,
       };
     }
     targetDir = arg;
@@ -236,14 +245,46 @@ export function parseConfigArgs(args: string[]): ParseConfigArgsResult {
   };
 }
 
+function inferConfigCommand(args: string[]): AgentJsonCommand {
+  const sub = args[0];
+  if (sub === "validate") return "config validate";
+  if (sub === "explain") return "config explain";
+  if (sub === "migrate") return "config migrate";
+  return "config";
+}
+
+function isConfigFileIoError(
+  fileMissing: boolean | undefined,
+  errors: Array<{ code: string }>,
+): boolean {
+  return Boolean(fileMissing) || errors.some((e) => e.code === "CFG_FILE_READ_ERROR");
+}
+
 export function runConfigCommand(args: string[], deps: RunConfigCommandDeps = {}): number {
   const cwd = deps.cwd ?? process.cwd();
   const writeStdout = deps.writeStdout ?? ((line: string) => console.log(line));
   const writeStderr = deps.writeStderr ?? ((line: string) => console.error(line));
+  // `luregate config schema` emits raw Draft 2020-12 JSON Schema and does not accept `--json`.
+  const wantsJsonError = args[0] !== "schema" && hasJsonFlag(args);
 
   const parsed = parseConfigArgs(args);
   if (!parsed.ok) {
-    writeStderr(parsed.error);
+    const safeError = redactCliText(parsed.error);
+    if (wantsJsonError) {
+      const command = inferConfigCommand(args);
+      const envelope = buildCliErrorEnvelope({
+        command,
+        code: "CLI_USAGE_ERROR",
+        message: safeError,
+        remediation:
+          command === "config migrate"
+            ? "`luregate config migrate` is a dry-run preview only and does not accept write/apply flags. Run `luregate config migrate --json`."
+            : "Run `luregate config --help` for supported subcommands and options.",
+      });
+      writeStdout(JSON.stringify(envelope, null, 2));
+    } else {
+      writeStderr(safeError);
+    }
     return 2;
   }
 
@@ -262,40 +303,108 @@ export function runConfigCommand(args: string[], deps: RunConfigCommandDeps = {}
   const targetDir = resolve(cwd, cmd.targetDir);
   const configPath = cmd.configPath ? resolve(cwd, cmd.configPath) : undefined;
 
-  if (cmd.subcommand === "validate") {
-    const result = validateConfigFile(targetDir, configPath);
-    if (cmd.asJson) {
-      writeStdout(JSON.stringify(result, null, 2));
-    } else {
-      writeStdout(formatConfigValidationTerminal(result));
-    }
-    if (result.valid) return 0;
-    return result.fileMissing ? 2 : 1;
-  }
+  try {
+    if (cmd.subcommand === "validate") {
+      const result = validateConfigFile(targetDir, configPath);
+      const isFileIo = isConfigFileIoError(result.fileMissing, result.errors);
+      const exitCode: 0 | 1 | 2 = result.valid ? 0 : isFileIo ? 2 : 1;
+      const outcome: AgentJsonOutcome = result.valid ? "ok" : isFileIo ? "error" : "finding";
 
-  if (cmd.subcommand === "explain") {
-    const result = explainConfigFile({
-      targetDir,
-      configPath,
-      root: cmd.root,
-      profile: cmd.profile,
-    });
-    if (cmd.asJson) {
-      writeStdout(JSON.stringify(result, null, 2));
-    } else {
-      writeStdout(formatConfigExplainTerminal(result));
+      if (cmd.asJson) {
+        const sanitizedResult =
+          result.config !== undefined
+            ? { ...result, config: sanitizeJsonValue(result.config) }
+            : result;
+        const payload = {
+          contractVersion: AGENT_JSON_CONTRACT_VERSION,
+          command: "config validate" as const,
+          outcome,
+          exitCode,
+          ...sanitizedResult,
+          diagnostics: buildConfigDiagnostics(
+            targetDir,
+            result.configPath,
+            result.errors,
+            result.warnings,
+          ),
+        };
+        writeStdout(JSON.stringify(payload, null, 2));
+      } else {
+        writeStdout(formatConfigValidationTerminal(result));
+      }
+      return exitCode;
     }
-    if (result.ok) return 0;
-    return result.fileMissing ? 2 : 1;
-  }
 
-  // migrate (strictly dry-run preview without writing any file)
-  const result = previewConfigMigrationFile(targetDir, configPath);
-  if (cmd.asJson) {
-    writeStdout(JSON.stringify(result, null, 2));
-  } else {
-    writeStdout(formatConfigMigrationTerminal(result));
+    if (cmd.subcommand === "explain") {
+      const result = explainConfigFile({
+        targetDir,
+        configPath,
+        root: cmd.root,
+        profile: cmd.profile,
+      });
+      const isFileIo = isConfigFileIoError(result.fileMissing, result.errors);
+      const exitCode: 0 | 1 | 2 = result.ok ? 0 : isFileIo ? 2 : 1;
+      const outcome: AgentJsonOutcome = result.ok ? "ok" : isFileIo ? "error" : "finding";
+
+      if (cmd.asJson) {
+        const payload = {
+          contractVersion: AGENT_JSON_CONTRACT_VERSION,
+          command: "config explain" as const,
+          outcome,
+          exitCode,
+          ...result,
+          diagnostics: buildConfigDiagnostics(
+            targetDir,
+            result.configPath,
+            result.errors,
+            result.warnings,
+          ),
+        };
+        writeStdout(JSON.stringify(payload, null, 2));
+      } else {
+        writeStdout(formatConfigExplainTerminal(result));
+      }
+      return exitCode;
+    }
+
+    // migrate (strictly dry-run preview without writing any file)
+    const result = previewConfigMigrationFile(targetDir, configPath);
+    const isFileIo = isConfigFileIoError(result.fileMissing, result.errors);
+    const exitCode: 0 | 1 | 2 = result.ok ? 0 : isFileIo ? 2 : 1;
+    const outcome: AgentJsonOutcome = result.ok ? "ok" : isFileIo ? "error" : "finding";
+
+    if (cmd.asJson) {
+      const payload = {
+        contractVersion: AGENT_JSON_CONTRACT_VERSION,
+        command: "config migrate" as const,
+        outcome,
+        exitCode,
+        ...result,
+        diagnostics: buildConfigDiagnostics(
+          targetDir,
+          result.configPath,
+          result.errors,
+          result.warnings,
+        ),
+      };
+      writeStdout(JSON.stringify(payload, null, 2));
+    } else {
+      writeStdout(formatConfigMigrationTerminal(result));
+    }
+    return exitCode;
+  } catch (err) {
+    const safeMessage = redactCliText(err instanceof Error ? err.message : String(err));
+    if (cmd.asJson) {
+      const envelope = buildCliErrorEnvelope({
+        command: `config ${cmd.subcommand}`,
+        code: "CLI_EXECUTION_ERROR",
+        message: safeMessage,
+        remediation: `Verify the configuration file is readable and retry \`luregate config ${cmd.subcommand} --json\`.`,
+      });
+      writeStdout(JSON.stringify(envelope, null, 2));
+    } else {
+      writeStderr(`luregate config ${cmd.subcommand}: ${safeMessage}`);
+    }
+    return 2;
   }
-  if (result.ok) return 0;
-  return result.fileMissing ? 2 : 1;
 }
