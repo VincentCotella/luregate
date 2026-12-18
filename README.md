@@ -84,7 +84,7 @@ Using a coding assistant? Give it the suggested fix and ask it to preserve exist
 - **Database access** — For a declared Supabase/PostgreSQL table, Gate inspects migration SQL for row-level security (RLS) rules on reads. A passing static check does not establish what a deployed database allows.
 - **API access** — For configured `GET` or `HEAD` routes, Gate compares HTTP status codes for the owner, another test user and an anonymous visitor. It does not inspect response bodies or test writes.
 
-See [which examples Gate missed or flagged incorrectly](docs/accuracy.md) in the offline benchmark. External scanners and HTTP checks may use the network. See the [configuration guide](docs/configuration.md) and [coverage proposal](docs/coverage-map.md) for configuration details and planned work.
+The [offline benchmark](docs/accuracy.md) records the results for 24 labeled cases and the four verdicts that changed. External scanners and HTTP checks may use the network. See the [configuration guide](docs/configuration.md) and [coverage proposal](docs/coverage-map.md) for configuration details and planned work.
 
 ## CLI commands
 

@@ -80,6 +80,43 @@ function writeRel(root: string, relPath: string, content: string): void {
   writeFileSync(abs, content, "utf8");
 }
 
+test("full and staged checks agree on Vite references while only the full run evaluates RLS", (t) => {
+  const env = isolatedEnv();
+  const repo = initGitRepo(env);
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  writeRel(repo, "luregate.config.json", JSON.stringify({
+    projectName: "vite-app",
+    migrationsDir: "migrations",
+    privateTables: [{ table: "documents", ownerColumn: "owner_id" }],
+  }));
+  const localPassword = "DUMMY_LOCAL_ONLY";
+  writeRel(repo, ".env.example", `DATABASE_URL=postgresql://dev:${localPassword}@localhost:5432/app_dev\n`);
+  const writePolicy = (predicate: string) => writeRel(repo, "migrations/001.sql", `
+    CREATE TABLE documents (owner_id uuid NOT NULL);
+    ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
+    CREATE POLICY read_own ON documents FOR SELECT TO authenticated USING (${predicate});
+  `);
+  const check = (staged: boolean, exit: number, rules: string[]) => {
+    const args = staged ? ["check", "--staged", "--json"] : ["check", "--json"];
+    const result = runCli(args, repo, env);
+    assert.equal(result.status, exit, result.stderr || result.stdout);
+    const report = JSON.parse(result.stdout) as { findings: { ruleId: string }[] };
+    assert.deepEqual(report.findings.map((f) => f.ruleId).sort(), rules);
+  };
+
+  writeRel(repo, "client.ts", "export const key = import.meta.env.VITE_SUPABASE_SERVICE_ROLE_KEY;\n");
+  writePolicy("owner_id = auth.uid() OR owner_id IS NOT NULL");
+  assert.equal(runGit(repo, ["add", "."], env).status, 0);
+  check(false, 1, ["RLS-02", "SEC-01"]);
+
+  writeRel(repo, "client.ts", "export const key = import.meta.env.VITE_SUPABASE_ANON_KEY;\n");
+  writePolicy("(SELECT auth.uid() AS uid) = owner_id");
+  check(false, 0, ["RLS-OK", "SEC-OK"]);
+  check(true, 1, ["SEC-01"]);
+  assert.equal(runGit(repo, ["add", "."], env).status, 0);
+  check(true, 0, ["SEC-OK"]);
+});
+
 test("real git commit enforces installed native hook on staged index content, preserves existing hook, executes no project code, and uninstalls cleanly", (t) => {
   const binDir = createLuregateShimBinDir();
   const env = isolatedEnv(binDir);

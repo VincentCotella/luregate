@@ -5,8 +5,8 @@
       "clean": 3,
       "seeded": 4,
       "expectedFindings": 4,
-      "falsePositives": 1,
-      "missed": 1,
+      "falsePositives": 0,
+      "missed": 0,
       "duplicates": 0,
       "incomplete": 1,
       "unexpected": 0
@@ -15,8 +15,8 @@
       "clean": 3,
       "seeded": 5,
       "expectedFindings": 5,
-      "falsePositives": 1,
-      "missed": 1,
+      "falsePositives": 0,
+      "missed": 0,
       "duplicates": 0,
       "incomplete": 1,
       "unexpected": 0
@@ -67,13 +67,11 @@
       "label": "clean",
       "expected": [],
       "observed": [
-        "SEC-02"
+        "SEC-OK"
       ],
-      "verdict": "fail",
+      "verdict": "pass",
       "outcome": "scored",
-      "falsePositives": [
-        "SEC-02"
-      ],
+      "falsePositives": [],
       "missed": [],
       "duplicates": []
     },
@@ -101,14 +99,12 @@
         "SEC-01"
       ],
       "observed": [
-        "SEC-OK"
-      ],
-      "verdict": "pass",
-      "outcome": "scored",
-      "falsePositives": [],
-      "missed": [
         "SEC-01"
       ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
       "duplicates": []
     },
     {
@@ -188,13 +184,11 @@
       "label": "clean",
       "expected": [],
       "observed": [
-        "RLS-02"
+        "RLS-OK"
       ],
-      "verdict": "fail",
+      "verdict": "pass",
       "outcome": "scored",
-      "falsePositives": [
-        "RLS-02"
-      ],
+      "falsePositives": [],
       "missed": [],
       "duplicates": []
     },
@@ -238,14 +232,12 @@
         "RLS-02"
       ],
       "observed": [
-        "RLS-OK"
-      ],
-      "verdict": "pass",
-      "outcome": "scored",
-      "falsePositives": [],
-      "missed": [
         "RLS-02"
       ],
+      "verdict": "fail",
+      "outcome": "scored",
+      "falsePositives": [],
+      "missed": [],
       "duplicates": []
     },
     {

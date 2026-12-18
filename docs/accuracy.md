@@ -4,20 +4,28 @@ This small, synthetic benchmark checks the three native Gate controls. Each [cas
 
 ## Results on 24 cases
 
-The run used Node.js 22.24.0 and Luregate Core 0.1.0 at `776109c`. Gate reported 12 of the 14 expected findings. Two clean cases raised false alarms. All three missing prerequisites produced the expected incomplete results. One HTTP case expects two findings.
+Gate detected all 14 expected findings across 13 seeded cases. All eight clean cases passed. The three missing prerequisites produced the expected incomplete results. One HTTP case expects two findings.
 
 | Native check | Clean cases | Seeded cases | Expected findings | False positives | Missed | Duplicates | Incomplete | Unexpected runs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Secret scan | 3 | 4 | 4 | 1 | 1 | 0 | 1 | 0 |
-| Static SQL | 3 | 5 | 5 | 1 | 1 | 0 | 1 | 0 |
+| Secret scan | 3 | 4 | 4 | 0 | 0 | 0 | 1 | 0 |
+| Static SQL | 3 | 5 | 5 | 0 | 0 | 0 | 1 | 0 |
 | HTTP status codes | 2 | 4 | 5 | 0 | 0 | 0 | 1 | 0 |
 
-### Cases that need review
+### Four corrections since the first run
 
-- **Missed owner isolation failure** — `rls-fail-or-bypass-owner` reports `RLS-OK`. The policy also accepts every non-null owner ID, and the column is required. In a separate local PostgreSQL check, each signed-in user could read both rows.
-- **Missed client reference** — `secrets-fail-vite-client-env-ref` reports `SEC-OK`. The label expects `SEC-01` for a Vite client reference to a server-only key. The test checks the reference, without building a bundle or supplying a real key.
-- **False SQL alarm** — `rls-clean-pgdump-subselect-alias` raises `RLS-02` for an owner check using `SELECT auth.uid() AS uid`. PostgreSQL restricted each signed-in user to their own row.
-- **False secret alarm** — `secrets-clean-dummy-marker-db-uri` raises `SEC-02` for a localhost connection template. The label treats `DUMMY_LOCAL_ONLY` as a placeholder in this example. An actual local password could still be sensitive.
+The [original results](https://github.com/VincentCotella/luregate/blob/5342e59f123acbde3c265e3427a6e8754b7bef17/docs/accuracy-results.json) contained two false positives and two missed findings. We repeated the run with Node.js 22.24.0 on the same inputs and labels. The other 20 cases produced identical results.
+
+| Case | Original | Current | Reason |
+| --- | --- | --- | --- |
+| `rls-fail-or-bypass-owner` | `RLS-OK` | `RLS-02` | An alternative condition accepts every non-null owner ID. The column is required, so each signed-in user could read both rows. |
+| `rls-clean-pgdump-subselect-alias` | `RLS-02` | `RLS-OK` | The alias in `SELECT auth.uid() AS uid` preserves the equality check. Each signed-in user could read only their own row. |
+| `secrets-fail-vite-client-env-ref` | `SEC-OK` | `SEC-01` | Browser code references a privileged key through `import.meta.env`. The test checks the reference without building a bundle or supplying a real key. |
+| `secrets-clean-dummy-marker-db-uri` | `SEC-02` | `SEC-OK` | The sample uses the exact password marker `DUMMY_LOCAL_ONLY` in a localhost connection template in `.env.example`. Real local credentials still need protection. |
+
+The Vite check scans one line at a time for direct references and simple destructuring. It can miss aliases, multiline expressions and custom client prefixes. The `DUMMY_LOCAL_ONLY` exception applies only to database URLs in `.env.example` with a loopback host (`localhost`, `127.0.0.1` or `[::1]`). Gate still flags the same URL in a deployment file.
+
+Gate recognizes direct owner comparisons and simple scalar subqueries in either order. For an `OR`, every alternative must enforce the owner comparison. For an `AND`, one required comparison is sufficient. The check can flag valid policies expressed through casts, helper functions or other SQL it does not recognize.
 
 We checked the eight complete SQL cases separately on PostgreSQL 18.7 using the two synthetic identities from the [invoice walkthrough](invoice-evidence.md). Each case had one row per owner, explicit table-level read grants and six reads under the authenticated and anonymous roles. All 48 row counts matched the labels. The offline benchmark itself requires no database.
 
