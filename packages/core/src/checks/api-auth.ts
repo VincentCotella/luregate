@@ -97,9 +97,9 @@ export async function runApiAuthChecks(
         status: "incomplete",
         severity: "high",
         sourceTool: "luregate-api-auth",
-        title: "Incomplete API authorization check (missing staging config)",
-        summary: `Missing staging URL or test tokens (${missing.join(", ")}). Cannot verify BOLA/IDOR isolation.`,
-        evidence: "An incomplete check never counts as passing.",
+        title: "Incomplete HTTP status auth check (missing staging config)",
+        summary: `Missing staging URL or test tokens (${missing.join(", ")}). HTTP status probes could not be executed.`,
+        evidence: `Missing configuration: ${missing.join(", ")}; an incomplete HTTP status check never counts as passing.`,
         assistantPrompt: `Provide ${missing.join(", ")} as staging CI secrets (synthetic test users Alice & Bob only) and re-run luregate check.`,
       },
     ];
@@ -114,9 +114,9 @@ export async function runApiAuthChecks(
         status: "incomplete",
         severity: "high",
         sourceTool: "luregate-api-auth",
-        title: "Incomplete API authorization check (no routes configured)",
-        summary: "No routes were declared under apiAuth.routes. Cannot verify BOLA/IDOR isolation.",
-        evidence: "An empty API authorization plan never counts as passing.",
+        title: "Incomplete HTTP status auth check (no routes configured)",
+        summary: "No routes were declared under apiAuth.routes. HTTP status probes could not be executed.",
+        evidence: "0 routes declared under apiAuth.routes; an empty HTTP status check plan never counts as passing.",
       },
     ];
   }
@@ -157,17 +157,17 @@ export async function runApiAuthChecks(
         severity: "high",
         sourceTool: "luregate-api-auth",
         title: anyTimedOut
-          ? `Timed out probing staging route "${route.name}"`
-          : `Unreachable staging route "${route.name}"`,
-        summary: `Failed to reach ${method} ${route.path} on staging: ${errMsg}`,
-        evidence: `${method} ${url} -> ${errMsg}`,
+          ? `Timed out running HTTP status probe on "${route.name}"`
+          : `Failed HTTP status probe on "${route.name}"`,
+        summary: `HTTP status probe did not complete for ${method} ${route.path}: ${errMsg}.`,
+        evidence: `HTTP status probe: ${method} ${url} -> ${errMsg}`,
       });
       continue;
     }
 
     let routeFailed = false;
 
-    // 1. Anonymous visitor must be denied
+    // 1. Anonymous visitor must return an allowed deny status
     if (!allowedDenyStatuses.includes(anonRes.status)) {
       routeFailed = true;
       findings.push({
@@ -176,14 +176,14 @@ export async function runApiAuthChecks(
         status: "fail",
         severity: "critical",
         sourceTool: "luregate-api-auth",
-        title: `Unauthenticated access allowed on "${route.name}"`,
-        summary: `An anonymous request to ${method} ${route.path} returned HTTP ${anonRes.status} instead of ${allowedDenyStatuses.join("/")}.`,
-        evidence: `${method} ${route.path} -> anon=${anonRes.status} (expected ${allowedDenyStatuses.join("/")})`,
-        assistantPrompt: `Enforce server-side authentication middleware on ${method} ${route.path} so unauthenticated requests return 401/403. Preserve legitimate access for ${ownerName} and re-run luregate check.`,
+        title: `Unexpected HTTP status for unauthenticated probe on "${route.name}"`,
+        summary: `An unauthenticated ${method} request to ${route.path} returned HTTP ${anonRes.status}, outside the expected deny statuses (${allowedDenyStatuses.join("/")}). Response body was not inspected.`,
+        evidence: `HTTP status probe (response body not inspected): ${method} ${route.path} -> anon=${anonRes.status} (expected ${allowedDenyStatuses.join("/")})`,
+        assistantPrompt: `Verify server-side authentication on ${method} ${route.path} so unauthenticated requests return an expected deny status (${allowedDenyStatuses.join("/")}). Keep ${ownerName}'s requests returning HTTP ${expectedOwnerStatus} and re-run luregate check.`,
       });
     }
 
-    // 2. Cross-tenant user (BOLA / IDOR) must be denied
+    // 2. Cross-user probe must return an allowed deny status
     if (!allowedDenyStatuses.includes(otherRes.status)) {
       routeFailed = true;
       findings.push({
@@ -192,14 +192,14 @@ export async function runApiAuthChecks(
         status: "fail",
         severity: "critical",
         sourceTool: "luregate-api-auth",
-        title: `Cross-tenant BOLA/IDOR on "${route.name}"`,
-        summary: `${otherUser} accessed ${ownerName}'s resource at ${method} ${route.path} (HTTP ${otherRes.status}, expected ${allowedDenyStatuses.join("/")}).`,
-        evidence: `${method} ${route.path} -> ${otherUser}=${otherRes.status}, ${ownerName}=${ownerRes.status}, anon=${anonRes.status}`,
-        assistantPrompt: `Add a server-side ownership check in ${method} ${route.path} verifying that the authenticated user owns the requested resource before returning it. Keep ${ownerName}'s access returning ${expectedOwnerStatus} and re-run luregate check.`,
+        title: `Unexpected HTTP status for cross-user probe on "${route.name}"`,
+        summary: `A ${method} request to ${route.path} using ${otherUser}'s token returned HTTP ${otherRes.status}, outside the expected deny statuses (${allowedDenyStatuses.join("/")}) for ${ownerName}'s configured route. Response body was not inspected.`,
+        evidence: `HTTP status probe (response body not inspected): ${method} ${route.path} -> ${otherUser}=${otherRes.status} (expected ${allowedDenyStatuses.join("/")}), ${ownerName}=${ownerRes.status}, anon=${anonRes.status}`,
+        assistantPrompt: `Check server-side ownership enforcement on ${method} ${route.path} so requests with ${otherUser}'s token return an expected deny status (${allowedDenyStatuses.join("/")}) rather than HTTP ${otherRes.status}. Keep ${ownerName}'s requests returning HTTP ${expectedOwnerStatus} and re-run luregate check.`,
       });
     }
 
-    // 3. Legitimate owner must still succeed (catch deny-all regressions)
+    // 3. Owner probe must return expectedOwnerStatus (catch deny-all regressions)
     if (ownerRes.status !== expectedOwnerStatus) {
       routeFailed = true;
       findings.push({
@@ -208,10 +208,10 @@ export async function runApiAuthChecks(
         status: "fail",
         severity: "high",
         sourceTool: "luregate-api-auth",
-        title: `Legitimate owner blocked on "${route.name}"`,
-        summary: `${ownerName} received HTTP ${ownerRes.status} on their own resource ${method} ${route.path} (expected ${expectedOwnerStatus}).`,
-        evidence: `${method} ${route.path} -> ${ownerName}=${ownerRes.status} (expected ${expectedOwnerStatus})`,
-        assistantPrompt: `Fix authorization logic on ${method} ${route.path} so ${ownerName} can access their own resource (HTTP ${expectedOwnerStatus}) while continuing to block ${otherUser} and anonymous visitors.`,
+        title: `Unexpected HTTP status for owner probe on "${route.name}"`,
+        summary: `A ${method} request to ${route.path} using ${ownerName}'s token returned HTTP ${ownerRes.status} instead of the expected HTTP ${expectedOwnerStatus}. Response body was not inspected.`,
+        evidence: `HTTP status probe (response body not inspected): ${method} ${route.path} -> ${ownerName}=${ownerRes.status} (expected ${expectedOwnerStatus})`,
+        assistantPrompt: `Check authentication and authorization handling on ${method} ${route.path} so requests with ${ownerName}'s token return HTTP ${expectedOwnerStatus} while ${otherUser}'s and unauthenticated requests return ${allowedDenyStatuses.join("/")}.`,
       });
     }
 
@@ -222,9 +222,9 @@ export async function runApiAuthChecks(
         status: "pass",
         severity: "info",
         sourceTool: "luregate-api-auth",
-        title: `API authorization verified on "${route.name}"`,
-        summary: `${ownerName} receives HTTP ${ownerRes.status}; ${otherUser} (${otherRes.status}) and anonymous (${anonRes.status}) are denied.`,
-        evidence: `${method} ${route.path} -> ${ownerName}=${ownerRes.status}, ${otherUser}=${otherRes.status}, anon=${anonRes.status}`,
+        title: `HTTP status auth check passed on "${route.name}"`,
+        summary: `${method} ${route.path} returned expected HTTP statuses: ${ownerName}=${ownerRes.status} (expected ${expectedOwnerStatus}), ${otherUser}=${otherRes.status}, and anon=${anonRes.status} (in ${allowedDenyStatuses.join("/")}). Response bodies were not inspected.`,
+        evidence: `HTTP status probe (response bodies not inspected): ${method} ${route.path} -> ${ownerName}=${ownerRes.status}, ${otherUser}=${otherRes.status}, anon=${anonRes.status}`,
       });
     }
   }

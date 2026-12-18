@@ -220,9 +220,10 @@ export function runRlsChecks(
       category: "rls",
       status: "incomplete",
       severity: "high",
-      title: "Incomplete RLS verification",
-      summary: "No private tables were provided for RLS verification.",
-      evidence: "An empty RLS table list never counts as passing.",
+      title: "Incomplete static SQL RLS check",
+      summary: "No private tables were declared for static SQL migration analysis.",
+      evidence:
+        "Static SQL migration analysis received 0 declared private tables; an empty table list never counts as passing.",
     });
     return findings;
   }
@@ -235,11 +236,13 @@ export function runRlsChecks(
       category: "rls",
       status: "incomplete",
       severity: "high",
-      title: "Incomplete RLS verification",
+      title: "Incomplete static SQL RLS check",
       summary: missingDir
-        ? `Migrations directory "${migrationsDir}" was not found.`
-        : `No SQL files found in "${migrationsDir}".`,
-      evidence: "A missing or empty check never counts as passing.",
+        ? `Static SQL migration analysis could not run because migrations directory "${migrationsDir}" was not found.`
+        : `Static SQL migration analysis could not run because no SQL files were found in "${migrationsDir}".`,
+      evidence: missingDir
+        ? `Migrations directory "${migrationsDir}" does not exist; a missing directory never counts as passing.`
+        : `0 SQL files found in "${migrationsDir}"; an empty migrations directory never counts as passing.`,
       assistantPrompt:
         `Check the migrationsDir path in luregate.config.json and ensure Supabase SQL migrations exist in "${migrationsDir}". Then re-run luregate check.`,
     });
@@ -258,9 +261,9 @@ export function runRlsChecks(
         category: "rls",
         status: "incomplete",
         severity: "high",
-        title: `Declared table "${label}" not found in migrations`,
-        summary: `Declared table "${key}" does not appear in any CREATE TABLE statement in the scanned migrations.`,
-        evidence: `Scanned ${files.length} migration file(s) in ${migrationsDir}.`,
+        title: `Declared table "${label}" not found in SQL migrations`,
+        summary: `Static SQL migration analysis found no CREATE TABLE statement for declared table "${key}".`,
+        evidence: `Static SQL analysis scanned ${files.length} migration file(s) in "${migrationsDir}" and found no CREATE TABLE statement for "${key}".`,
         assistantPrompt:
           `Verify the table name "${rule.table}" in luregate.config.json or add its CREATE TABLE migration under ${migrationsDir}. Then re-run luregate check.`,
       });
@@ -273,12 +276,12 @@ export function runRlsChecks(
         category: "rls",
         status: "fail",
         severity: "critical",
-        title: `RLS disabled on "${label}"`,
-        summary: `Row Level Security (RLS) is not enabled on "${key}". Bob and anonymous visitors can read Alice's rows.`,
-        evidence: `No active "ALTER TABLE ${key} ENABLE ROW LEVEL SECURITY" statement found.`,
+        title: `RLS not enabled in SQL migrations for "${label}"`,
+        summary: `Static SQL migration analysis found that Row Level Security (RLS) is not enabled on "${key}". Without ENABLE ROW LEVEL SECURITY, PostgreSQL does not enforce row-level policies on this table; no live database query was executed.`,
+        evidence: `Static SQL analysis of ${files.length} migration file(s) found no active "ALTER TABLE ${key} ENABLE ROW LEVEL SECURITY" statement in the final migration state.`,
         file: state.lastTouchedFile,
         assistantPrompt:
-          `Enable Row Level Security (ENABLE ROW LEVEL SECURITY) on "${key}" and add a SELECT policy for the authenticated role using (select auth.uid()) = ${rule.ownerColumn}. Preserve each owner's access, keep all tests intact, and re-run luregate check.`,
+          `Enable Row Level Security (ENABLE ROW LEVEL SECURITY) on "${key}" and add a SELECT policy for the authenticated role using (select auth.uid()) = ${rule.ownerColumn}. Preserve owner access, keep all tests intact, and re-run luregate check.`,
       });
       continue;
     }
@@ -307,12 +310,12 @@ export function runRlsChecks(
           category: "rls",
           status: "fail",
           severity: "critical",
-          title: `Anonymous read allowed on "${label}"`,
-          summary: `An anonymous visitor can read "${key}" through policy "${leakyAnon.name}".`,
-          evidence: `Policy "${leakyAnon.name}" (TO ${leakyAnon.roles.join(", ")}) with USING (${leakyAnon.usingExpr || "<empty>"}).`,
+          title: `Permissive anon/public SELECT policy in SQL migrations for "${label}"`,
+          summary: `Static SQL migration analysis found active ${leakyAnon.command.toUpperCase()} policy "${leakyAnon.name}" on "${key}" targeting ${leakyAnon.roles.join(", ")} without an auth.uid() = ${rule.ownerColumn} owner predicate. No live database read was executed.`,
+          evidence: `Static SQL analysis: policy "${leakyAnon.name}" (FOR ${leakyAnon.command.toUpperCase()}, TO ${leakyAnon.roles.join(", ")}) on "${key}" has USING (${leakyAnon.usingExpr || "<empty>"}) without auth.uid() = ${rule.ownerColumn} while allowAnonRead is not enabled.`,
           file: leakyAnon.file,
           assistantPrompt:
-            `Restrict SELECT policy "${leakyAnon.name}" on "${key}" to the authenticated role only and enforce (select auth.uid()) = ${rule.ownerColumn}. Preserve owner reads, keep all tests, and re-run luregate check.`,
+            `Restrict SELECT policy "${leakyAnon.name}" on "${key}" to the authenticated role only and enforce (select auth.uid()) = ${rule.ownerColumn}. Preserve owner access, keep all tests, and re-run luregate check.`,
         });
         continue;
       }
@@ -329,12 +332,12 @@ export function runRlsChecks(
         category: "rls",
         status: "fail",
         severity: "critical",
-        title: `Missing owner isolation on "${label}"`,
-        summary: `Bob can read a row belonging to Alice in "${key}". Policy "${leakyAuth.name}" allows cross-tenant reads.`,
-        evidence: `Policy "${leakyAuth.name}" (TO ${leakyAuth.roles.join(", ")}) has USING (${leakyAuth.usingExpr || "<empty>"}) without auth.uid() = ${rule.ownerColumn}.`,
+        title: `SELECT policy missing owner predicate in SQL migrations for "${label}"`,
+        summary: `Static SQL migration analysis found active ${leakyAuth.command.toUpperCase()} policy "${leakyAuth.name}" on "${key}" targeting ${leakyAuth.roles.join(", ")} without an auth.uid() = ${rule.ownerColumn} owner predicate. No live database read was executed.`,
+        evidence: `Static SQL analysis: policy "${leakyAuth.name}" (FOR ${leakyAuth.command.toUpperCase()}, TO ${leakyAuth.roles.join(", ")}) on "${key}" has USING (${leakyAuth.usingExpr || "<empty>"}) without auth.uid() = ${rule.ownerColumn}.`,
         file: leakyAuth.file,
         assistantPrompt:
-          `Fix the SELECT policy on "${key}" to enforce per-owner isolation with (select auth.uid()) = ${rule.ownerColumn} for the authenticated role. Preserve each owner's read access, keep existing roles and tests, explain the change, and re-run luregate check.`,
+          `Update the SELECT policy on "${key}" to require (select auth.uid()) = ${rule.ownerColumn} for the authenticated role. Preserve owner access, keep existing roles and tests, explain the change, and re-run luregate check.`,
       });
       continue;
     }
@@ -348,28 +351,31 @@ export function runRlsChecks(
         category: "rls",
         status: "fail",
         severity: "high",
-        title: `Legitimate reads blocked on "${label}" (deny-all)`,
-        summary: `RLS is enabled on "${key}", but no valid SELECT policy allows Alice or Bob to read their own rows.`,
+        title: `No owner-scoped SELECT policy in SQL migrations for "${label}"`,
+        summary: `Static SQL migration analysis found RLS enabled on "${key}", but no active SELECT/ALL policy for authenticated or public includes a non-false auth.uid() = ${rule.ownerColumn} predicate (no matching read policy in parsed migrations; no live database query was executed).`,
         evidence:
           authPolicies.length === 0
-            ? `0 active SELECT policies for authenticated on "${key}".`
-            : `Existing policy blocks all reads (${authPolicies.map((p) => p.name).join(", ")}).`,
+            ? `Static SQL analysis: RLS is enabled on "${key}" with 0 active SELECT/ALL policies for authenticated or public.`
+            : `Static SQL analysis: RLS is enabled on "${key}", and active authenticated/public SELECT/ALL policy(ies) (${authPolicies.map((p) => `"${p.name}" USING (${p.usingExpr || "<empty>"})`).join(", ")}) use an empty or always-false USING expression.`,
         file: state.lastTouchedFile,
         assistantPrompt:
-          `Add a SELECT policy on "${key}" for the authenticated role with USING ((select auth.uid()) = ${rule.ownerColumn}) so Alice and Bob can read their own rows while blocking cross-tenant and anonymous access. Keep existing tests and re-run luregate check.`,
+          `Add a SELECT policy on "${key}" for the authenticated role with USING ((select auth.uid()) = ${rule.ownerColumn}) so owners can query their own rows under RLS while preventing cross-tenant and anonymous access. Keep existing tests and re-run luregate check.`,
       });
       continue;
     }
 
     const activeNames = validOwnerPolicies.map((p) => `"${p.name}"`).join(", ");
+    const policyDetails = validOwnerPolicies
+      .map((p) => `"${p.name}" (FOR ${p.command.toUpperCase()}, TO ${p.roles.join(", ")}, USING (${p.usingExpr}))`)
+      .join("; ");
     findings.push({
       ruleId: "RLS-OK",
       category: "rls",
       status: "pass",
       severity: "info",
-      title: `RLS owner isolation verified on "${label}"`,
-      summary: `Alice reads her row, Bob reads his row; cross-tenant and anonymous reads are blocked by ${rule.ownerColumn} = auth.uid().`,
-      evidence: `RLS active on "${key}" with policy ${activeNames}.`,
+      title: `Static SQL RLS policy check passed for "${label}"`,
+      summary: `Static SQL migration analysis found RLS enabled on "${key}" with owner-scoped SELECT/ALL policy ${activeNames} matching auth.uid() = ${rule.ownerColumn} and no flagged permissive SELECT/ALL policies. No live database reads were executed.`,
+      evidence: `Static SQL analysis of ${files.length} migration file(s): ENABLE ROW LEVEL SECURITY is active on "${key}" with policy ${policyDetails}.`,
       file: validOwnerPolicies[0]?.file,
     });
   }
