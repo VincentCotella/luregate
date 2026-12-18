@@ -2,8 +2,49 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExternalScannerConfig, ExternalScannerTool, Finding, Severity } from "../types.js";
-import { redactValue } from "./secrets.js";
+import { redactSecretText } from "../config-redact.js";
+import type { ExternalScannerConfig, ExternalScannerTool, Finding } from "../types.js";
+import {
+  buildInvalidScannerReportFinding,
+  meetsSeverityThreshold,
+  normalizeScannerSeverity,
+  parseBetterleaksJson,
+  parseGitleaksJson,
+  parseNucleiJsonl,
+  parseOpengrepJson,
+  parseScannerReport,
+  parseScannerReportSafe,
+  parseSemgrepJson,
+  parseTrivyJson,
+  redactScannerSecret,
+  SCANNER_REPORT_SPECS,
+  ScannerInvalidReportError,
+  type ParseScannerReportOptions,
+  type ParseScannerReportResult,
+  type ScannerReportFormat,
+  type ScannerReportSpec,
+} from "./scanner-reports.js";
+
+export {
+  buildInvalidScannerReportFinding,
+  meetsSeverityThreshold,
+  normalizeScannerSeverity,
+  parseBetterleaksJson,
+  parseGitleaksJson,
+  parseNucleiJsonl,
+  parseOpengrepJson,
+  parseScannerReport,
+  parseScannerReportSafe,
+  parseSemgrepJson,
+  parseTrivyJson,
+  redactScannerSecret,
+  SCANNER_REPORT_SPECS,
+  ScannerInvalidReportError,
+  type ParseScannerReportOptions,
+  type ParseScannerReportResult,
+  type ScannerReportFormat,
+  type ScannerReportSpec,
+};
 
 const PROBE_TIMEOUT_MS = 10_000;
 const DEFAULT_SECRET_SCANNER_TIMEOUT_MS = 120_000;
@@ -51,13 +92,6 @@ class ScannerTimeoutError extends Error {
   }
 }
 
-class ScannerInvalidReportError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ScannerInvalidReportError";
-  }
-}
-
 class ScannerExecutionError extends Error {
   constructor(message: string) {
     super(message);
@@ -65,32 +99,14 @@ class ScannerExecutionError extends Error {
   }
 }
 
-const SEVERITY_RANK: Record<Severity, number> = {
-  info: 0,
-  medium: 1,
-  high: 2,
-  critical: 3,
-};
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isTimeoutResult(res: ScannerCommandResult): boolean {
   if (!res.error) return false;
   return res.error.code === "ETIMEDOUT" || /\bETIMEDOUT\b/i.test(res.error.message);
 }
 
-function normalizeSeverity(raw?: string): Severity {
-  const s = (raw ?? "").toLowerCase();
-  if (s === "critical") return "critical";
-  if (s === "high" || s === "error") return "high";
-  if (s === "medium" || s === "warning" || s === "moderate") return "medium";
-  return "info";
-}
-
-function meetsThreshold(sev: Severity, minSeverity: "critical" | "high" | "medium"): boolean {
-  return SEVERITY_RANK[sev] >= SEVERITY_RANK[minSeverity];
+function formatExecutionDetail(stderr: string | undefined, fallback: string): string {
+  const trimmed = stderr?.trim();
+  return redactSecretText(trimmed || fallback);
 }
 
 function probeScannerBinary(
@@ -135,7 +151,9 @@ function assertNoProcessErrorOrTimeout(
     throw new ScannerTimeoutError(`Scanner "${tool}" timed out after ${timeoutMs}ms.`);
   }
   if (res.error) {
-    throw new ScannerExecutionError(`Scanner "${tool}" failed to execute: ${res.error.message}`);
+    throw new ScannerExecutionError(
+      `Scanner "${tool}" failed to execute: ${redactSecretText(res.error.message)}`,
+    );
   }
   if (res.signal) {
     throw new ScannerExecutionError(`Scanner "${tool}" terminated by signal ${res.signal}.`);
@@ -146,289 +164,10 @@ function readRequiredReportFile(tool: ExternalScannerTool, outPath: string): str
   if (!existsSync(outPath)) {
     throw new ScannerInvalidReportError(
       `Scanner "${tool}" did not produce the expected report file.`,
+      tool,
     );
   }
   return readFileSync(outPath, "utf8");
-}
-
-function parseJsonStrict(rawJson: string, label: string): unknown {
-  try {
-    return JSON.parse(rawJson);
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new ScannerInvalidReportError(`${label} is not valid JSON: ${detail}`);
-  }
-}
-
-/**
- * Parses a Gitleaks / Betterleaks JSON report.
- * Accepts `[]` and Go's nil-slice `"null"` as valid zero-finding reports.
- * Rejects empty strings, invalid JSON, non-array payloads, and non-object entries.
- */
-export function parseGitleaksJson(rawJson: string, toolName: "gitleaks" | "betterleaks" = "gitleaks"): Finding[] {
-  const trimmed = rawJson.trim();
-  if (!trimmed) {
-    throw new ScannerInvalidReportError(`${toolName} report is empty (expected JSON array).`);
-  }
-  if (trimmed === "null") return [];
-
-  const parsed = parseJsonStrict(trimmed, `${toolName} report`);
-  if (!Array.isArray(parsed)) {
-    throw new ScannerInvalidReportError(`${toolName} report must be a JSON array.`);
-  }
-
-  const findings: Finding[] = [];
-  for (const [idx, rawItem] of parsed.entries()) {
-    if (!isPlainObject(rawItem)) {
-      throw new ScannerInvalidReportError(`${toolName} report entry at index ${idx} must be an object.`);
-    }
-    const item = rawItem as {
-      RuleID?: string;
-      Description?: string;
-      File?: string;
-      StartLine?: number;
-      Secret?: string;
-    };
-    findings.push({
-      ruleId: `EXT-${toolName.toUpperCase()}-${item.RuleID ?? "SECRET"}`,
-      category: "scanner",
-      status: "fail",
-      severity: "critical",
-      sourceTool: toolName,
-      title: `${toolName}: ${item.Description ?? item.RuleID ?? "Secret detected"}`,
-      summary: `External secret scanner (${toolName}) flagged a potential credential leak.`,
-      evidence: `${item.File ?? "unknown"}:${item.StartLine ?? 1} -> redacted ${redactValue(item.Secret ?? "secret")}`,
-      file: item.File,
-      line: item.StartLine,
-      assistantPrompt: `Remove the secret flagged by ${toolName} in "${item.File ?? "the repository"}" (line ${item.StartLine ?? 1}), move it to a server environment variable, and revoke it if live.`,
-    });
-  }
-
-  return findings;
-}
-
-/**
- * Parses a Trivy JSON report (`trivy fs --format json`).
- * Requires a JSON object containing a `Results` array (or a numeric `SchemaVersion` when
- * Trivy omits/nulls `Results` on an empty target). Rejects empty or malformed payloads.
- */
-export function parseTrivyJson(rawJson: string, minSeverity: "critical" | "high" | "medium" = "high"): Finding[] {
-  const trimmed = rawJson.trim();
-  if (!trimmed) {
-    throw new ScannerInvalidReportError("trivy report is empty (expected JSON object).");
-  }
-
-  const parsed = parseJsonStrict(trimmed, "trivy report");
-  if (!isPlainObject(parsed)) {
-    throw new ScannerInvalidReportError("trivy report must be a JSON object.");
-  }
-
-  const rawResults = parsed.Results;
-  if (rawResults === undefined || rawResults === null) {
-    if (typeof parsed.SchemaVersion !== "number") {
-      throw new ScannerInvalidReportError('trivy report is missing a valid "Results" array.');
-    }
-    return [];
-  }
-  if (!Array.isArray(rawResults)) {
-    throw new ScannerInvalidReportError('trivy report field "Results" must be an array.');
-  }
-
-  const findings: Finding[] = [];
-  for (const [resIdx, rawRes] of rawResults.entries()) {
-    if (!isPlainObject(rawRes)) {
-      throw new ScannerInvalidReportError(`trivy report Results[${resIdx}] must be an object.`);
-    }
-
-    const res = rawRes as {
-      Target?: string;
-      Vulnerabilities?: unknown;
-      Misconfigurations?: unknown;
-    };
-
-    if (res.Vulnerabilities !== undefined && res.Vulnerabilities !== null) {
-      if (!Array.isArray(res.Vulnerabilities)) {
-        throw new ScannerInvalidReportError(
-          `trivy report Results[${resIdx}].Vulnerabilities must be an array.`,
-        );
-      }
-      for (const [vIdx, rawVuln] of res.Vulnerabilities.entries()) {
-        if (!isPlainObject(rawVuln)) {
-          throw new ScannerInvalidReportError(
-            `trivy report Results[${resIdx}].Vulnerabilities[${vIdx}] must be an object.`,
-          );
-        }
-        const v = rawVuln as {
-          VulnerabilityID?: string;
-          PkgName?: string;
-          InstalledVersion?: string;
-          FixedVersion?: string;
-          Severity?: string;
-          Title?: string;
-        };
-        const sev = normalizeSeverity(v.Severity);
-        if (!meetsThreshold(sev, minSeverity)) continue;
-        findings.push({
-          ruleId: `EXT-TRIVY-${v.VulnerabilityID ?? "CVE"}`,
-          category: "scanner",
-          status: "fail",
-          severity: sev,
-          sourceTool: "trivy",
-          title: `trivy: ${v.VulnerabilityID ?? "Vulnerability"} in ${v.PkgName ?? "dependency"}`,
-          summary: v.Title ?? `Vulnerable dependency ${v.PkgName ?? ""} (${v.InstalledVersion ?? "?"}).`,
-          evidence: `${res.Target ?? "repo"} -> ${v.PkgName ?? "?"}@${v.InstalledVersion ?? "?"}${v.FixedVersion ? ` (fix: ${v.FixedVersion})` : ""}`,
-          file: res.Target,
-          assistantPrompt: v.FixedVersion
-            ? `Upgrade "${v.PkgName}" from ${v.InstalledVersion ?? "current"} to ${v.FixedVersion} to resolve ${v.VulnerabilityID}, run tests, and re-run luregate check.`
-            : `Review ${v.VulnerabilityID} in "${v.PkgName}" (${res.Target ?? "repo"}) and apply a mitigation or replacement dependency.`,
-        });
-      }
-    }
-
-    if (res.Misconfigurations !== undefined && res.Misconfigurations !== null) {
-      if (!Array.isArray(res.Misconfigurations)) {
-        throw new ScannerInvalidReportError(
-          `trivy report Results[${resIdx}].Misconfigurations must be an array.`,
-        );
-      }
-      for (const [mIdx, rawMisconfig] of res.Misconfigurations.entries()) {
-        if (!isPlainObject(rawMisconfig)) {
-          throw new ScannerInvalidReportError(
-            `trivy report Results[${resIdx}].Misconfigurations[${mIdx}] must be an object.`,
-          );
-        }
-        const m = rawMisconfig as {
-          ID?: string;
-          Title?: string;
-          Severity?: string;
-          Message?: string;
-          CauseMetadata?: { StartLine?: number };
-        };
-        const sev = normalizeSeverity(m.Severity);
-        if (!meetsThreshold(sev, minSeverity)) continue;
-        findings.push({
-          ruleId: `EXT-TRIVY-${m.ID ?? "MISCONFIG"}`,
-          category: "scanner",
-          status: "fail",
-          severity: sev,
-          sourceTool: "trivy",
-          title: `trivy IaC: ${m.Title ?? m.ID ?? "Misconfiguration"}`,
-          summary: m.Message ?? "Infrastructure or container misconfiguration detected by Trivy.",
-          evidence: `${res.Target ?? "iac"}:${m.CauseMetadata?.StartLine ?? 1} -> ${m.ID ?? "MISCONFIG"}`,
-          file: res.Target,
-          line: m.CauseMetadata?.StartLine,
-          assistantPrompt: `Fix Trivy misconfiguration ${m.ID ?? ""} in "${res.Target ?? "your IaC file"}" (${m.Title ?? ""}), then re-run luregate check.`,
-        });
-      }
-    }
-  }
-
-  return findings;
-}
-
-/**
- * Parses an Opengrep / Semgrep JSON report (`scan --json`).
- * Requires a JSON object with a `results` array of objects.
- */
-export function parseOpengrepJson(
-  rawJson: string,
-  toolName: "opengrep" | "semgrep" = "opengrep",
-  minSeverity: "critical" | "high" | "medium" = "high",
-): Finding[] {
-  const trimmed = rawJson.trim();
-  if (!trimmed) {
-    throw new ScannerInvalidReportError(`${toolName} report is empty (expected JSON object).`);
-  }
-
-  const parsed = parseJsonStrict(trimmed, `${toolName} report`);
-  if (!isPlainObject(parsed)) {
-    throw new ScannerInvalidReportError(`${toolName} report must be a JSON object.`);
-  }
-  if (!Array.isArray(parsed.results)) {
-    throw new ScannerInvalidReportError(`${toolName} report must contain a "results" array.`);
-  }
-  if (parsed.errors !== undefined && !Array.isArray(parsed.errors)) {
-    throw new ScannerInvalidReportError(`${toolName} report field "errors" must be an array.`);
-  }
-
-  const findings: Finding[] = [];
-  for (const [idx, rawEntry] of parsed.results.entries()) {
-    if (!isPlainObject(rawEntry)) {
-      throw new ScannerInvalidReportError(`${toolName} report results[${idx}] must be an object.`);
-    }
-    const r = rawEntry as {
-      check_id?: string;
-      path?: string;
-      start?: { line?: number };
-      extra?: { severity?: string; message?: string };
-    };
-    const sev = normalizeSeverity(r.extra?.severity);
-    if (!meetsThreshold(sev, minSeverity)) continue;
-    findings.push({
-      ruleId: `EXT-${toolName.toUpperCase()}-${r.check_id ?? "RULE"}`,
-      category: "scanner",
-      status: "fail",
-      severity: sev,
-      sourceTool: toolName,
-      title: `${toolName}: ${r.check_id ?? "SAST finding"}`,
-      summary: r.extra?.message ?? `Static analysis finding reported by ${toolName}.`,
-      evidence: `${r.path ?? "unknown"}:${r.start?.line ?? 1} -> ${r.check_id ?? "rule"}`,
-      file: r.path,
-      line: r.start?.line,
-      assistantPrompt: `Inspect and fix the ${toolName} finding (${r.check_id ?? "rule"}) at "${r.path ?? "file"}:${r.start?.line ?? 1}". Preserve existing behavior and re-run luregate check.`,
-    });
-  }
-  return findings;
-}
-
-/**
- * Parses a Nuclei JSONL report (`-jsonl`).
- * An empty file represents zero matches when Nuclei exits cleanly; every non-empty line
- * must be a valid JSON object containing a non-empty `template-id` or an `info` object.
- */
-export function parseNucleiJsonl(
-  rawJsonl: string,
-  minSeverity: "critical" | "high" | "medium" = "high",
-): Finding[] {
-  const findings: Finding[] = [];
-  const lines = rawJsonl.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = (lines[i] ?? "").trim();
-    if (!trimmed) continue;
-    const lineNum = i + 1;
-    const parsed = parseJsonStrict(trimmed, `nuclei JSONL line ${lineNum}`);
-    if (!isPlainObject(parsed)) {
-      throw new ScannerInvalidReportError(`nuclei JSONL line ${lineNum} must be a JSON object.`);
-    }
-    const hasTemplateId =
-      typeof parsed["template-id"] === "string" && parsed["template-id"].trim() !== "";
-    const hasInfoObj = isPlainObject(parsed.info);
-    if (!hasTemplateId && !hasInfoObj) {
-      throw new ScannerInvalidReportError(
-        `nuclei JSONL line ${lineNum} is missing required "template-id" or "info" object.`,
-      );
-    }
-
-    const item = parsed as {
-      "template-id"?: string;
-      "matched-at"?: string;
-      info?: { name?: string; severity?: string; description?: string };
-    };
-    const sev = normalizeSeverity(item.info?.severity);
-    if (!meetsThreshold(sev, minSeverity)) continue;
-    findings.push({
-      ruleId: `EXT-NUCLEI-${item["template-id"] ?? "TEMPLATE"}`,
-      category: "scanner",
-      status: "fail",
-      severity: sev,
-      sourceTool: "nuclei",
-      title: `nuclei: ${item.info?.name ?? item["template-id"] ?? "Finding"}`,
-      summary: item.info?.description ?? `Staging endpoint matched Nuclei template ${item["template-id"] ?? ""}.`,
-      evidence: `${item["matched-at"] ?? "staging"} -> template ${item["template-id"] ?? "unknown"}`,
-      assistantPrompt: `Investigate the staging finding "${item.info?.name ?? item["template-id"]}" at ${item["matched-at"] ?? "staging"}, fix the root cause in code/config, and re-run luregate check.`,
-    });
-  }
-  return findings;
 }
 
 /**
@@ -534,14 +273,15 @@ export function runExternalScanners(
         assertNoProcessErrorOrTimeout(sc.tool, res, timeoutMs);
         if (res.status !== 0 && res.status !== 1) {
           throw new ScannerExecutionError(
-            res.stderr?.trim() || `${sc.tool} exited with code ${res.status}`,
+            formatExecutionDetail(res.stderr, `${sc.tool} exited with code ${res.status}`),
           );
         }
         const raw = readRequiredReportFile(sc.tool, outPath);
-        parsed = parseGitleaksJson(raw, sc.tool);
+        parsed = parseScannerReport(sc.tool, raw);
         if (res.status === 1 && parsed.length === 0) {
           throw new ScannerInvalidReportError(
             `${sc.tool} exited with code 1 (leaks detected) but the report contained 0 findings.`,
+            sc.tool,
           );
         }
       } else if (sc.tool === "trivy") {
@@ -565,23 +305,27 @@ export function runExternalScanners(
         assertNoProcessErrorOrTimeout("trivy", res, timeoutMs);
         if (res.status !== 0 && res.status !== 1) {
           throw new ScannerExecutionError(
-            res.stderr?.trim() || `trivy exited with code ${res.status}`,
+            formatExecutionDetail(res.stderr, `trivy exited with code ${res.status}`),
           );
         }
         if (!existsSync(outPath)) {
           if (res.status !== 0) {
             throw new ScannerExecutionError(
-              res.stderr?.trim() || `trivy exited with code ${res.status}`,
+              formatExecutionDetail(res.stderr, `trivy exited with code ${res.status}`),
             );
           }
           throw new ScannerInvalidReportError(
             'Scanner "trivy" exited with code 0 but did not produce the expected report file.',
+            "trivy",
           );
         }
-        parsed = parseTrivyJson(readFileSync(outPath, "utf8"), minSeverity);
+        parsed = parseScannerReport("trivy", readFileSync(outPath, "utf8"), { minSeverity });
         if (res.status === 1 && parsed.length === 0) {
           throw new ScannerExecutionError(
-            res.stderr?.trim() || "trivy exited with code 1 without any blocking findings.",
+            formatExecutionDetail(
+              res.stderr,
+              "trivy exited with code 1 without any blocking findings.",
+            ),
           );
         }
       } else if (sc.tool === "opengrep" || sc.tool === "semgrep") {
@@ -595,23 +339,27 @@ export function runExternalScanners(
         assertNoProcessErrorOrTimeout(sc.tool, res, timeoutMs);
         if (res.status !== 0 && res.status !== 1) {
           throw new ScannerExecutionError(
-            res.stderr?.trim() || `${sc.tool} exited with code ${res.status}`,
+            formatExecutionDetail(res.stderr, `${sc.tool} exited with code ${res.status}`),
           );
         }
         if (!existsSync(outPath)) {
           if (res.status !== 0) {
             throw new ScannerExecutionError(
-              res.stderr?.trim() || `${sc.tool} exited with code ${res.status}`,
+              formatExecutionDetail(res.stderr, `${sc.tool} exited with code ${res.status}`),
             );
           }
           throw new ScannerInvalidReportError(
             `Scanner "${sc.tool}" exited with code 0 but did not produce the expected report file.`,
+            sc.tool,
           );
         }
-        parsed = parseOpengrepJson(readFileSync(outPath, "utf8"), sc.tool, minSeverity);
+        parsed = parseScannerReport(sc.tool, readFileSync(outPath, "utf8"), { minSeverity });
         if (res.status === 1 && parsed.length === 0) {
           throw new ScannerExecutionError(
-            res.stderr?.trim() || `${sc.tool} exited with code 1 without any blocking findings.`,
+            formatExecutionDetail(
+              res.stderr,
+              `${sc.tool} exited with code 1 without any blocking findings.`,
+            ),
           );
         }
       } else if (sc.tool === "nuclei") {
@@ -636,11 +384,11 @@ export function runExternalScanners(
         assertNoProcessErrorOrTimeout("nuclei", res, timeoutMs);
         if (res.status !== 0) {
           throw new ScannerExecutionError(
-            res.stderr?.trim() || `nuclei exited with code ${res.status}`,
+            formatExecutionDetail(res.stderr, `nuclei exited with code ${res.status}`),
           );
         }
         const raw = readRequiredReportFile("nuclei", outPath);
-        parsed = parseNucleiJsonl(raw, minSeverity);
+        parsed = parseScannerReport("nuclei", raw, { minSeverity });
       }
 
       if (parsed.length === 0) {
@@ -670,16 +418,7 @@ export function runExternalScanners(
           evidence: "A timed-out scanner execution never counts as passing.",
         });
       } else if (err instanceof ScannerInvalidReportError) {
-        findings.push({
-          ruleId: `EXT-${upperTool}-INVALID-REPORT`,
-          category: "scanner",
-          status: "incomplete",
-          severity: "high",
-          sourceTool: sc.tool,
-          title: `Scanner "${sc.tool}" produced a missing or invalid report`,
-          summary: err.message,
-          evidence: "A missing or malformed scanner report never counts as passing.",
-        });
+        findings.push(buildInvalidScannerReportFinding(sc.tool, err.message));
       } else {
         findings.push({
           ruleId: `EXT-${upperTool}-ERR`,
@@ -688,7 +427,7 @@ export function runExternalScanners(
           severity: "high",
           sourceTool: sc.tool,
           title: `Scanner "${sc.tool}" execution failed`,
-          summary: err instanceof Error ? err.message : String(err),
+          summary: redactSecretText(err instanceof Error ? err.message : String(err)),
           evidence: "A failed scanner execution never counts as passing.",
         });
       }

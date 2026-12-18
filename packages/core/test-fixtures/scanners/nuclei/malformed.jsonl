@@ -1,0 +1,2 @@
+{"template-id":"exposed-env","matched-at":"https://staging.example.invalid/.env","info":{"name":"Exposed .env","severity":"high"}}
+{"unexpected":true}

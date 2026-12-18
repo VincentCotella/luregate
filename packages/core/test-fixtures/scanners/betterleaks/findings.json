@@ -1,0 +1,16 @@
+[
+  {
+    "Description": "Synthetic Betterleaks webhook signing key",
+    "StartLine": 27,
+    "EndLine": 27,
+    "StartColumn": 18,
+    "EndColumn": 62,
+    "Match": "WEBHOOK_SECRET=\"lgt-sentinel-betterleaks-match-9876543210\"",
+    "Secret": "lgt-sentinel-betterleaks-secret-0123456789",
+    "File": "src/webhooks/verify.ts",
+    "Commit": "",
+    "Entropy": 4.4,
+    "RuleID": "webhook-signing-secret",
+    "Fingerprint": "src/webhooks/verify.ts:webhook-signing-secret:27"
+  }
+]

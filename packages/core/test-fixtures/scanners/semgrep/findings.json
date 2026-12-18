@@ -1,0 +1,43 @@
+{
+  "version": "0.0.0-synthetic",
+  "results": [
+    {
+      "check_id": "synthetic.express.ssrf-fetch",
+      "path": "src/proxy/fetch.ts",
+      "start": { "line": 31, "col": 9 },
+      "end": { "line": 31, "col": 38 },
+      "extra": {
+        "severity": "HIGH",
+        "message": "Outbound request URL derived from untrusted request parameter.",
+        "lines": "const hdr = 'Bearer lgt-sentinel-semgrep-source-line-9876543210';",
+        "metavars": {
+          "$HDR": {
+            "abstract_content": "lgt-sentinel-semgrep-metavar-9876543210"
+          }
+        }
+      }
+    },
+    {
+      "check_id": "synthetic.cors.wildcard-origin",
+      "path": "src/http/cors.ts",
+      "start": { "line": 9, "col": 3 },
+      "extra": {
+        "severity": "MODERATE",
+        "message": "Permissive CORS origin configuration."
+      }
+    },
+    {
+      "check_id": "synthetic.audit.low-note",
+      "path": "src/http/cors.ts",
+      "start": { "line": 2, "col": 1 },
+      "extra": {
+        "severity": "LOW",
+        "message": "Low severity informational note."
+      }
+    }
+  ],
+  "errors": [],
+  "paths": {
+    "scanned": ["src/proxy/fetch.ts", "src/http/cors.ts"]
+  }
+}

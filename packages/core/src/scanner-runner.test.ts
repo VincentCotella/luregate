@@ -1,0 +1,462 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import {
+  buildReport,
+  formatSarifReport,
+  isScannerBinaryAvailable,
+  runExternalScanners,
+  type ExternalScannerConfig,
+  type ExternalScannerTool,
+  type ScannerCommandOptions,
+  type ScannerCommandRunner,
+} from "./index.js";
+
+const FIXTURES_DIR = resolve(import.meta.dirname, "../test-fixtures/scanners");
+
+const ALL_SIX_TOOLS: readonly ExternalScannerTool[] = [
+  "gitleaks",
+  "betterleaks",
+  "trivy",
+  "opengrep",
+  "semgrep",
+  "nuclei",
+];
+
+function readFixture(relPath: string): string {
+  return readFileSync(resolve(FIXTURES_DIR, relPath), "utf8");
+}
+
+function findOutputPath(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--report-path" || arg === "--output" || arg === "-o") {
+      return args[i + 1];
+    }
+  }
+  return undefined;
+}
+
+function makeErrnoError(message: string, code: string): NodeJS.ErrnoException {
+  const err = new Error(message) as NodeJS.ErrnoException;
+  err.code = code;
+  return err;
+}
+
+function withTempDir(prefix: string, fn: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("runExternalScanners executes all six tools cleanly via injected runner with valid empty fixtures and exact CLI arguments", () => {
+  withTempDir("luregate-six-clean-", (dir) => {
+    const emptyFixtures: Record<ExternalScannerTool, string> = {
+      gitleaks: readFixture("gitleaks/empty-null.json"),
+      betterleaks: readFixture("betterleaks/empty-array.json"),
+      trivy: readFixture("trivy/empty-no-results.json"),
+      opengrep: readFixture("opengrep/empty.json"),
+      semgrep: readFixture("semgrep/empty.json"),
+      nuclei: readFixture("nuclei/empty.jsonl"),
+    };
+
+    const recordedCalls: Array<{
+      command: string;
+      args: string[];
+      options: ScannerCommandOptions;
+    }> = [];
+
+    const runner: ScannerCommandRunner = (command, args, options) => {
+      recordedCalls.push({ command, args, options });
+      if (args[0] === "--version") {
+        return { status: 0, stdout: `${command} 0.0.0-stub` };
+      }
+      const outPath = findOutputPath(args);
+      assert.ok(outPath, `Expected output file path argument for ${command}`);
+      writeFileSync(outPath, emptyFixtures[command as ExternalScannerTool], "utf8");
+      return { status: 0 };
+    };
+
+    const configs: ExternalScannerConfig[] = [
+      { tool: "gitleaks", required: true, extraArgs: ["--redact"] },
+      { tool: "betterleaks", required: true, timeoutMs: 30_000 },
+      { tool: "trivy", required: true, minSeverity: "medium", extraArgs: ["--offline-scan"] },
+      { tool: "opengrep", required: true, extraArgs: ["--config", "local-rules.yml"] },
+      { tool: "semgrep", required: true, extraArgs: ["--metrics=off"] },
+      { tool: "nuclei", required: true, targetUrlEnv: "STAGING_TARGET", extraArgs: ["-duc"] },
+    ];
+
+    const findings = runExternalScanners(dir, configs, {
+      runCommand: runner,
+      env: { STAGING_TARGET: "https://staging.example.invalid" },
+    });
+
+    assert.deepEqual(
+      findings.map((f) => [f.ruleId, f.status, f.sourceTool]),
+      ALL_SIX_TOOLS.map((tool) => [`EXT-${tool.toUpperCase()}-OK`, "pass", tool]),
+    );
+
+    const execCalls = recordedCalls.filter((c) => c.args[0] !== "--version");
+    assert.equal(execCalls.length, 6);
+
+    const byTool = new Map(execCalls.map((c) => [c.command, c]));
+    assert.ok(byTool.get("gitleaks")?.args.includes("--no-git"));
+    assert.ok(byTool.get("gitleaks")?.args.includes("--redact"));
+    assert.equal(byTool.get("gitleaks")?.options.timeout, 120_000);
+
+    assert.equal(byTool.get("betterleaks")?.options.timeout, 30_000);
+    assert.ok(byTool.get("trivy")?.args.includes("--offline-scan"));
+    assert.ok(byTool.get("trivy")?.args.includes("vuln,misconfig"));
+    assert.equal(byTool.get("trivy")?.options.timeout, 180_000);
+
+    assert.ok(byTool.get("opengrep")?.args.includes("local-rules.yml"));
+    assert.ok(byTool.get("semgrep")?.args.includes("--metrics=off"));
+
+    const nucleiArgs = byTool.get("nuclei")?.args ?? [];
+    assert.ok(nucleiArgs.includes("https://staging.example.invalid"));
+    assert.ok(nucleiArgs.includes("-jsonl"));
+    assert.ok(nucleiArgs.includes("dos,fuzz,intrusive"));
+    assert.ok(nucleiArgs.includes("-duc"));
+
+    const report = buildReport({ targetDir: dir, projectName: "six-scanners-pass", findings });
+    assert.equal(report.overallStatus, "pass");
+    assert.equal(report.summary.passed, 6);
+    assert.deepEqual(
+      report.coverage?.map((c) => [c.kind, c.tool, c.status]),
+      ALL_SIX_TOOLS.map((tool) => ["external-scanner", tool, "ran"]),
+    );
+  });
+});
+
+test("runExternalScanners maps findings fixtures across all six tools with correct attribution, thresholds, and redaction", () => {
+  withTempDir("luregate-six-findings-", (dir) => {
+    const fixtureByTool: Record<ExternalScannerTool, { content: string; exitCode: number }> = {
+      gitleaks: { content: readFixture("gitleaks/findings.json"), exitCode: 1 },
+      betterleaks: { content: readFixture("betterleaks/findings.json"), exitCode: 1 },
+      trivy: { content: readFixture("trivy/findings.json"), exitCode: 1 },
+      opengrep: { content: readFixture("opengrep/findings.json"), exitCode: 1 },
+      semgrep: { content: readFixture("semgrep/findings.json"), exitCode: 1 },
+      nuclei: { content: readFixture("nuclei/findings.jsonl"), exitCode: 0 },
+    };
+
+    const runner: ScannerCommandRunner = (command, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      const entry = fixtureByTool[command as ExternalScannerTool];
+      writeFileSync(outPath, entry.content, "utf8");
+      return { status: entry.exitCode };
+    };
+
+    const findings = runExternalScanners(
+      dir,
+      [
+        { tool: "gitleaks" },
+        { tool: "betterleaks" },
+        { tool: "trivy", minSeverity: "high" },
+        { tool: "opengrep", minSeverity: "high" },
+        { tool: "semgrep", minSeverity: "medium" },
+        { tool: "nuclei", targetUrl: "https://staging.example.invalid", minSeverity: "high" },
+      ],
+      { runCommand: runner },
+    );
+
+    assert.deepEqual(
+      findings.map((f) => [f.sourceTool, f.ruleId, f.severity, f.status]),
+      [
+        ["gitleaks", "EXT-GITLEAKS-generic-api-key", "critical", "fail"],
+        ["gitleaks", "EXT-GITLEAKS-short-token", "critical", "fail"],
+        ["betterleaks", "EXT-BETTERLEAKS-webhook-signing-secret", "critical", "fail"],
+        ["trivy", "EXT-TRIVY-CVE-2026-0001", "critical", "fail"],
+        ["trivy", "EXT-TRIVY-CVE-2026-0002", "high", "fail"],
+        ["trivy", "EXT-TRIVY-DS002", "high", "fail"],
+        ["opengrep", "EXT-OPENGREP-synthetic.auth.jwt-none-alg", "critical", "fail"],
+        ["opengrep", "EXT-OPENGREP-synthetic.sql.raw-concat", "high", "fail"],
+        ["semgrep", "EXT-SEMGREP-synthetic.express.ssrf-fetch", "high", "fail"],
+        ["semgrep", "EXT-SEMGREP-synthetic.cors.wildcard-origin", "medium", "fail"],
+        ["nuclei", "EXT-NUCLEI-exposed-env", "critical", "fail"],
+        ["nuclei", "EXT-NUCLEI-debug-profiler-exposure", "high", "fail"],
+      ],
+    );
+
+    const report = buildReport({ targetDir: dir, projectName: "six-scanners-fail", findings });
+    assert.equal(report.overallStatus, "fail");
+    const serialized = JSON.stringify(report) + formatSarifReport(report);
+    for (const sentinel of [
+      "lgt-sentinel-gitleaks-secret-0123456789",
+      "lgt-sentinel-gitleaks-match-9876543210",
+      "lgt-sentinel-betterleaks-secret-0123456789",
+      "lgt-sentinel-betterleaks-match-9876543210",
+      "lgt-sentinel-trivy-code-line-9876543210",
+      "lgt-sentinel-trivy-secret-section-9876543210",
+      "lgt-sentinel-opengrep-source-line-9876543210",
+      "lgt-sentinel-semgrep-source-line-9876543210",
+      "lgt-sentinel-nuclei-extracted-9876543210",
+      "lgt-sentinel-nuclei-resp-9876543210",
+      "lgt-sentinel-nuclei-url-pass",
+      "lgt-sentinel-nuclei-query-tok",
+    ]) {
+      assert.equal(serialized.includes(sentinel), false, `Report leaked sentinel "${sentinel}"`);
+    }
+  });
+});
+
+test("missing binaries distinguish required (incomplete) from optional (skipped) for all six tools", () => {
+  withTempDir("luregate-six-missing-", (dir) => {
+    const missingRunner: ScannerCommandRunner = (command) => ({
+      status: null,
+      error: makeErrnoError(`spawnSync ${command} ENOENT`, "ENOENT"),
+    });
+
+    for (const tool of ALL_SIX_TOOLS) {
+      assert.equal(isScannerBinaryAvailable(tool, { runCommand: missingRunner }), false);
+    }
+
+    const optionalFindings = runExternalScanners(
+      dir,
+      ALL_SIX_TOOLS.map((tool) => ({ tool, required: false })),
+      { runCommand: missingRunner },
+    );
+    assert.deepEqual(
+      optionalFindings.map((f) => [f.ruleId, f.status, f.severity, f.sourceTool]),
+      ALL_SIX_TOOLS.map((tool) => [`EXT-${tool.toUpperCase()}-MISSING`, "skipped", "info", tool]),
+    );
+
+    // Default required is true
+    const requiredFindings = runExternalScanners(
+      dir,
+      ALL_SIX_TOOLS.map((tool) => ({ tool })),
+      { runCommand: missingRunner },
+    );
+    assert.deepEqual(
+      requiredFindings.map((f) => [f.ruleId, f.status, f.severity, f.sourceTool]),
+      ALL_SIX_TOOLS.map((tool) => [
+        `EXT-${tool.toUpperCase()}-MISSING`,
+        "incomplete",
+        "high",
+        tool,
+      ]),
+    );
+  });
+});
+
+test("malformed reports, missing report files, and contradictory exit codes fail explicitly across all six tools", () => {
+  withTempDir("luregate-six-errors-", (dir) => {
+    const malformedFixtures: Record<ExternalScannerTool, string> = {
+      gitleaks: readFixture("gitleaks/malformed.json"),
+      betterleaks: readFixture("betterleaks/malformed.json"),
+      trivy: readFixture("trivy/malformed.json"),
+      opengrep: readFixture("opengrep/malformed.json"),
+      semgrep: readFixture("semgrep/malformed.json"),
+      nuclei: readFixture("nuclei/malformed.jsonl"),
+    };
+
+    // 1. Malformed fixture written on exit 0 -> EXT-<TOOL>-INVALID-REPORT
+    for (const tool of ALL_SIX_TOOLS) {
+      const runner: ScannerCommandRunner = (_cmd, args) => {
+        if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+        const outPath = findOutputPath(args);
+        assert.ok(outPath);
+        writeFileSync(outPath, malformedFixtures[tool], "utf8");
+        return { status: 0 };
+      };
+      const findings = runExternalScanners(
+        dir,
+        [{ tool, required: false, targetUrl: "https://staging.example.invalid" }],
+        { runCommand: runner },
+      );
+      assert.equal(findings.length, 1, `malformed ${tool}`);
+      assert.equal(findings[0]?.ruleId, `EXT-${tool.toUpperCase()}-INVALID-REPORT`);
+      assert.equal(findings[0]?.status, "incomplete");
+      assert.equal(findings[0]?.sourceTool, tool);
+      assert.doesNotMatch(findings[0]?.summary ?? "", /lgt-sentinel-gitleaks-malformed-999999/);
+    }
+
+    // 2. Exit 0 without producing report file -> EXT-<TOOL>-INVALID-REPORT
+    for (const tool of ALL_SIX_TOOLS) {
+      const runner: ScannerCommandRunner = (_cmd, args) => {
+        if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+        return { status: 0 };
+      };
+      const findings = runExternalScanners(
+        dir,
+        [{ tool, required: false, targetUrl: "https://staging.example.invalid" }],
+        { runCommand: runner },
+      );
+      assert.equal(findings.length, 1, `missing file ${tool}`);
+      assert.equal(findings[0]?.ruleId, `EXT-${tool.toUpperCase()}-INVALID-REPORT`);
+      assert.equal(findings[0]?.status, "incomplete");
+    }
+
+    // 3. Contradictory exit 1 with zero parsed findings
+    const exitOneCases: Array<{
+      tool: ExternalScannerTool;
+      emptyBody: string;
+      expectedRuleId: string;
+    }> = [
+      { tool: "gitleaks", emptyBody: "[]", expectedRuleId: "EXT-GITLEAKS-INVALID-REPORT" },
+      { tool: "betterleaks", emptyBody: "null", expectedRuleId: "EXT-BETTERLEAKS-INVALID-REPORT" },
+      { tool: "trivy", emptyBody: '{"Results":[]}', expectedRuleId: "EXT-TRIVY-ERR" },
+      { tool: "opengrep", emptyBody: '{"results":[]}', expectedRuleId: "EXT-OPENGREP-ERR" },
+      { tool: "semgrep", emptyBody: '{"results":[]}', expectedRuleId: "EXT-SEMGREP-ERR" },
+      { tool: "nuclei", emptyBody: "", expectedRuleId: "EXT-NUCLEI-ERR" },
+    ];
+    for (const tc of exitOneCases) {
+      const runner: ScannerCommandRunner = (_cmd, args) => {
+        if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+        const outPath = findOutputPath(args);
+        if (outPath) writeFileSync(outPath, tc.emptyBody, "utf8");
+        return { status: 1, stderr: "" };
+      };
+      const findings = runExternalScanners(
+        dir,
+        [{ tool: tc.tool, targetUrl: "https://staging.example.invalid" }],
+        { runCommand: runner },
+      );
+      assert.equal(findings.length, 1, `exit 1 empty ${tc.tool}`);
+      assert.equal(findings[0]?.ruleId, tc.expectedRuleId);
+      assert.equal(findings[0]?.status, "incomplete");
+    }
+  });
+});
+
+test("timeouts, signals, spawn errors, and stderr credentials are handled safely across all six tools", () => {
+  withTempDir("luregate-six-failures-", (dir) => {
+    const syntheticToken = ["sk-proj-", "SENTINEL_STDERR_LEAK_1234567890abcdef"].join("");
+    const credentialedUrl = "https://alice:SENTINEL_STDERR_PASS@staging.example.invalid/api";
+
+    // 1. Execution timeout with valid empty file already written must still be EXT-<TOOL>-TIMEOUT
+    for (const tool of ALL_SIX_TOOLS) {
+      const runner: ScannerCommandRunner = (command, args) => {
+        if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+        const outPath = findOutputPath(args);
+        if (outPath) writeFileSync(outPath, tool === "nuclei" ? "" : "[]", "utf8");
+        return {
+          status: null,
+          signal: "SIGTERM",
+          error: makeErrnoError(`spawnSync ${command} ETIMEDOUT`, "ETIMEDOUT"),
+        };
+      };
+
+      const findings = runExternalScanners(
+        dir,
+        [{ tool, timeoutMs: 1234, targetUrl: "https://staging.example.invalid" }],
+        { runCommand: runner },
+      );
+      assert.equal(findings.length, 1);
+      assert.equal(findings[0]?.ruleId, `EXT-${tool.toUpperCase()}-TIMEOUT`);
+      assert.equal(findings[0]?.status, "incomplete");
+      assert.match(findings[0]?.summary ?? "", /timed out after 1234ms/);
+    }
+
+    // 2. Probe timeout -> EXT-<TOOL>-TIMEOUT (even when optional)
+    const probeTimeoutRunner: ScannerCommandRunner = (command) => ({
+      status: null,
+      signal: "SIGTERM",
+      error: makeErrnoError(`spawnSync ${command} ETIMEDOUT`, "ETIMEDOUT"),
+    });
+    const probeFindings = runExternalScanners(
+      dir,
+      [{ tool: "betterleaks", required: false }, { tool: "semgrep", required: false }],
+      { runCommand: probeTimeoutRunner },
+    );
+    assert.deepEqual(
+      probeFindings.map((f) => [f.ruleId, f.status]),
+      [
+        ["EXT-BETTERLEAKS-TIMEOUT", "incomplete"],
+        ["EXT-SEMGREP-TIMEOUT", "incomplete"],
+      ],
+    );
+
+    // 3. Fatal stderr with sensitive credentials is redacted in EXT-<TOOL>-ERR summary
+    const stderrLeakRunner: ScannerCommandRunner = (_cmd, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      return {
+        status: 2,
+        stderr: `fatal: request to ${credentialedUrl} failed with Bearer ${syntheticToken}`,
+      };
+    };
+    const errFindings = runExternalScanners(
+      dir,
+      [{ tool: "nuclei", targetUrl: "https://staging.example.invalid" }, { tool: "semgrep" }],
+      { runCommand: stderrLeakRunner },
+    );
+    assert.equal(errFindings.length, 2);
+    for (const f of errFindings) {
+      assert.equal(f.status, "incomplete");
+      assert.match(f.ruleId, /^EXT-(?:NUCLEI|SEMGREP)-ERR$/);
+      assert.equal(f.summary.includes(syntheticToken), false);
+      assert.equal(f.summary.includes("SENTINEL_STDERR_PASS"), false);
+      assert.match(f.summary, /\[REDACTED\]/);
+    }
+
+    // 4. Signal termination and spawn error -> EXT-<TOOL>-ERR
+    const signalRunner: ScannerCommandRunner = (_cmd, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      return { status: null, signal: "SIGKILL" };
+    };
+    const sigFindings = runExternalScanners(dir, [{ tool: "betterleaks" }], {
+      runCommand: signalRunner,
+    });
+    assert.equal(sigFindings[0]?.ruleId, "EXT-BETTERLEAKS-ERR");
+    assert.match(sigFindings[0]?.summary ?? "", /SIGKILL/);
+
+    const spawnErrRunner: ScannerCommandRunner = (_cmd, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      return { status: null, error: makeErrnoError("permission denied", "EACCES") };
+    };
+    const spawnFindings = runExternalScanners(dir, [{ tool: "trivy" }], {
+      runCommand: spawnErrRunner,
+    });
+    assert.equal(spawnFindings[0]?.ruleId, "EXT-TRIVY-ERR");
+    assert.match(spawnFindings[0]?.summary ?? "", /failed to execute/);
+  });
+});
+
+test("temporary report directories are always removed after both clean runs and failures, and nuclei enforces target URL configuration", () => {
+  withTempDir("luregate-cleanup-", (dir) => {
+    const createdDirs: string[] = [];
+    const runner: ScannerCommandRunner = (command, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      createdDirs.push(dirname(outPath));
+      if (command === "gitleaks") {
+        writeFileSync(outPath, "[]", "utf8");
+        return { status: 0 };
+      }
+      writeFileSync(outPath, "{truncated", "utf8");
+      return { status: 0 };
+    };
+
+    const findings = runExternalScanners(
+      dir,
+      [
+        { tool: "gitleaks" },
+        { tool: "trivy" },
+        { tool: "nuclei", required: true, targetUrlEnv: "MISSING_URL" },
+        { tool: "nuclei", required: false, targetUrlEnv: "MISSING_URL" },
+      ],
+      { runCommand: runner, env: {} },
+    );
+
+    assert.equal(createdDirs.length, 2);
+    for (const tmpDir of createdDirs) {
+      assert.equal(existsSync(tmpDir), false, `Expected temp dir ${tmpDir} to be cleaned up`);
+    }
+
+    assert.equal(findings[0]?.ruleId, "EXT-GITLEAKS-OK");
+    assert.equal(findings[1]?.ruleId, "EXT-TRIVY-INVALID-REPORT");
+    assert.equal(findings[2]?.ruleId, "EXT-NUCLEI-NOURL");
+    assert.equal(findings[2]?.status, "incomplete");
+    assert.equal(findings[2]?.needsConfiguration, true);
+    assert.equal(findings[3]?.ruleId, "EXT-NUCLEI-NOURL");
+    assert.equal(findings[3]?.status, "skipped");
+    assert.equal(findings[3]?.needsConfiguration, true);
+  });
+});

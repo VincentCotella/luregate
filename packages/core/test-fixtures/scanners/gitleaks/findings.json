@@ -1,0 +1,31 @@
+[
+  {
+    "Description": "Synthetic generic API credential",
+    "StartLine": 12,
+    "EndLine": 12,
+    "StartColumn": 15,
+    "EndColumn": 58,
+    "Match": "API_TOKEN = \"lgt-sentinel-gitleaks-match-9876543210\"",
+    "Secret": "lgt-sentinel-gitleaks-secret-0123456789",
+    "File": "config/deploy.env",
+    "SymlinkFile": "",
+    "Commit": "0000000000000000000000000000000000000000",
+    "Entropy": 4.2,
+    "Author": "fixture-author",
+    "Email": "fixture@example.invalid",
+    "Date": "2026-01-01T00:00:00Z",
+    "Message": "synthetic fixture commit",
+    "Tags": ["synthetic"],
+    "RuleID": "generic-api-key",
+    "Fingerprint": "config/deploy.env:generic-api-key:12"
+  },
+  {
+    "Description": "Synthetic short token",
+    "StartLine": 3,
+    "EndLine": 3,
+    "Match": "SHORT_KEY=short9876",
+    "Secret": "short9876",
+    "File": ".env.staging",
+    "RuleID": "short-token"
+  }
+]
