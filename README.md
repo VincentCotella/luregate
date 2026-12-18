@@ -38,7 +38,9 @@ npm run demo
 
 Watch what happens when the developer blocks **everyone**. The check still fails because Alice needs her own invoices. The next revision restores access for the owner and removes the exposed secret.
 
-A separate HTTP example shows what the app returns for the same invoice.
+The three revisions above use static SQL analysis. The demo does not connect to a database.
+
+A separate HTTP example compares the status codes returned by two local routes.
 
 | Request | Broken route | Fixed route |
 | --- | --- | --- |
@@ -64,7 +66,7 @@ node packages/cli/dist/bin.js init "$app" --apply
 node packages/cli/dist/bin.js check "$app"
 ```
 
-**Read the list of checks that ran.** A secrets scan alone tells you nothing about access to invoices. You need to declare private tables or configure test routes and identities for those checks.
+**Read the Check coverage section.** With the default Supabase setup, the secret scan can pass while static SQL analysis still needs configuration. Declare private tables and their owner columns to inspect RLS policies. Configure test routes and identities to compare HTTP status codes. Gate reports live database tests separately as `not run`.
 
 | Exit code | What to do |
 | --- | --- |

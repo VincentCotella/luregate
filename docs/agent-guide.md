@@ -82,7 +82,7 @@ Before reporting a fix, inspect `coverage[]` in JSON or `runs[0].properties.cove
 | `incomplete` | The check produced no conclusive result. |
 | `not-run` | The method was outside this run or disabled. |
 
-Match `findings[].evidenceKind` to the coverage entry. A `static-sql` result describes migration text. An `http-status` result describes response codes. The built-in `secret-scan` and each `external-scanner` have their own results. A full `check` with a valid configuration reports `live-database` as `not-run`, even when `init` generated pgTAP files. Refer to the [invoice walkthrough](invoice-evidence.md) for a separate database run.
+Match `findings[].evidenceKind` to the coverage entry. A `static-sql` result describes migration text. An `http-status` result describes response codes. The built-in `secret-scan` and each `external-scanner` have their own results. A full `check` with a valid configuration reports `live-database` as `not-run`, even when `init` generated pgTAP files.
 
 ### 5. Clean removal (preserving user edits)
 
