@@ -144,7 +144,7 @@ test("avoids duplicate SEC-01 findings on one line and redacts secret values", (
   assert.ok(!JSON.stringify(fallbackFindings).includes(fakeSecret), "Hardcoded fallback must be redacted");
 });
 
-test("accepts benchmark DUMMY_LOCAL_ONLY marker only for local DB URIs in .env.example", () => {
+test("accepts the DUMMY_LOCAL_ONLY marker only for local DB URIs in .env.example", () => {
   const dummyLocalPg = syntheticDbUri("postgresql", "dev", "DUMMY_LOCAL_ONLY", "localhost:5432");
   const validLines = [
     `DATABASE_URL=${dummyLocalPg}`,
@@ -198,6 +198,10 @@ test("does not relax localhost, .env.example, DUMMY*, partial password, remote h
     [".env.example", `DATABASE_URL=${syntheticDbUri("postgresql", "dev", "DUMMY_LOCAL_ONLY", "localhost:5432,db.staging.invalid:5432")}`, "SEC-02"],
     [".env.example", `DATABASE_URL=${syntheticDbUri("postgresql", "dev", "DUMMY_LOCAL_ONLY", "localhost@db.staging.invalid:5432")}`, "SEC-02"],
     [".env.example", `DATABASE_URL=${syntheticDbUri("postgresql", "dev", "DUMMY_LOCAL_ONLY", "2130706433:5432")}`, "SEC-02"],
+    [".env.example", `DATABASE_URL=${syntheticDbUri("postgresql", "dev", "DUMMY_LOCAL_ONLY", "db.example.invalid")}`, "SEC-02"],
+    [".env.example", `DATABASE_URL=${syntheticDbUri("postgresql", "dev", "synthetic_local_pass_01", "localhost", "/example")}`, "SEC-02"],
+    [".env.example", `DATABASE_URL=${dummyLocalPg}?host=db.invalid`, "SEC-02"],
+    [".env.example", `DATABASE_URL=${dummyLocalPg}?password=synthetic_override`, "SEC-02"],
     // Non-.env.example deployment/config/source files
     [".env", `DATABASE_URL=${dummyLocalPg}`, "SEC-02"],
     [".env.local", `DATABASE_URL=${dummyLocalPg}`, "SEC-02"],

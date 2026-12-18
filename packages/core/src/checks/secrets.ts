@@ -69,7 +69,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
   {
     id: "db-uri-password",
     label: "Database URI with embedded password",
-    regex: /\b(?:postgres(?:ql)?|mongodb(?:\+srv)?|mysql|redis):\/\/[^:\s"']+:[^@\s"'${}]{6,}@[^\s"';]+/,
+    regex: /\b(?:postgres(?:ql)?|mongodb(?:\+srv)?|mysql|redis):\/\/[^:\s"']+:(?<password>[^@\s"'${}]{6,})@[^\s"';]+/,
   },
 ];
 
@@ -97,14 +97,16 @@ const DANGEROUS_CLIENT_VAR_KEYWORDS = [
   "STRIPE_SECRET",
 ];
 
-const BENCHMARK_DUMMY_LOCAL_PASSWORD = "DUMMY_LOCAL_ONLY";
-const LOCAL_DB_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
 const CLIENT_ENV_REF_REGEX =
-  /(?<![.\w$])(?:(process\.env)(?:(?:\?\.|\.)((?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]+)\b|(?:\?\.)?\[\s*["']((?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]+)["']\s*\])|(import\.meta\.env)(?:(?:\?\.|\.)(VITE_[A-Z0-9_]+)\b|(?:\?\.)?\[\s*["'](VITE_[A-Z0-9_]+)["']\s*\]))/g;
-
+  /(?<![.\w$])(process\.env|import\.meta\.env)(?:\??\.([A-Z0-9_]+)\b|(?:\?\.)?\[\s*["']([A-Z0-9_]+)["']\s*\])/g;
 const CLIENT_ENV_DESTRUCTURE_REGEX =
-  /\{([^}]+)\}\s*=\s*(?<![.\w$])(import\.meta\.env|process\.env)\b/g;
+  /\{([^{}]+)\}\s*=\s*(import\.meta\.env|process\.env)\b/g;
+
+function isPublicEnvName(source: string, name: string): boolean {
+  return source === "import.meta.env"
+    ? /^VITE_[A-Z0-9_]+$/.test(name)
+    : /^(?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]+$/.test(name);
+}
 
 interface ClientEnvReference {
   varName: string;
@@ -120,8 +122,8 @@ function isDangerousClientVarName(varName: string): boolean {
 
 function findDangerousClientEnvRef(line: string): ClientEnvReference | null {
   for (const match of line.matchAll(CLIENT_ENV_REF_REGEX)) {
-    const varName = match[2] ?? match[3] ?? match[5] ?? match[6];
-    if (varName && isDangerousClientVarName(varName)) {
+    const varName = match[2] ?? match[3];
+    if (varName && isPublicEnvName(match[1]!, varName) && isDangerousClientVarName(varName)) {
       return { varName, expression: match[0] };
     }
   }
@@ -130,13 +132,9 @@ function findDangerousClientEnvRef(line: string): ClientEnvReference | null {
     const bindings = match[1];
     const envSource = match[2];
     if (!bindings || !envSource) continue;
-    const varPattern =
-      envSource === "import.meta.env"
-        ? /^(VITE_[A-Z0-9_]+)$/
-        : /^((?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]+)$/;
     for (const part of bindings.split(",")) {
       const prop = part.split(/[:=]/, 1)[0]?.trim() ?? "";
-      if (varPattern.test(prop) && isDangerousClientVarName(prop)) {
+      if (isPublicEnvName(envSource, prop) && isDangerousClientVarName(prop)) {
         return { varName: prop, expression: `${envSource}.${prop}` };
       }
     }
@@ -145,69 +143,41 @@ function findDangerousClientEnvRef(line: string): ClientEnvReference | null {
   return null;
 }
 
-function isEnvExampleTemplate(relPath: string): boolean {
-  const normalized = relPath.replace(/\\/g, "/");
-  return basename(normalized) === ".env.example";
-}
-
-function isAllowedDummyLocalDbUri(relPath: string, matchedUri: string): boolean {
-  if (!isEnvExampleTemplate(relPath)) return false;
-
-  const schemeEnd = matchedUri.indexOf("://");
-  if (schemeEnd === -1 || matchedUri.indexOf("://", schemeEnd + 3) !== -1) {
+function isAllowedDummyLocalDbUri(relPath: string, uri: string): boolean {
+  if (basename(relPath.replace(/\\/g, "/")) !== ".env.example") return false;
+  // Validate the literal authority before URL normalization. Reject multiple hosts,
+  // extra userinfo and concatenated URIs even if the first host is local.
+  const authority = uri.split("://");
+  if (authority.length !== 2 ||
+      !/^[^:@/?#]+:[^@/?#]+@(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(authority[1]!)) {
     return false;
   }
-
-  const authorityAndRest = matchedUri.slice(schemeEnd + 3);
-  const authorityEnd = authorityAndRest.search(/[/?#]/);
-  const authority =
-    authorityEnd === -1 ? authorityAndRest : authorityAndRest.slice(0, authorityEnd);
-
-  const atIndex = authority.indexOf("@");
-  if (atIndex === -1 || authority.indexOf("@", atIndex + 1) !== -1) {
-    return false;
-  }
-
-  const userInfo = authority.slice(0, atIndex);
-  const colonIndex = userInfo.indexOf(":");
-  if (colonIndex === -1) return false;
-
-  const rawPassword = userInfo.slice(colonIndex + 1);
-  if (rawPassword !== BENCHMARK_DUMMY_LOCAL_PASSWORD) return false;
-
-  const hostPort = authority.slice(atIndex + 1);
-  let rawHost: string;
-  let portPart: string;
-  if (hostPort.startsWith("[")) {
-    const bracketEnd = hostPort.indexOf("]");
-    if (bracketEnd === -1) return false;
-    rawHost = hostPort.slice(0, bracketEnd + 1).toLowerCase();
-    portPart = hostPort.slice(bracketEnd + 1);
-  } else {
-    const portColon = hostPort.indexOf(":");
-    if (portColon === -1) {
-      rawHost = hostPort.toLowerCase();
-      portPart = "";
-    } else {
-      rawHost = hostPort.slice(0, portColon).toLowerCase();
-      portPart = hostPort.slice(portColon);
-    }
-  }
-
-  if (!LOCAL_DB_HOSTS.has(rawHost)) return false;
-  if (portPart !== "" && !/^:\d+$/.test(portPart)) return false;
-
-  let parsed: URL;
   try {
-    parsed = new URL(matchedUri);
+    const parsed = new URL(uri);
+    if (parsed.password !== "DUMMY_LOCAL_ONLY") return false;
+    for (const key of parsed.searchParams.keys()) {
+      if (/^(?:host|hostaddr|password|passfile|service)$/i.test(key)) return false;
+    }
+    return true;
   } catch {
     return false;
   }
+}
 
-  return (
-    parsed.password === BENCHMARK_DUMMY_LOCAL_PASSWORD &&
-    LOCAL_DB_HOSTS.has(parsed.hostname.toLowerCase())
-  );
+function firstSecret(pattern: SecretPattern, line: string, relPath: string): string | undefined {
+  let match = pattern.regex.exec(line);
+  while (match) {
+    // A hostname such as db.example.invalid says nothing about the password.
+    const value = match.groups?.password ?? match[0];
+    if (!isPlaceholderValue(value) &&
+        !(pattern.id === "db-uri-password" && isAllowedDummyLocalDbUri(relPath, match[0]))) {
+      return match[0];
+    }
+    // A placeholder must not hide another credential on the same line.
+    line = line.slice(match.index + match[0].length);
+    match = pattern.regex.exec(line);
+  }
+  return undefined;
 }
 
 function isMcpConfigFile(relPath: string): boolean {
@@ -262,31 +232,22 @@ export function scanSecretContent(relPath: string, content: string): Finding[] {
       const varName = envVarMatch[1];
       const rawValue = envVarMatch[2].trim();
 
-      const matchesSecretPattern = SECRET_PATTERNS.find((p) => p.regex.test(rawValue));
-
-      const isAllowedPublishable = PUBLISHABLE_ENV_ALLOWLIST.has(varName) && !matchesSecretPattern;
-      if (!isAllowedPublishable) {
-        const hasDangerousName = DANGEROUS_CLIENT_VAR_KEYWORDS.some((kw) =>
-          varName.includes(kw),
-        );
-
-        if (matchesSecretPattern || hasDangerousName) {
-          findings.push({
-            ruleId: "SEC-01",
-            category: "secrets",
-            status: "fail",
-            severity: "critical",
-            sourceTool: "luregate-secrets",
-            title: `Server secret exposed to browser (${varName})`,
-            summary: `Variable "${varName}" will be bundled into client-side code. Server secrets must never use a public browser prefix (NEXT_PUBLIC_, VITE_, REACT_APP_, NUXT_PUBLIC_).`,
-            evidence: `${relPath}:${lineNum} -> ${varName}=${redactValue(rawValue)}`,
-            file: relPath,
-            line: lineNum,
-            assistantPrompt:
-              `Remove the browser-public prefix from "${varName}" and move its usage exclusively to server-side code. Revoke the exposed key if it was committed. Keep only publishable client keys in the browser, then re-run luregate check.`,
-          });
-          continue;
-        }
+      if (isDangerousClientVarName(varName) || SECRET_PATTERNS.some((p) => p.regex.test(rawValue))) {
+        findings.push({
+          ruleId: "SEC-01",
+          category: "secrets",
+          status: "fail",
+          severity: "critical",
+          sourceTool: "luregate-secrets",
+          title: `Server secret exposed to browser (${varName})`,
+          summary: `Variable "${varName}" will be bundled into client-side code. Server secrets must never use a public browser prefix (NEXT_PUBLIC_, VITE_, REACT_APP_, NUXT_PUBLIC_).`,
+          evidence: `${relPath}:${lineNum} -> ${varName}=${redactValue(rawValue)}`,
+          file: relPath,
+          line: lineNum,
+          assistantPrompt:
+            `Remove the browser-public prefix from "${varName}" and move its usage exclusively to server-side code. Revoke the exposed key if it was committed. Keep only publishable client keys in the browser, then re-run luregate check.`,
+        });
+        continue;
       }
     }
 
@@ -300,7 +261,7 @@ export function scanSecretContent(relPath: string, content: string): Finding[] {
         severity: "critical",
         sourceTool: "luregate-secrets",
         title: `Server variable referenced in client code (${varName})`,
-        summary: `Code reads "${expression}", which uses a browser-exposed prefix and is exposed to client bundles.`,
+        summary: `The source references "${expression}" with a public prefix. The scan did not inspect the built client bundle.`,
         evidence: `${relPath}:${lineNum} -> reference to ${expression}`,
         file: relPath,
         line: lineNum,
@@ -311,21 +272,7 @@ export function scanSecretContent(relPath: string, content: string): Finding[] {
 
     // 2. Hardcoded credentials in source, env, or MCP configs
     for (const pattern of SECRET_PATTERNS) {
-      const flags = pattern.regex.flags.includes("g")
-        ? pattern.regex.flags
-        : `${pattern.regex.flags}g`;
-      const globalRegex = new RegExp(pattern.regex.source, flags);
-      let matchedValue: string | undefined;
-      for (const match of line.matchAll(globalRegex)) {
-        const candidate = match[0];
-        if (!candidate || isPlaceholderValue(candidate)) continue;
-        if (pattern.id === "db-uri-password" && isAllowedDummyLocalDbUri(relPath, candidate)) {
-          continue;
-        }
-        matchedValue = candidate;
-        break;
-      }
-
+      const matchedValue = firstSecret(pattern, line, relPath);
       if (matchedValue) {
         const ruleId = mcpFile ? "SEC-03" : "SEC-02";
         const title = mcpFile
