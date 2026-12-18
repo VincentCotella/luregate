@@ -5,7 +5,9 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import {
   buildReport,
+  formatMarkdownReport,
   formatSarifReport,
+  formatTerminalReport,
   isScannerBinaryAvailable,
   runExternalScanners,
   type ExternalScannerConfig,
@@ -193,7 +195,6 @@ test("runExternalScanners maps findings fixtures across all six tools with corre
       "lgt-sentinel-betterleaks-secret-0123456789",
       "lgt-sentinel-betterleaks-match-9876543210",
       "lgt-sentinel-trivy-code-line-9876543210",
-      "lgt-sentinel-trivy-secret-section-9876543210",
       "lgt-sentinel-opengrep-source-line-9876543210",
       "lgt-sentinel-semgrep-source-line-9876543210",
       "lgt-sentinel-nuclei-extracted-9876543210",
@@ -458,5 +459,307 @@ test("temporary report directories are always removed after both clean runs and 
     assert.equal(findings[3]?.ruleId, "EXT-NUCLEI-NOURL");
     assert.equal(findings[3]?.status, "skipped");
     assert.equal(findings[3]?.needsConfiguration, true);
+  });
+});
+
+test("partial scanner reports on exit 0 never emit EXT-<TOOL>-OK and block a passing verdict across thresholds", () => {
+  withTempDir("luregate-partial-no-false-pass-", (dir) => {
+    const trivyArgsSeen: string[][] = [];
+    const runner: ScannerCommandRunner = (command, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      if (command === "semgrep") {
+        writeFileSync(outPath, readFixture("semgrep/partial-errors.json"), "utf8");
+      } else if (command === "opengrep") {
+        writeFileSync(outPath, readFixture("opengrep/partial-errors.json"), "utf8");
+      } else if (command === "trivy") {
+        trivyArgsSeen.push(args);
+        writeFileSync(outPath, readFixture("trivy/partial-secrets.json"), "utf8");
+      }
+      return { status: 0 };
+    };
+
+    // With minSeverity: "critical", all valid fail findings are filtered out,
+    // yet every partial report MUST remain incomplete and never emit EXT-<TOOL>-OK.
+    const findings = runExternalScanners(
+      dir,
+      [
+        { tool: "semgrep", minSeverity: "high" },
+        { tool: "opengrep", minSeverity: "critical" },
+        { tool: "trivy", minSeverity: "critical" },
+      ],
+      { runCommand: runner },
+    );
+
+    assert.deepEqual(
+      findings.map((f) => [f.sourceTool, f.ruleId, f.status, f.severity]),
+      [
+        ["semgrep", "EXT-SEMGREP-PARTIAL-REPORT", "incomplete", "high"],
+        ["opengrep", "EXT-OPENGREP-PARTIAL-REPORT", "incomplete", "high"],
+        ["trivy", "EXT-TRIVY-PARTIAL-REPORT", "incomplete", "high"],
+      ],
+    );
+    assert.equal(
+      findings.some((f) => f.status === "pass"),
+      false,
+      "Partial reports must never produce a passing check",
+    );
+
+    // Trivy invocation stays strictly scoped to vuln,misconfig (no expanded scan options)
+    assert.equal(trivyArgsSeen.length, 1);
+    const scannerFlagIdx = trivyArgsSeen[0]?.indexOf("--scanners") ?? -1;
+    assert.ok(scannerFlagIdx >= 0);
+    assert.equal(trivyArgsSeen[0]?.[scannerFlagIdx + 1], "vuln,misconfig");
+
+    const report = buildReport({ targetDir: dir, projectName: "partial-only", findings });
+    assert.equal(report.overallStatus, "incomplete");
+    assert.deepEqual(report.summary, {
+      totalChecks: 3,
+      passed: 0,
+      failed: 0,
+      incomplete: 3,
+      skipped: 0,
+    });
+
+    const sarifRaw = formatSarifReport(report);
+    const sarif = JSON.parse(sarifRaw) as {
+      runs: Array<{
+        invocations: Array<{ executionSuccessful: boolean }>;
+        results: Array<{ ruleId: string; level: string }>;
+      }>;
+    };
+    assert.equal(sarif.runs[0]?.invocations[0]?.executionSuccessful, false);
+    assert.deepEqual(
+      sarif.runs[0]?.results.map((r) => [r.ruleId, r.level]),
+      [
+        ["EXT-SEMGREP-PARTIAL-REPORT", "warning"],
+        ["EXT-OPENGREP-PARTIAL-REPORT", "warning"],
+        ["EXT-TRIVY-PARTIAL-REPORT", "warning"],
+      ],
+    );
+
+    const rendered =
+      JSON.stringify(report) +
+      sarifRaw +
+      formatMarkdownReport(report) +
+      formatTerminalReport(report, false);
+    for (const sentinel of [
+      "lgt-sentinel-semgrep-partial-secret-9876543210",
+      "lgt-sentinel-semgrep-url-pass",
+      "lgt-sentinel-opengrep-benign-msg-9876543210",
+      "lgt-sentinel-opengrep-err-pass",
+      "lgt-sentinel-opengrep-err-secret-9876543210",
+      "lgt-sentinel-opengrep-timeout-msg-9876543210",
+      "lgt-sentinel-trivy-secret-section-9876543210",
+      "lgt-sentinel-trivy-secret-title-9876543210",
+      "lgt-sentinel-trivy-secret-pass",
+      "lgt-sentinel-trivy-secret-second-9876543210",
+    ]) {
+      assert.equal(rendered.includes(sentinel), false, `Rendered partial report leaked "${sentinel}"`);
+    }
+  });
+});
+
+test("mixed partial and valid scanner reports preserve findings, enforce fail > incomplete > pass precedence, and maintain exit-code compatibility", () => {
+  withTempDir("luregate-partial-mixed-", (dir) => {
+    const runner: ScannerCommandRunner = (command, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      if (command === "gitleaks") {
+        writeFileSync(outPath, "[]", "utf8");
+        return { status: 0 };
+      }
+      if (command === "opengrep") {
+        writeFileSync(outPath, readFixture("opengrep/partial-errors.json"), "utf8");
+        return { status: 1 };
+      }
+      if (command === "trivy") {
+        writeFileSync(outPath, readFixture("trivy/partial-secrets.json"), "utf8");
+        return { status: 0 };
+      }
+      return { status: 0 };
+    };
+
+    const findings = runExternalScanners(
+      dir,
+      [
+        { tool: "gitleaks" },
+        { tool: "opengrep", minSeverity: "high" },
+        { tool: "trivy", minSeverity: "high" },
+      ],
+      { runCommand: runner },
+    );
+
+    assert.deepEqual(
+      findings.map((f) => [f.sourceTool, f.ruleId, f.status, f.severity]),
+      [
+        ["gitleaks", "EXT-GITLEAKS-OK", "pass", "info"],
+        ["opengrep", "EXT-OPENGREP-synthetic.sql.raw-concat", "fail", "high"],
+        ["opengrep", "EXT-OPENGREP-PARTIAL-REPORT", "incomplete", "high"],
+        ["trivy", "EXT-TRIVY-CVE-2026-0100", "fail", "high"],
+        ["trivy", "EXT-TRIVY-PARTIAL-REPORT", "incomplete", "high"],
+      ],
+    );
+
+    const report = buildReport({ targetDir: dir, projectName: "mixed-partial-fail", findings });
+    assert.equal(report.overallStatus, "fail");
+    assert.deepEqual(report.summary, {
+      totalChecks: 5,
+      passed: 1,
+      failed: 2,
+      incomplete: 2,
+      skipped: 0,
+    });
+    assert.deepEqual(
+      report.coverage?.map((c) => [c.tool, c.status]),
+      [
+        ["gitleaks", "ran"],
+        ["opengrep", "ran"],
+        ["opengrep", "incomplete"],
+        ["trivy", "ran"],
+        ["trivy", "incomplete"],
+      ],
+    );
+
+    const sarif = JSON.parse(formatSarifReport(report)) as {
+      runs: Array<{
+        invocations: Array<{ executionSuccessful: boolean }>;
+        results: Array<{ ruleId: string; level: string }>;
+      }>;
+    };
+    assert.equal(sarif.runs[0]?.invocations[0]?.executionSuccessful, false);
+    assert.deepEqual(
+      sarif.runs[0]?.results.map((r) => [r.ruleId, r.level]),
+      [
+        ["EXT-OPENGREP-synthetic.sql.raw-concat", "error"],
+        ["EXT-OPENGREP-PARTIAL-REPORT", "warning"],
+        ["EXT-TRIVY-CVE-2026-0100", "error"],
+        ["EXT-TRIVY-PARTIAL-REPORT", "warning"],
+      ],
+    );
+  });
+});
+
+test("explicitly benign warnings and PASS/EXCEPTION Trivy misconfigs pass on exit 0, reject contradictory exit 1, and fail closed on invalid status/error entries", () => {
+  withTempDir("luregate-benign-and-status-", (dir) => {
+    const trivyPassOnly = JSON.stringify({
+      SchemaVersion: 2,
+      Results: [
+        {
+          Target: "Dockerfile",
+          Misconfigurations: [
+            { ID: "DS001", Severity: "CRITICAL", Status: "PASS" },
+            { ID: "DS002", Severity: "HIGH", Status: "EXCEPTION" },
+          ],
+          Secrets: [],
+        },
+      ],
+    });
+    const benignRaw = readFixture("opengrep/benign-warnings.json");
+
+    // 1. Clean exit 0 with benign warnings & PASS/EXCEPTION misconfigs -> EXT-<TOOL>-OK (pass)
+    const cleanRunner: ScannerCommandRunner = (command, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      if (command === "trivy") writeFileSync(outPath, trivyPassOnly, "utf8");
+      else writeFileSync(outPath, benignRaw, "utf8");
+      return { status: 0 };
+    };
+
+    const cleanFindings = runExternalScanners(
+      dir,
+      [
+        { tool: "opengrep", minSeverity: "medium" },
+        { tool: "semgrep", minSeverity: "medium" },
+        { tool: "trivy", minSeverity: "medium" },
+      ],
+      { runCommand: cleanRunner },
+    );
+    assert.deepEqual(
+      cleanFindings.map((f) => [f.ruleId, f.status]),
+      [
+        ["EXT-OPENGREP-OK", "pass"],
+        ["EXT-SEMGREP-OK", "pass"],
+        ["EXT-TRIVY-OK", "pass"],
+      ],
+    );
+    assert.equal(buildReport({ targetDir: dir, projectName: "benign-pass", findings: cleanFindings }).overallStatus, "pass");
+
+    // 2. Contradictory exit 1 with only benign warnings or PASS/EXCEPTION -> EXT-<TOOL>-ERR (incomplete)
+    //    whereas exit 1 with a partial report (0 blocking fails, non-benign errors or Results[].Secrets)
+    //    surfaces the explicit EXT-<TOOL>-PARTIAL-REPORT (incomplete) without silent pass.
+    const exitOneRunner: ScannerCommandRunner = (command, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      if (command === "trivy") writeFileSync(outPath, trivyPassOnly, "utf8");
+      else if (command === "semgrep") writeFileSync(outPath, readFixture("semgrep/partial-errors.json"), "utf8");
+      else writeFileSync(outPath, benignRaw, "utf8");
+      return { status: 1, stderr: "" };
+    };
+
+    const exitOneFindings = runExternalScanners(
+      dir,
+      [{ tool: "opengrep" }, { tool: "trivy" }, { tool: "semgrep" }],
+      { runCommand: exitOneRunner },
+    );
+    assert.deepEqual(
+      exitOneFindings.map((f) => [f.ruleId, f.status]),
+      [
+        ["EXT-OPENGREP-ERR", "incomplete"],
+        ["EXT-TRIVY-ERR", "incomplete"],
+        ["EXT-SEMGREP-PARTIAL-REPORT", "incomplete"],
+      ],
+    );
+
+    // 3. Invalid Trivy Misconfigurations[].Status and malformed Opengrep errors[] entry -> INVALID-REPORT with zero leakage
+    const synthToken = ["sk-proj-", "SENTINEL_RUNNER_BAD_1234567890abcdef"].join("");
+    const synthUrl = "https://ops:SENTINEL_RUNNER_PASS@internal.example.invalid/check";
+    const invalidRunner: ScannerCommandRunner = (command, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "0.0.0-stub" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      if (command === "trivy") {
+        writeFileSync(
+          outPath,
+          JSON.stringify({
+            SchemaVersion: 2,
+            Results: [
+              {
+                Target: "Dockerfile",
+                Misconfigurations: [{ ID: "DS900", Severity: "LOW", Status: `${synthToken} ${synthUrl}` }],
+              },
+            ],
+          }),
+          "utf8",
+        );
+      } else {
+        writeFileSync(
+          outPath,
+          JSON.stringify({ results: [], errors: [`${synthToken} ${synthUrl}`] }),
+          "utf8",
+        );
+      }
+      return { status: 0 };
+    };
+
+    const invalidFindings = runExternalScanners(
+      dir,
+      [{ tool: "trivy" }, { tool: "opengrep" }],
+      { runCommand: invalidRunner },
+    );
+    assert.deepEqual(
+      invalidFindings.map((f) => [f.ruleId, f.status]),
+      [
+        ["EXT-TRIVY-INVALID-REPORT", "incomplete"],
+        ["EXT-OPENGREP-INVALID-REPORT", "incomplete"],
+      ],
+    );
+    const invalidSerialized = JSON.stringify(invalidFindings);
+    assert.equal(invalidSerialized.includes(synthToken), false);
+    assert.equal(invalidSerialized.includes("SENTINEL_RUNNER_PASS"), false);
   });
 });

@@ -46,12 +46,7 @@
           "Title": "Synthetic unknown severity issue"
         }
       ],
-      "Secrets": [
-        {
-          "RuleID": "synthetic-secret",
-          "Match": "lgt-sentinel-trivy-secret-section-9876543210"
-        }
-      ]
+      "Secrets": []
     },
     {
       "Target": "Dockerfile",

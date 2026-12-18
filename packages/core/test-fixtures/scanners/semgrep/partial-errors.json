@@ -1,0 +1,16 @@
+{
+  "version": "0.0.0-synthetic",
+  "results": [],
+  "errors": [
+    {
+      "code": 23,
+      "level": "warn",
+      "type": ["PartialParsing", [{ "path": "src/partial.py" }]],
+      "path": "src/partial.py",
+      "message": "Partial parse near lgt-sentinel-semgrep-partial-secret-9876543210 and https://bot:lgt-sentinel-semgrep-url-pass@internal.example.invalid"
+    }
+  ],
+  "paths": {
+    "scanned": ["src/partial.py"]
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "version": "0.0.0-synthetic",
+  "results": [
+    {
+      "check_id": "synthetic.sql.raw-concat",
+      "path": "src/db/invoices.ts",
+      "start": { "line": 41, "col": 5 },
+      "extra": {
+        "severity": "ERROR",
+        "message": "Unsanitized user input concatenated into SQL query."
+      }
+    },
+    {
+      "check_id": "synthetic.cookie.missing-secure",
+      "path": "src/http/session.ts",
+      "start": { "line": 22, "col": 1 },
+      "extra": {
+        "severity": "WARNING",
+        "message": "Session cookie set without Secure attribute."
+      }
+    }
+  ],
+  "errors": [
+    {
+      "level": "warn",
+      "type": "DeprecationWarning",
+      "message": "Deprecated option notice lgt-sentinel-opengrep-benign-msg-9876543210"
+    },
+    {
+      "code": 3,
+      "level": "warn",
+      "type": "Syntax error",
+      "path": "src/broken.ts",
+      "message": "Syntax error near https://svc:lgt-sentinel-opengrep-err-pass@api.example.invalid and lgt-sentinel-opengrep-err-secret-9876543210"
+    },
+    {
+      "code": 2,
+      "level": "error",
+      "type": "Timeout",
+      "path": "src/slow.ts",
+      "rule_id": "synthetic.slow.rule",
+      "message": "Rule timed out on lgt-sentinel-opengrep-timeout-msg-9876543210"
+    }
+  ],
+  "paths": {
+    "scanned": ["src/db/invoices.ts", "src/http/session.ts"]
+  }
+}

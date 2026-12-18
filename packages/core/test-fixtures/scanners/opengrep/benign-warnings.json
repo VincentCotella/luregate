@@ -1,0 +1,19 @@
+{
+  "version": "0.0.0-synthetic",
+  "results": [],
+  "errors": [
+    {
+      "level": "warn",
+      "type": "DeprecationWarning",
+      "message": "Deprecated CLI flag notice."
+    },
+    {
+      "level": "info",
+      "type": "Notice",
+      "message": "Running offline with bundled local rules."
+    }
+  ],
+  "paths": {
+    "scanned": ["src/index.ts"]
+  }
+}

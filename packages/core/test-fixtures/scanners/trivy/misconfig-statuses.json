@@ -1,0 +1,53 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": ".",
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "Dockerfile",
+      "Class": "config",
+      "Type": "dockerfile",
+      "Misconfigurations": [
+        {
+          "ID": "DS001",
+          "Title": "Passed critical check",
+          "Message": "Check passed cleanly",
+          "Severity": "CRITICAL",
+          "Status": "PASS",
+          "CauseMetadata": {
+            "StartLine": 1
+          }
+        },
+        {
+          "ID": "DS002",
+          "Title": "Exempted high check",
+          "Message": "Documented exception applied",
+          "Severity": "HIGH",
+          "Status": "EXCEPTION",
+          "CauseMetadata": {
+            "StartLine": 3
+          }
+        },
+        {
+          "ID": "DS003",
+          "Title": "Explicit failing high check",
+          "Message": "Container runs with privileged capability",
+          "Severity": "HIGH",
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "StartLine": 6
+          }
+        },
+        {
+          "ID": "DS004",
+          "Title": "Legacy failing medium check without Status",
+          "Message": "No HEALTHCHECK instruction configured",
+          "Severity": "MEDIUM",
+          "CauseMetadata": {
+            "StartLine": 9
+          }
+        }
+      ]
+    }
+  ]
+}

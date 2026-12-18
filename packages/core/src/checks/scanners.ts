@@ -6,6 +6,7 @@ import { redactSecretText } from "../config-redact.js";
 import type { ExternalScannerConfig, ExternalScannerTool, Finding } from "../types.js";
 import {
   buildInvalidScannerReportFinding,
+  buildPartialScannerReportFinding,
   meetsSeverityThreshold,
   normalizeScannerSeverity,
   parseBetterleaksJson,
@@ -27,6 +28,7 @@ import {
 
 export {
   buildInvalidScannerReportFinding,
+  buildPartialScannerReportFinding,
   meetsSeverityThreshold,
   normalizeScannerSeverity,
   parseBetterleaksJson,
@@ -175,7 +177,9 @@ function readRequiredReportFile(tool: ExternalScannerTool, outPath: string): str
  * - Missing optional binary (or missing optional Nuclei URL) -> "skipped" (never "pass").
  * - Missing required binary (or missing required Nuclei URL) -> "incomplete".
  * - Timeouts, signals, non-zero errors, missing report files, or malformed reports -> "incomplete".
- * - Only a clean run with a valid, parsed report and zero blocking findings emits "pass".
+ * - Partial reports (non-benign Opengrep/Semgrep `errors[]`, non-empty Trivy `Results[].Secrets`)
+ *   preserve valid findings and emit explicit `EXT-<TOOL>-PARTIAL-REPORT` ("incomplete") diagnostics.
+ * - Only a clean run with a valid, complete parsed report and zero blocking findings emits "pass".
  */
 export function runExternalScanners(
   targetDir: string,
