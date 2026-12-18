@@ -92,6 +92,15 @@ interface CheckAdapter {
 
 Validate options before execution. Give static checks a bounded read-only workspace. Restrict HTTP checks to authorized staging fixtures. Classify adapters by actual capabilities, including subprocess network use. Keep dynamic checks out of the offline runner.
 
+### Implemented state (native check registry)
+
+Core now routes the three built-in native checks (`rls`, `secrets`, `api-auth`) through a small, typed, immutable internal registry in [packages/core/src/checks/registry.ts](../packages/core/src/checks/registry.ts), wired into `runChecks` and `runChecksAsync` in [packages/core/src/index.ts](../packages/core/src/index.ts). Each registered check declares a stable ID, execution mode (`sync` or `async`), explicit capabilities (`filesystem`, `network`, `subprocess: false`, `env`), validated `0.1.0` config selection, and receives a frozen context restricted to its declared capabilities (`rls` and `secrets` receive only `targetDir` with no `env` or `fetchFn`; `api-auth` runs only in `runChecksAsync` when configured and receives `env` and `fetchFn` without `targetDir`). Execution order stays deterministic: sync native checks (`rls`, `secrets`), then the six external scanners behind the existing `runExternalScanners` boundary, then async native checks (`api-auth`).
+
+Current limits:
+- The registry is strictly internal to `@luregate/core`; there is no public `AdapterManifest`, `doctor()` hook, public SDK, or repository-loaded plugin mechanism.
+- The six external scanners (`gitleaks`, `betterleaks`, `trivy`, `opengrep`, `semgrep`, `nuclei`) remain behind `runExternalScanners` and are not yet migrated into the registry.
+- Check execution still runs against `schemaVersion: "0.1.0"` configuration; progressive `"1.0"` profile execution and the `ScenarioAdapter`, `ReporterAdapter`, and `NotifierAdapter` contracts remain proposed design.
+
 ### Execution and policy
 
 Record one execution per selected module with duration, version, status and coverage limits. Findings describe policy violations independently of execution errors.
