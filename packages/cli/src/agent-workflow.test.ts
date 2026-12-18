@@ -539,6 +539,10 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
 
         if (fixture.id === "nextjs-supabase") {
           assert.equal(report.summary.skipped, 0);
+          assert.deepEqual(report.coverage?.filter((entry) => entry.status === "ran"), [
+            { kind: "secret-scan", status: "ran" },
+          ]);
+          assert.equal(report.coverage?.find((entry) => entry.kind === "static-sql")?.status, "needs-configuration");
         } else {
           assert.equal(report.summary.skipped, 2);
           const skippedIds = report.findings
@@ -809,6 +813,8 @@ describe("Milestone 1 agent CLI compatibility (fresh checkout, closed stdin, off
     assert.equal(baselineCheck.status, 0, baselineCheck.stderr);
     const baselineReport = JSON.parse(baselineCheck.stdout) as CheckReport;
     assert.equal(baselineReport.overallStatus, "pass");
+    assert.equal(baselineReport.coverage?.find((entry) => entry.kind === "static-sql")?.status, "ran");
+    assert.equal(baselineReport.coverage?.find((entry) => entry.kind === "live-database")?.status, "not-run");
     assert.ok(baselineReport.findings.some((f) => f.ruleId === "RLS-OK" && f.status === "pass"));
 
     // Introduce synthetic permissive RLS policy (USING (true)) -> check fails with RLS-02
