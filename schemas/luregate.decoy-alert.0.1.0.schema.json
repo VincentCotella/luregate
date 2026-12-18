@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://luregate.dev/schemas/luregate.decoy-alert.0.1.0.schema.json",
+  "title": "Luregate Decoy Alert Payload (0.1.0)",
+  "description": "Versioned Draft 2020-12 JSON Schema for Luregate 0.1.0 DecoyAlertPayload runtime events emitted by @luregate/decoy across operational (to_qualify), CI verification (self_test), and manual drill (exercise) channels.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "environment",
+    "scenario",
+    "releaseVersion",
+    "journeyId",
+    "status",
+    "timeline",
+    "note",
+    "actionChecklist"
+  ],
+  "properties": {
+    "$schema": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "schemaVersion": {
+      "const": "0.1.0",
+      "description": "DecoyAlertPayload event schema version (distinct from releaseVersion and scenario catalog template schemaVersion)."
+    },
+    "environment": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "scenario": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "pack": {
+      "$ref": "#/$defs/ScenarioPackId"
+    },
+    "engine": {
+      "$ref": "#/$defs/ArchetypeEngineId"
+    },
+    "intentSignal": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "actorHint": {
+      "$ref": "#/$defs/ActorHint"
+    },
+    "artifactId": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "releaseVersion": {
+      "$ref": "#/$defs/NonEmptyString",
+      "description": "Deployed application or decoy release version (distinct from schemaVersion)."
+    },
+    "journeyId": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "status": {
+      "$ref": "#/$defs/DecoyAlertStatus"
+    },
+    "timeline": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/DecoyTimelineEvent"
+      }
+    },
+    "note": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "actionChecklist": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NonEmptyString"
+      }
+    }
+  },
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "IsoDateTime": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+      "description": "ISO 8601 / RFC 3339 date-time string with timezone designator."
+    },
+    "ScenarioPackId": {
+      "type": "string",
+      "enum": [
+        "web-api",
+        "ai-mcp",
+        "canary-secrets",
+        "infra-light"
+      ]
+    },
+    "ArchetypeEngineId": {
+      "type": "string",
+      "enum": [
+        "http-multi-step",
+        "spec-bait",
+        "rpc-mutation-trap",
+        "mcp-jsonrpc-decoy",
+        "llm-endpoint-decoy",
+        "procedural-labyrinth",
+        "canary-secret-verifier",
+        "http-service-emulator",
+        "state-machine-puzzle",
+        "tcp-wire-decoy",
+        "udp-dns-oob"
+      ]
+    },
+    "ActorHint": {
+      "type": "string",
+      "enum": [
+        "likely_autonomous_agent",
+        "likely_script",
+        "likely_human",
+        "unknown"
+      ]
+    },
+    "DecoyAlertStatus": {
+      "type": "string",
+      "enum": [
+        "to_qualify",
+        "self_test",
+        "exercise"
+      ]
+    },
+    "DecoyStage": {
+      "description": "Timeline stage identifier. Built-in stages are enumerated explicitly; custom non-empty stage names are accepted for additive compatibility.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "notice_viewed",
+            "receipt_issued",
+            "receipt_presented",
+            "probe_viewed",
+            "token_minted",
+            "action_attempted",
+            "ghost_tool_called",
+            "llm_abuse_detected",
+            "labyrinth_depth_reached",
+            "canary_reused",
+            "service_exploit_attempted",
+            "puzzle_solved_redeemed",
+            "tcp_exploit_attempted",
+            "dns_oob_resolved"
+          ]
+        },
+        {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      ]
+    },
+    "DecoyTimelineEvent": {
+      "type": "object",
+      "required": [
+        "stage",
+        "timestamp"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "#/$defs/DecoyStage"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/IsoDateTime"
+        }
+      }
+    }
+  }
+}

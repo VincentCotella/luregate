@@ -1,0 +1,553 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://luregate.dev/schemas/luregate.check-report.0.1.0.schema.json",
+  "title": "Luregate Check Report (0.1.0)",
+  "description": "Versioned Draft 2020-12 JSON Schema for Luregate 0.1.0 Core CheckReport payloads, including historical reports without coverage or evidenceKind, StagedCheckReport extensions, and successful CLI check/hooks-run --json outputs with Agent JSON Contract 1.0 headers. CLI usage or runtime error envelopes without CheckReport fields are not CheckReport documents.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "toolVersion",
+    "generatedAt",
+    "targetDir",
+    "projectName",
+    "overallStatus",
+    "summary",
+    "findings",
+    "coverageLimits"
+  ],
+  "properties": {
+    "$schema": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "schemaVersion": {
+      "const": "0.1.0",
+      "description": "CheckReport domain schema version (distinct from toolVersion and CLI contractVersion)."
+    },
+    "toolVersion": {
+      "$ref": "#/$defs/NonEmptyString",
+      "description": "Luregate tool version that emitted this report (distinct from schemaVersion)."
+    },
+    "generatedAt": {
+      "$ref": "#/$defs/IsoDateTime",
+      "description": "RFC 3339 / ISO 8601 timestamp recorded when the report was built."
+    },
+    "targetDir": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "projectName": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "overallStatus": {
+      "$ref": "#/$defs/CheckStatus"
+    },
+    "summary": {
+      "$ref": "#/$defs/CheckSummary"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "coverage": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CheckCoverage"
+      },
+      "description": "Per-method execution coverage. Optional for backwards compatibility with 0.1.0 reports created before coverage tracking was added."
+    },
+    "coverageLimits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NonEmptyString"
+      }
+    },
+    "staged": {
+      "$ref": "#/$defs/StagedExtension",
+      "description": "Extension present on StagedCheckReport payloads produced by runStagedChecks, `luregate check --staged`, and `luregate hooks run`."
+    },
+    "contractVersion": {
+      "const": "1.0",
+      "description": "CLI Agent JSON Contract version present on successful `luregate check --json`, `luregate check --staged --json`, `luregate hooks run --json`, and `--json-out` outputs (distinct from schemaVersion)."
+    },
+    "command": {
+      "type": "string",
+      "enum": [
+        "check",
+        "hooks run"
+      ],
+      "description": "Normalized CLI command identifier when emitted with Agent JSON Contract 1.0 headers."
+    },
+    "outcome": {
+      "$ref": "#/$defs/AgentCheckOutcome"
+    },
+    "exitCode": {
+      "type": "integer",
+      "enum": [
+        0,
+        1,
+        2
+      ],
+      "description": "Process exit code mirrored under Agent JSON Contract 1.0."
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AgentDiagnostic"
+      },
+      "description": "Compact redacted diagnostics emitted under Agent JSON Contract 1.0."
+    }
+  },
+  "dependentRequired": {
+    "contractVersion": [
+      "command",
+      "outcome",
+      "exitCode",
+      "diagnostics"
+    ],
+    "command": [
+      "contractVersion",
+      "outcome",
+      "exitCode",
+      "diagnostics"
+    ],
+    "outcome": [
+      "contractVersion",
+      "command",
+      "exitCode",
+      "diagnostics"
+    ],
+    "exitCode": [
+      "contractVersion",
+      "command",
+      "outcome",
+      "diagnostics"
+    ],
+    "diagnostics": [
+      "contractVersion",
+      "command",
+      "outcome",
+      "exitCode"
+    ]
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "enum": [
+              "ok",
+              "ok-with-skips"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "exitCode": {
+            "const": 0
+          },
+          "overallStatus": {
+            "const": "pass"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "const": "finding"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "exitCode": {
+            "const": 1
+          },
+          "overallStatus": {
+            "const": "fail"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "const": "incomplete"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "exitCode": {
+            "const": 2
+          },
+          "overallStatus": {
+            "const": "incomplete"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "const": "error"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "exitCode": {
+            "const": 2
+          },
+          "overallStatus": {
+            "const": "pass"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "IsoDateTime": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+      "description": "ISO 8601 / RFC 3339 date-time string with timezone designator."
+    },
+    "CheckStatus": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "incomplete"
+      ]
+    },
+    "FindingStatus": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "incomplete",
+        "skipped"
+      ]
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "info"
+      ]
+    },
+    "FindingCategory": {
+      "type": "string",
+      "enum": [
+        "rls",
+        "secrets",
+        "api-auth",
+        "scanner",
+        "config"
+      ]
+    },
+    "CheckEvidenceKind": {
+      "type": "string",
+      "enum": [
+        "static-sql",
+        "live-database",
+        "http-status",
+        "secret-scan",
+        "external-scanner",
+        "configuration"
+      ]
+    },
+    "CheckCoverageStatus": {
+      "type": "string",
+      "enum": [
+        "ran",
+        "skipped",
+        "incomplete",
+        "needs-configuration",
+        "not-run"
+      ]
+    },
+    "CheckSummary": {
+      "type": "object",
+      "required": [
+        "totalChecks",
+        "passed",
+        "failed",
+        "incomplete",
+        "skipped"
+      ],
+      "properties": {
+        "totalChecks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "incomplete": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Finding": {
+      "type": "object",
+      "required": [
+        "ruleId",
+        "category",
+        "status",
+        "severity",
+        "title",
+        "summary",
+        "evidence"
+      ],
+      "properties": {
+        "ruleId": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "category": {
+          "$ref": "#/$defs/FindingCategory"
+        },
+        "status": {
+          "$ref": "#/$defs/FindingStatus"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "title": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "summary": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "evidence": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "evidenceKind": {
+          "$ref": "#/$defs/CheckEvidenceKind"
+        },
+        "needsConfiguration": {
+          "type": "boolean"
+        },
+        "sourceTool": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "file": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "assistantPrompt": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      }
+    },
+    "CheckCoverage": {
+      "type": "object",
+      "required": [
+        "kind",
+        "status"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/CheckEvidenceKind"
+        },
+        "status": {
+          "$ref": "#/$defs/CheckCoverageStatus"
+        },
+        "tool": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "detail": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      }
+    },
+    "StagedScanStats": {
+      "type": "object",
+      "required": [
+        "totalStagedEntries",
+        "scannedFiles",
+        "deletedSkipped",
+        "renamedCount",
+        "binarySkipped",
+        "oversizedSkipped",
+        "nonInspectableSkipped",
+        "nonRegularSkipped",
+        "ignoredSkipped",
+        "unmergedSkipped"
+      ],
+      "properties": {
+        "totalStagedEntries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scannedFiles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deletedSkipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "renamedCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "binarySkipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "oversizedSkipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nonInspectableSkipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nonRegularSkipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ignoredSkipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unmergedSkipped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "StagedExtension": {
+      "type": "object",
+      "required": [
+        "repoRoot",
+        "offline",
+        "projectCodeExecuted",
+        "stats"
+      ],
+      "properties": {
+        "repoRoot": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/NonEmptyString"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offline": {
+          "const": true
+        },
+        "projectCodeExecuted": {
+          "const": false
+        },
+        "stats": {
+          "$ref": "#/$defs/StagedScanStats"
+        }
+      }
+    },
+    "AgentCheckOutcome": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "ok-with-skips",
+        "finding",
+        "incomplete",
+        "error"
+      ]
+    },
+    "AgentDiagnostic": {
+      "type": "object",
+      "required": [
+        "code",
+        "kind",
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "finding",
+            "skipped",
+            "incomplete",
+            "error",
+            "warning"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "warning",
+            "info",
+            "error"
+          ]
+        },
+        "message": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "file": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "path": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "tool": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "remediation": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      }
+    }
+  }
+}
