@@ -24,7 +24,7 @@ const FIXTURES_DIR = join(REPO_ROOT, "fixtures");
 const EXPECTED_FIXTURES = JSON.parse(readFileSync(join(FIXTURES_DIR, "expectations.json"), "utf8")).fixtures.map((f) => f.id);
 const GENERIC_SKIPPED = ["EXT-GITLEAKS-MISSING", "EXT-TRIVY-MISSING"];
 
-const PASSING_CHECK_OUTPUT = `LUREGATE · go-service :: ✓ [OK] ALL CHECKS PASSED
+const PASSING_CHECK_OUTPUT = `LUREGATE · go-service :: ✓ [OK] EXECUTED CHECKS PASSED
 Checks: 1 ok | 0 failed | 0 incomplete | 2 skipped
 
 ✓ [OK] SEC-OK · No exposed server secrets found

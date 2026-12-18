@@ -495,6 +495,7 @@ export function runExternalScanners(
       if (!nucleiTargetUrl) {
         findings.push({
           ruleId: "EXT-NUCLEI-NOURL",
+          needsConfiguration: true,
           category: "scanner",
           status: required ? "incomplete" : "skipped",
           severity: required ? "high" : "info",

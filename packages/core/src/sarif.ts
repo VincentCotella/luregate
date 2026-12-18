@@ -57,6 +57,7 @@ export function formatSarifReport(report: CheckReport): string {
       : [],
     properties: {
       category: f.category,
+      evidenceKind: f.evidenceKind,
       severity: f.severity,
       status: f.status,
       sourceTool: f.sourceTool ?? "luregate",
@@ -71,6 +72,7 @@ export function formatSarifReport(report: CheckReport): string {
     },
     properties: {
       category: f.category,
+      evidenceKind: f.evidenceKind,
       severity: f.severity,
       status: f.status,
       sourceTool: f.sourceTool ?? "luregate",
@@ -100,6 +102,7 @@ export function formatSarifReport(report: CheckReport): string {
         properties: {
           overallStatus: report.overallStatus,
           summary: report.summary,
+          coverage: report.coverage,
         },
         results,
       },

@@ -108,7 +108,7 @@ The benchmark exits 0 only when every sample satisfies all of the following; any
 | Section / step | Verified |
 | --- | --- |
 | repeat checks, `luregate init --apply` | Exit code 0, `APPLIED`, announced and observed file counts agree, exactly the three onboarding files added, no existing file changed or removed. |
-| repeat checks, `luregate check` (fixture) | Exit code 0, verdict `ALL CHECKS PASSED`, at least one executed check, `SEC-OK` with more than zero files scanned, no failing finding, only `EXT-<TOOL>-MISSING` findings skipped. |
+| repeat checks, `luregate check` (fixture) | Exit code 0, verdict `EXECUTED CHECKS PASSED` (`ALL CHECKS PASSED` in the recorded run), at least one executed check, `SEC-OK` with more than zero files scanned, no failing finding, only `EXT-<TOOL>-MISSING` findings skipped. |
 | repeat checks, `luregate check` (synthetic) | Exit code 1, verdict `DELIVERY BLOCKED`, exactly one finding located at `SEC-02@benchmark-synthetic-finding.ts:1`, one failed and zero passed checks. |
 | hook latency, setup | `hooks install --apply` exit code 0, `APPLIED`, one change, native hook `managed`, executable hook file with both markers and the staged command; `git diff --cached` lists exactly the staged file count. |
 | hook latency, `luregate check --staged` | Clean: exit code 0, verdict `pass`, `SEC-OK`, "Scanned N staged file(s)" and "Git index entries inspected: N" both equal to the staged count, no failing finding. Finding: exit code 1, verdict `fail`, exactly one finding at `SEC-02@src/f<…>/m<M-1>.ts:1`, one failed and zero passed checks. |

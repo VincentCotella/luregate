@@ -92,6 +92,7 @@ export async function runApiAuthChecks(
     return [
       {
         ruleId: "AUTH-00",
+        needsConfiguration: true,
         category: "api-auth",
         status: "incomplete",
         severity: "high",
@@ -108,6 +109,7 @@ export async function runApiAuthChecks(
     return [
       {
         ruleId: "AUTH-00",
+        needsConfiguration: true,
         category: "api-auth",
         status: "incomplete",
         severity: "high",

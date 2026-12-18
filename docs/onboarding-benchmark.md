@@ -51,7 +51,7 @@ The benchmark exits 0 only when every sample satisfies all of the following; any
 | --- | --- |
 | `luregate init` | Exit code 0, header reports `DRY-RUN`, at least one planned change, and the project copy is byte-identical afterwards (dry-run must not write anything). |
 | `luregate init --apply` | Exit code 0, header reports `APPLIED`, the announced `Wrote N file(s)` equals the number of files that appeared, the added files are exactly `.github/workflows/luregate.yml`, `AGENTS.md` and `luregate.config.json`, and no pre-existing file was changed or removed. |
-| `luregate check` | Exit code 0, verdict `ALL CHECKS PASSED`, at least one check with a `pass` or `fail` result, at least one `SEC-*` finding (the built-in secrets control actually ran), `SEC-OK` with `Scanned N file(s)` and N > 0 (the control really scanned the project), and every skipped finding is an `EXT-<TOOL>-MISSING` optional scanner rather than anything else. |
+| `luregate check` | Exit code 0, verdict `EXECUTED CHECKS PASSED` (`ALL CHECKS PASSED` in the recorded run), at least one check with a `pass` or `fail` result, at least one `SEC-*` finding (the built-in secrets control actually ran), `SEC-OK` with `Scanned N file(s)` and N > 0 (the control really scanned the project), and every skipped finding is an `EXT-<TOOL>-MISSING` optional scanner rather than anything else. |
 | project total | Sum of the three steps ≤ the per-project bound, and no command hit its timeout. |
 
 The fixtures own no Luregate file, so the "exactly three files" rule is the onboarding contract for a clean repository. A project that already has an `AGENTS.md`, a config or a workflow would be reported as a failure of this benchmark, not of the CLI.

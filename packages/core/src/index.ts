@@ -67,6 +67,7 @@ function buildInvalidConfigReport(
 ): CheckReport {
   const configFinding: Finding = {
     ruleId: "CFG-01",
+    needsConfiguration: true,
     category: "config",
     status: "incomplete",
     severity: "high",
@@ -196,6 +197,7 @@ export function runChecks(options: RunChecksOptions): CheckReport {
   return buildReport({
     targetDir,
     projectName: loaded.config.projectName,
+    config: loaded.config,
     findings,
   });
 }
@@ -229,6 +231,7 @@ export async function runChecksAsync(options: RunChecksOptions): Promise<CheckRe
   return buildReport({
     targetDir,
     projectName: loaded.config.projectName,
+    config: loaded.config,
     findings,
   });
 }

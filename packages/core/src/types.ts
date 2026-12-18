@@ -333,6 +333,22 @@ export interface ConfigMigrationPreviewResult {
   guarantees: ConfigCommandGuarantees;
 }
 
+export type CheckEvidenceKind =
+  | "static-sql"
+  | "live-database"
+  | "http-status"
+  | "secret-scan"
+  | "external-scanner"
+  | "configuration";
+
+/** Scope of a run, independent of the pass/fail verdict and finding counts. */
+export interface CheckCoverage {
+  kind: CheckEvidenceKind;
+  status: "ran" | "skipped" | "incomplete" | "needs-configuration" | "not-run";
+  tool?: string;
+  detail?: string;
+}
+
 export interface Finding {
   ruleId: string;
   category: FindingCategory;
@@ -341,6 +357,8 @@ export interface Finding {
   title: string;
   summary: string;
   evidence: string;
+  evidenceKind?: CheckEvidenceKind;
+  needsConfiguration?: boolean;
   sourceTool?: string;
   file?: string;
   line?: number;
@@ -362,5 +380,7 @@ export interface CheckReport {
     skipped: number;
   };
   findings: Finding[];
+  /** Absent on reports saved before coverage was recorded. */
+  coverage?: CheckCoverage[];
   coverageLimits: string[];
 }

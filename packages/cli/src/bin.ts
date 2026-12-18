@@ -265,7 +265,7 @@ async function cmdDemo(): Promise<number> {
     },
   ];
 
-  console.log(`${styleAnsi("LUREGATE", "brand")} · End-to-end local demo (RLS + Secrets + Universal HTTP BOLA + Live Decoy)\n`);
+  console.log(`${styleAnsi("LUREGATE", "brand")} · Local demo (static SQL + secrets + HTTP status checks + live Decoy)\n`);
 
   let allMatchedExpectation = true;
   for (const s of scenarios) {
@@ -280,7 +280,7 @@ async function cmdDemo(): Promise<number> {
   }
 
   // Stage 4/5: Universal HTTP API BOLA/IDOR check (works with any backend, no Supabase needed)
-  console.log("--- 4/5 · Universal HTTP API auth matrix (any backend: Express, FastAPI, Go, Next.js) ---");
+  console.log("--- 4/5 · HTTP status checks on a local API (response bodies are not inspected) ---");
   const apiServer = createServer((req, res) => {
     const auth = req.headers.authorization ?? "";
     if (req.url === "/api/invoices/alice-broken") {
@@ -401,7 +401,7 @@ async function cmdDemo(): Promise<number> {
 
   if (allMatchedExpectation) {
     console.log(
-      `${styleAnsi("✓ [OK]", "ok")} Full 5-stage demo passed across RLS, Secrets, HTTP BOLA/IDOR, and Live Decoy.`,
+      `${styleAnsi("✓ [OK]", "ok")} All 5 stages matched expectations for static SQL, secrets, HTTP status codes and live Decoy.`,
     );
     return 0;
   }

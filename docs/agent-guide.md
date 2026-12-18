@@ -72,6 +72,18 @@ luregate hooks run --json
 - **Exit `2`** (`overallStatus: "incomplete"`): missing/invalid config, empty check plan, or export failure. Fix the configuration before treating a run as clean.
 - Re-run `luregate check --json` (and `luregate check --staged --json` after `git add`) until exit `0`.
 
+Before reporting a fix, inspect `coverage[]` in JSON or `runs[0].properties.coverage` in SARIF. Each entry has a `kind` and a `status`, plus `tool` for external scanners. A method can have several entries if some routes completed and others failed to respond. Older reports without coverage leave the scope unknown.
+
+| Coverage status | Interpretation |
+| --- | --- |
+| `ran` | At least one check produced a pass or fail. Read the corresponding findings for the verdict. |
+| `skipped` | An optional check was skipped. |
+| `needs-configuration` | A prerequisite is missing. For example, the default Supabase configuration declares no private tables. |
+| `incomplete` | The check produced no conclusive result. |
+| `not-run` | The method was outside this run or disabled. |
+
+Match `findings[].evidenceKind` to the coverage entry. A `static-sql` result describes migration text. An `http-status` result describes response codes. The built-in `secret-scan` and each `external-scanner` have their own results. A full `check` with a valid configuration reports `live-database` as `not-run`, even when `init` generated pgTAP files. Refer to the [invoice walkthrough](invoice-evidence.md) for a separate database run.
+
 ### 5. Clean removal (preserving user edits)
 
 > **Order matters:** run `luregate hooks uninstall` *before* deleting `luregate.config.json` so Luregate can match any table-specific guidance block cleanly.

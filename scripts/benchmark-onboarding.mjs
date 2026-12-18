@@ -187,7 +187,7 @@ const FINDING_LINE = /^(✓ \[OK\]|✕ \[FAIL\]|○ \[SKIPPED\]|! \[INCOMPLETE])
 
 export function parseCheckOutput(stdout) {
   const text = stripAnsi(stdout);
-  const header = /^LUREGATE · (.+) :: (?:✓ \[OK\]|✕ \[FAIL\]|! \[INCOMPLETE]) (ALL CHECKS PASSED|DELIVERY BLOCKED|INCOMPLETE CHECK)$/m.exec(text);
+  const header = /^LUREGATE · (.+) :: (?:✓ \[OK\]|✕ \[FAIL\]|! \[INCOMPLETE]) ((?:ALL|EXECUTED) CHECKS PASSED|DELIVERY BLOCKED|INCOMPLETE CHECK)$/m.exec(text);
   const summary = /^Checks: (\d+) ok \| (\d+) failed \| (\d+) incomplete \| (\d+) skipped$/m.exec(text);
   const findings = [];
   for (const line of text.split(/\r?\n/)) {
@@ -201,7 +201,7 @@ export function parseCheckOutput(stdout) {
   const scanned = /Scanned (\d+) file\(s\) offline/.exec(text);
   return {
     projectName: header?.[1] ?? null,
-    verdict: header ? ({ "ALL CHECKS PASSED": "pass", "DELIVERY BLOCKED": "fail", "INCOMPLETE CHECK": "incomplete" })[header[2]] : null,
+    verdict: header ? ({ "ALL CHECKS PASSED": "pass", "EXECUTED CHECKS PASSED": "pass", "DELIVERY BLOCKED": "fail", "INCOMPLETE CHECK": "incomplete" })[header[2]] : null,
     passed: summary ? Number(summary[1]) : null,
     failed: summary ? Number(summary[2]) : null,
     incomplete: summary ? Number(summary[3]) : null,

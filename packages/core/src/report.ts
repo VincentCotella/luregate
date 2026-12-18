@@ -1,10 +1,80 @@
 import { styleAnsi, supportsAnsiColor, type AnsiTone } from "./theme.js";
-import type { CheckReport, CheckStatus, Finding, FindingStatus } from "./types.js";
+import type {
+  CheckCoverage, CheckEvidenceKind, CheckReport, CheckStatus, Finding, FindingCategory,
+  FindingStatus, LuregateConfig,
+} from "./types.js";
 
 export const DEFAULT_COVERAGE_LIMITS = [
-  "Checks verify direct SELECT access on declared private tables under application roles (RLS) and offline detection of known server secrets.",
+  "Static SQL analysis inspects migration text. Gate does not execute database queries or generated pgTAP tests.",
+  "HTTP checks compare status codes only. They do not inspect response bodies.",
   "V0 does not yet cover write policies (INSERT/UPDATE/DELETE), Storage buckets, or server routes running with service_role privileges.",
 ];
+
+const evidenceKinds: Record<FindingCategory, CheckEvidenceKind> = {
+  rls: "static-sql",
+  "api-auth": "http-status",
+  secrets: "secret-scan",
+  scanner: "external-scanner",
+  config: "configuration",
+};
+
+const evidenceLabels: Record<CheckEvidenceKind, string> = {
+  "static-sql": "Static SQL analysis (RLS)",
+  "live-database": "Live database tests (pgTAP)",
+  "http-status": "HTTP status checks",
+  "secret-scan": "Secret scan",
+  "external-scanner": "External scanner",
+  configuration: "Configuration",
+};
+
+function collectCoverage(findings: Finding[], config?: LuregateConfig): CheckCoverage[] {
+  // Keep distinct outcomes for partial runs, e.g. one HTTP route timed out and another ran.
+  const entries = new Map<string, CheckCoverage>();
+  for (const finding of findings) {
+    const kind = evidenceKinds[finding.category];
+    const tool = kind === "external-scanner" ? finding.sourceTool : undefined;
+    const status = finding.status === "pass" || finding.status === "fail"
+      ? "ran"
+      : finding.needsConfiguration ? "needs-configuration" : finding.status;
+    const entry: CheckCoverage = { kind, status };
+    if (tool) entry.tool = tool;
+    entries.set(`${kind}:${tool ?? ""}:${status}`, entry);
+  }
+  const coverage = [...entries.values()];
+  if (config) {
+    if (config.secrets?.enabled === false) {
+      coverage.push({ kind: "secret-scan", status: "not-run", detail: "Disabled in configuration." });
+    }
+    if (!config.privateTables?.length) {
+      const hasRlsConfig = config.migrationsDir !== undefined || config.privateTables !== undefined;
+      coverage.push({
+        kind: "static-sql",
+        status: hasRlsConfig ? "needs-configuration" : "not-run",
+        detail: hasRlsConfig
+          ? "No private tables declared. Add a table and ownerColumn to privateTables."
+          : "No private tables declared.",
+      });
+    }
+    if (!findings.some((f) => f.category === "api-auth")) {
+      coverage.push({
+        kind: "http-status", status: "not-run",
+        detail: config.apiAuth ? "Requires runChecksAsync." : "No apiAuth routes configured.",
+      });
+    }
+  }
+  // Neither generating pgTAP SQL nor matching a policy executes a database test.
+  if (config || findings.some((f) => f.category === "rls")) {
+    coverage.push({ kind: "live-database", status: "not-run" });
+  }
+  return coverage;
+}
+
+function coverageLines(report: CheckReport): string[] {
+  return (report.coverage ?? []).map(({ kind, status, tool, detail }) => {
+    const name = tool ?? evidenceLabels[kind];
+    return `${name} — ${status.replaceAll("-", " ")}${detail ? `. ${detail}` : ""}`;
+  });
+}
 
 /**
  * Computes the overall report verdict with strict fail-safe precedence:
@@ -24,6 +94,7 @@ export function buildReport(params: {
   targetDir: string;
   projectName: string;
   findings: Finding[];
+  config?: LuregateConfig;
   coverageLimits?: string[];
 }): CheckReport {
   const passed = params.findings.filter((f) => f.status === "pass").length;
@@ -57,13 +128,14 @@ export function buildReport(params: {
       incomplete,
       skipped,
     },
-    findings: params.findings,
+    findings: params.findings.map((f) => ({ ...f, evidenceKind: evidenceKinds[f.category] })),
+    coverage: collectCoverage(params.findings, params.config),
     coverageLimits,
   };
 }
 
 function statusLabel(status: CheckStatus): string {
-  if (status === "pass") return "ALL CHECKS PASSED";
+  if (status === "pass") return "EXECUTED CHECKS PASSED";
   if (status === "fail") return "DELIVERY BLOCKED";
   return "INCOMPLETE CHECK";
 }
@@ -92,6 +164,9 @@ export function formatMarkdownReport(report: CheckReport): string {
   );
   lines.push("");
 
+  if (report.coverage?.length) {
+    lines.push("### Check coverage", "", ...coverageLines(report).map((line) => `- ${line}`), "");
+  }
   for (const finding of report.findings) {
     lines.push(`### ${statusBadge(finding.status)} ${finding.ruleId} · ${finding.title}`);
     lines.push("");
@@ -136,6 +211,9 @@ export function formatTerminalReport(report: CheckReport, useColor = supportsAns
   );
   lines.push("");
 
+  if (report.coverage?.length) {
+    lines.push("Check coverage", ...coverageLines(report).map((line) => `  ${line}`), "");
+  }
   for (const f of report.findings) {
     const loc = f.file ? ` (${f.file}${f.line ? `:${f.line}` : ""})` : "";
     const badge = styleAnsi(statusBadge(f.status), statusTone(f.status), useColor);

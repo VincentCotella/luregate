@@ -50,7 +50,7 @@ test("check generates json, markdown, and sarif files from a single execution wh
     assert.deepEqual(stderrLines, []);
     assert.equal(stdoutLines.length, 1);
     assert.match(stdoutLines[0]!, /LUREGATE/);
-    assert.match(stdoutLines[0]!, /ALL CHECKS PASSED/);
+    assert.match(stdoutLines[0]!, /EXECUTED CHECKS PASSED/);
 
     const jsonReport = JSON.parse(
       readFileSync(join(workDir, "artifacts/report.json"), "utf8"),
@@ -193,7 +193,7 @@ test("check preserves historic stdout formats (--json, --markdown, --md, --sarif
         args: [DEMO_FIXED_DIR],
         assertStdout: (out) => {
           assert.match(out, /LUREGATE/);
-          assert.match(out, /ALL CHECKS PASSED/);
+          assert.match(out, /EXECUTED CHECKS PASSED/);
         },
       },
       {
