@@ -10,8 +10,8 @@ The [onboarding benchmark](docs/onboarding-benchmark.md) covers five small fixtu
 
 ### Make the evidence clear
 
-- [ ] Label static SQL analysis, live database tests and HTTP status checks separately in terminal, Markdown, JSON and SARIF reports. Include a regression test that prevents a static result from claiming a live read.
-- [ ] Show which checks ran, which were skipped and which need configuration. Test the default Supabase setup with no declared tables so a secrets-only pass cannot imply verified access control.
+- [x] Label static SQL analysis, live database tests and HTTP status checks separately in terminal, Markdown, JSON and SARIF reports. Include a regression test that prevents a static result from claiming a live read.
+- [x] Show which checks ran, which were skipped and which need configuration. Test the default Supabase setup with no declared tables so a secrets-only pass cannot imply verified access control.
 - [ ] Publish a worked invoice example that runs generated database assertions locally and compares them with static findings. Cover unintended access, denial of legitimate reads and the corrected policy.
 
 ### Test adoption before expanding scope
