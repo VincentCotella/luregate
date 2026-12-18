@@ -52,6 +52,7 @@ test("accepts aliased subselect owner predicates and preserved owner forms (RLS-
     ["quoted alias in subselect", '(SELECT auth.uid() AS "uid") = user_id'],
     ["implicit alias in subselect", "(SELECT auth.uid() uid) = user_id"],
     ["reversed aliased subselect", "user_id = (SELECT auth.uid() AS uid)"],
+    ["unquoted names fold to lowercase", "AUTH.UID() = USER_ID"],
     ["direct auth.uid() on left", "auth.uid() = user_id"],
     ["direct auth.uid() on right", "user_id = auth.uid()"],
     ["unaliased subselect on left", "(select auth.uid()) = user_id"],
@@ -110,6 +111,9 @@ test("flags OR bypasses even when grouped, nested, or reversed (RLS-02)", () => 
 
 test("rejects substring matches, prefixed columns, wrappers, negations, and unrecognized SQL (RLS-02)", () => {
   const nonOwnerExpressions: Array<[string, string]> = [
+    ["different quoted column", 'auth.uid() = "USER_ID"'],
+    ["different quoted function", '(SELECT auth."UID"() AS uid) = user_id'],
+    ["different quoted schema", '"AUTH".uid() = user_id'],
     ["prefixed column on left", "other_user_id = auth.uid()"],
     ["prefixed column on right", "auth.uid() = other_user_id"],
     ["qualified prefixed column", "records.other_user_id = (SELECT auth.uid() AS uid)"],
@@ -143,6 +147,7 @@ test("rejects substring matches, prefixed columns, wrappers, negations, and unre
   }
 
   for (const [label, expr] of [
+    ["excessive nesting", "(".repeat(2000) + "auth.uid() = user_id" + ")".repeat(2000)],
     ["unbalanced parentheses in USING", "auth.uid() = user_id AND (status = 'open'"],
     ["unterminated quote in USING", 'auth.uid() = "user_id'],
   ] as const) {

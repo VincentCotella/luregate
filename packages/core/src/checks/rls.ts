@@ -48,7 +48,7 @@ function splitSqlStatements(sql: string): string[] {
 }
 
 const SQL_OP_CHAR = /[!<>=:+\-*/~@#^&|?%`]/;
-const AUTH_UID_CALL = `(?:auth|"auth")\\s*\\.\\s*(?:uid|"uid")\\s*\\(\\s*\\)`;
+const AUTH_UID_CALL = `auth\\s*\\.\\s*uid\\s*\\(\\s*\\)`;
 const AUTH_UID_DIRECT_RE = new RegExp(`^${AUTH_UID_CALL}$`, "i");
 const AUTH_UID_SUBSELECT_RE = new RegExp(
   `^select\\s+(?:${AUTH_UID_CALL}|\\(\\s*${AUTH_UID_CALL}\\s*\\))(?:\\s+(?:(as)\\s+)?([a-z_][a-z0-9_$]*|"(?:[^"]|"")+"))?$`,
@@ -70,10 +70,6 @@ const SUBSELECT_CLAUSE_KEYWORDS = new Set([
   "window",
   "into",
 ]);
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 function isIdentChar(ch: string): boolean {
   return /[a-zA-Z0-9_$]/.test(ch);
@@ -140,8 +136,10 @@ function extractParenExpr(statement: string, keyword: "USING" | "WITH CHECK"): s
       continue;
     }
     const ch = statement[i];
-    if (ch === "(") depth++;
-    else if (ch === ")") {
+    // Bound the nesting handled by the recursive owner predicate check.
+    if (ch === "(") {
+      if (++depth > 128) return null;
+    } else if (ch === ")") {
       depth--;
       if (depth === 0) {
         return statement.slice(start + 1, i).trim();
@@ -408,12 +406,14 @@ function isAuthUidExpr(raw: string): boolean {
   if (!trimmed) return false;
   const unwrapped = stripOuterParens(trimmed);
 
-  if (AUTH_UID_DIRECT_RE.test(unwrapped)) {
+  // Only strip quotes from exact lowercase names. "UID" can be a different function.
+  const normalized = unwrapped.replace(/"(auth|uid)"/g, "$1");
+  if (AUTH_UID_DIRECT_RE.test(normalized)) {
     return true;
   }
 
   if (unwrapped !== trimmed) {
-    const match = AUTH_UID_SUBSELECT_RE.exec(unwrapped);
+    const match = AUTH_UID_SUBSELECT_RE.exec(normalized);
     if (match) {
       const asKeyword = match[1];
       const alias = match[2];
@@ -427,17 +427,14 @@ function isAuthUidExpr(raw: string): boolean {
   return false;
 }
 
+const OWNER_REF_RE = /^(?:(?:"(?:[^"]|"")+"|[a-z0-9_]+)\s*\.\s*){0,2}("(?:[^"]|"")+"|[a-z0-9_]+)$/i;
+
 function isOwnerColumnRef(raw: string, ownerColumn: string): boolean {
-  const col = normalizeIdentifier(ownerColumn);
-  if (!col) return false;
-  const unwrapped = stripOuterParens(raw.trim());
-  const escapedCol = escapeRegExp(col);
-  const qualifier = `(?:"(?:[^"]|"")+"|[a-z0-9_]+)`;
-  const pattern = new RegExp(
-    `^(?:${qualifier}\\s*\\.\\s*){0,2}(?:${escapedCol}|"${escapedCol}")$`,
-    "i",
-  );
-  return pattern.test(unwrapped);
+  const name = OWNER_REF_RE.exec(stripOuterParens(raw))?.[1];
+  if (!name) return false;
+  return name.startsWith('"')
+    ? name.slice(1, -1).replace(/""/g, '"') === ownerColumn
+    : name.toLowerCase() === ownerColumn.toLowerCase();
 }
 
 function isAtomicOwnerEquality(expr: string, ownerColumn: string): boolean {
@@ -454,6 +451,8 @@ function hasOwnerEqualityCheck(expr: string, ownerColumn: string): boolean {
   const unwrapped = stripOuterParens(expr);
   if (!unwrapped) return false;
 
+  // AND binds more tightly. Each alternative must enforce ownership, while
+  // a single required conjunct can enforce it for the entire branch.
   const orBranches = splitTopLevelLogical(unwrapped, "OR");
   if (!orBranches) return false;
   if (orBranches.length > 1) {
