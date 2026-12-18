@@ -44,7 +44,7 @@ Complete the evidence and adoption work alongside milestones 0 and 1 before broa
 Coding agents (including vibe coding workflows) should be able to complete 100% of documented local development workflows through the CLI without a TTY, a hosted account or an MCP server. Track coverage by workflow and reference fixture. Count a workflow as supported only when its end-to-end test passes.
 
 - [x] **Milestone 1** — Publish a short [agent guide](docs/agent-guide.md) and test discovery, initialization, configuration validation, offline checks, fixing a sample finding, rechecking and clean removal from a fresh checkout. Preserve user edits and require explicit opt-in for writes.
-- [ ] **Milestone 2** — Document stable exit codes and versioned, redacted JSON for each step. Include compact diagnostics with file locations and remediation guidance where applicable. Test that agents can distinguish a clean run, findings, skipped checks and execution failures without parsing prose.
+- [x] **Milestone 2** — Document [stable exit codes and versioned, redacted JSON](docs/agent-json.md) for each step. Include compact diagnostics with file locations and remediation guidance where applicable. Test that agents can distinguish a clean run, findings, skipped checks and execution failures without parsing prose.
 - [ ] **Milestone 5** — Gate releases on the full workflow matrix with stdin closed. Publish coverage and track elapsed time and output size to keep agent feedback fast and concise. Add a test for each new local workflow.
 
 ## Practical benchmarks
@@ -75,7 +75,8 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 ## 2 · Stabilize contracts
 
 - [ ] Introduce the built-in registry and migrate native checks and the six existing scanner integrations incrementally.
-- [ ] Separate subprocess execution from parsing. Test scanner versions against saved, sanitized outputs.
+- [x] Separate subprocess execution from [report parsing](docs/scanner-reports.md) and test all six tools with synthetic fixtures.
+- [ ] Test specific scanner versions against saved, sanitized outputs.
 - [ ] Split reporting from notification delivery. Support importing external reports.
 - [ ] Publish versioned configuration, report and event schemas with compatibility tests for 0.1.0.
 - [ ] Run offline tests with outbound traffic denied. Verify protected environments cannot be enabled by untrusted project settings.
