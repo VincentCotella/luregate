@@ -11,7 +11,7 @@ Luregate separates **pure report reading** from **subprocess execution** for all
 | Pure report reading | [`packages/core/src/checks/scanner-reports.ts`](../packages/core/src/checks/scanner-reports.ts) | Strict JSON/JSONL parsing, schema validation, severity normalization, threshold filtering, redaction, tool attribution, explicit `ScannerInvalidReportError` | **None** (no filesystem, `process.env`, subprocess, or network access; enforced by `scanner-reports.test.ts`) |
 | Subprocess execution | [`packages/core/src/checks/scanners.ts`](../packages/core/src/checks/scanners.ts) | `--version` availability probe, environment lookup for Nuclei target URL, temp directory creation/cleanup, `spawnSync` (or injected `ScannerCommandRunner`), timeouts, signals, exit-code rules, stderr redaction | Filesystem (`mkdtempSync`, `readFileSync`, `rmSync`), `process.env` fallback, subprocess (`spawnSync`); no direct HTTP calls |
 
-`packages/core/src/checks/scanners.ts` re-exports the pure parser functions (`parseGitleaksJson`, `parseBetterleaksJson`, `parseTrivyJson`, `parseOpengrepJson`, `parseSemgrepJson`, `parseNucleiJsonl`, `parseScannerReport`, `parseScannerReportSafe`), `ScannerInvalidReportError`, and `SCANNER_REPORT_SPECS` to preserve backwards compatibility.
+`packages/core/src/checks/scanners.ts` re-exports the pure parser functions (`parseGitleaksJson`, `parseBetterleaksJson`, `parseTrivyJson`, `parseOpengrepJson`, `parseSemgrepJson`, `parseNucleiJsonl`, `parseScannerReport`, `parseScannerReportSafe`), `buildInvalidScannerReportFinding`, `buildPartialScannerReportFinding`, `ScannerInvalidReportError`, and `SCANNER_REPORT_SPECS` to preserve backwards compatibility.
 
 ## Provenance and verified scanner versions
 
@@ -44,8 +44,33 @@ All fixture files under [`packages/core/test-fixtures/scanners/`](../packages/co
   - Missing Nuclei target URL: `EXT-NUCLEI-NOURL` with `needsConfiguration: true` (`skipped` when optional, `incomplete` when required).
   - Timeout (`ETIMEDOUT`) during `--version` probe or scan execution: `EXT-<TOOL>-TIMEOUT` (`incomplete`), even if a partial or empty report file was written before termination.
   - Signal termination, spawn error, or fatal exit code: `EXT-<TOOL>-ERR` (`incomplete`).
-  - Contradictory exit `1` with zero blocking findings: `EXT-<TOOL>-INVALID-REPORT` for `gitleaks`/`betterleaks`, `EXT-<TOOL>-ERR` for `trivy`/`opengrep`/`semgrep`/`nuclei`.
-  - Only a clean execution with a verified report and zero findings at or above `minSeverity` emits `EXT-<TOOL>-OK` (`status: "pass"`).
+  - Partial/incomplete scan reports (non-benign Opengrep/Semgrep `errors[]`, non-empty Trivy `Results[].Secrets`): `EXT-<TOOL>-PARTIAL-REPORT` (`incomplete`, `severity: "high"`) emitted alongside any valid `fail` findings, never suppressed by `minSeverity` and never producing `EXT-<TOOL>-OK`.
+  - Contradictory exit `1` with zero parsed findings: `EXT-<TOOL>-INVALID-REPORT` for `gitleaks`/`betterleaks`, `EXT-<TOOL>-ERR` for `trivy`/`opengrep`/`semgrep`/`nuclei`.
+  - Only a clean execution with a verified, complete report and zero blocking or incomplete findings emits `EXT-<TOOL>-OK` (`status: "pass"`).
+
+### Partial-report and status handling
+
+#### Opengrep / Semgrep `errors[]`
+
+- Every entry in `errors[]` must be a JSON object; non-object entries fail closed with `ScannerInvalidReportError` (`EXT-<TOOL>-INVALID-REPORT`) without echoing the raw value.
+- Any non-benign entry preserves all valid `results[]` findings meeting `minSeverity` and appends one `EXT-<TOOL>-PARTIAL-REPORT` (`status: "incomplete"`, `severity: "high"`) finding regardless of `minSeverity`. When a report has both valid `fail` findings and `EXT-<TOOL>-PARTIAL-REPORT`, overall verdict precedence remains `fail` (`summary.incomplete >= 1`, SARIF `executionSuccessful: false`). When `results[]` has zero blocking findings, the verdict is `incomplete` (never a silent `pass`).
+- Classification is strictly **fail-closed**:
+  - Entries with `level: "error"` / `"fatal"` / `"critical"`, missing/unknown `level`, any non-zero or non-integer `code`, a non-empty target `path`, or non-empty `spans` are always treated as non-benign analysis errors.
+  - Untyped `level: "warn"` / `"warning"` entries and generic types such as `SemgrepWarning`, `Syntax error`, `PartialParsing`, `Timeout`, or `Out of memory` are always treated as non-benign.
+  - Only explicitly benign entries are ignored: `level: "warn"` / `"warning"` / `"info"` with no failure `code` (`undefined`, `null`, or `0`), no target `path`, no `spans`, and an allowlisted benign `type` (for example `DeprecationWarning`, `MetricsWarning`, `TelemetryWarning`, `VersionCheckWarning`, `UpdateNotice`, `Notice`, `Informational`), plus untyped `level: "info"` notices without `code`, `path`, `spans`, or `rule_id`.
+- Raw error text (`message`, `short_msg`, `long_msg`, `type`, `path`, `rule_id`, `spans`) is **never** copied into `EXT-<TOOL>-PARTIAL-REPORT`; diagnostics report only aggregate counts, fixed level buckets, and positive integer error codes.
+
+#### Trivy `Misconfigurations[].Status` and `Results[].Secrets`
+
+- `Misconfigurations[].Status`:
+  - `"PASS"` and `"EXCEPTION"` (case-insensitive) are treated as non-failures and skipped regardless of `Severity`.
+  - `"FAIL"` and omitted (`undefined`) `Status` remain failing misconfigurations subject to `minSeverity`, preserving backwards compatibility with fixtures that omit `Status`.
+  - Any other string (including `""` or unknown values such as `"UNKNOWN"` / `"SKIP"`) or any non-string value (`null`, numbers, booleans, objects) fails closed with `ScannerInvalidReportError` (`EXT-TRIVY-INVALID-REPORT`) before severity filtering, without echoing the raw value.
+- `Results[].Secrets`:
+  - Luregate invokes Trivy strictly with `--scanners vuln,misconfig` and does not evaluate Trivy's secret scanner section.
+  - When `Results[].Secrets` is present in an offline or custom-arg report, it must be an array of objects (otherwise `EXT-TRIVY-INVALID-REPORT`). Empty (`[]`) or `null` arrays produce no incompleteness.
+  - When one or more `Results[].Secrets` items are present, `parseTrivyJson` preserves all valid `Vulnerabilities` and failing `Misconfigurations` findings and appends one `EXT-TRIVY-PARTIAL-REPORT` (`status: "incomplete"`, `severity: "high"`) finding regardless of `minSeverity`, so unsupported secret entries are never silently masked as a passing check.
+  - Raw fields from `Results[].Secrets` (`RuleID`, `Title`, `Match`, `Code`, `Target`, etc.) are **never** copied into diagnostics; only aggregate entry and result counts are reported.
 
 ### Severity normalization and thresholds
 
@@ -63,8 +88,8 @@ All fixture files under [`packages/core/test-fixtures/scanners/`](../packages/co
 ### Sensitive data handling and redaction
 
 - **Gitleaks / Betterleaks**: `Secret` is masked with `redactScannerSecret` (`***` for values up to 10 characters; `first8***last3` for longer values). `Match`, `Commit`, `Author`, `Email`, and `Message` are never copied into findings.
-- **Trivy**: `CauseMetadata.Code.Lines` and `Results[].Secrets` are ignored and never copied into findings.
-- **Opengrep / Semgrep**: `extra.lines` and `extra.metavars` are ignored and never copied into findings.
+- **Trivy**: `CauseMetadata.Code.Lines` is ignored and never copied into findings. Non-empty `Results[].Secrets` triggers `EXT-TRIVY-PARTIAL-REPORT` with aggregate counts only (no `Match`, `RuleID`, `Title`, or secret content). Invalid `Misconfigurations[].Status` errors omit the raw status string.
+- **Opengrep / Semgrep**: `extra.lines` and `extra.metavars` are ignored and never copied into findings. Non-benign `errors[]` entries trigger `EXT-<TOOL>-PARTIAL-REPORT` with aggregate counts, canonical level buckets, and integer error codes only (no raw `message`, `path`, `type`, or credentials).
 - **Nuclei**: `request`, `response`, `extracted-results`, and `curl-command` are ignored. `matched-at` URLs with embedded userinfo credentials or sensitive query parameters (`token`, `api_key`, `password`, etc.) are sanitized via `inspectUrlSafety`, while clean URLs remain unchanged.
 - **Error messages and stderr**: JSON syntax errors pass through `sanitizeJsonParseError` so V8 raw input snippets never leak secrets. Text fields copied into findings and subprocess `stderr` summaries pass through `redactSecretText`.
 
@@ -169,12 +194,13 @@ Minimal finding (one JSON object per line):
 
 ## Known limitations
 
-1. **No live scanner version matrix yet**: The offline test suite validates pure parsers and injected-runner orchestration against synthetic fixtures only. Upgrading any row from `None verified yet` requires running that exact pinned scanner binary on a controlled target and committing a sanitized capture.
-2. **Trivy `Misconfigurations[].Status` and `Results[].Secrets`**: `parseTrivyJson` treats every entry in `Misconfigurations[]` meeting `minSeverity` as a failing finding (it assumes default Trivy output without `--include-non-failures`) and ignores `Results[].Secrets`.
-3. **Opengrep / Semgrep partial scan `errors[]`**: `parseOpengrepJson` validates that `errors`, when present, is an array, but does not convert non-empty `errors[]` entries into `incomplete` findings when the scanner exits `0`.
-4. **Gitleaks / Betterleaks threshold**: Both secret scanners always map every entry to `severity: "critical"` regardless of `minSeverity`.
-5. **Nuclei minimal line check**: `parseNucleiJsonl` requires each non-empty line to be a JSON object with a non-empty string `template-id` or an object `info`; it does not validate full Nuclei template metadata.
-6. **External report import CLI and SARIF ingestion**: This milestone establishes the pure parsing layer inside `@luregate/core`. CLI commands for importing pre-generated reports and generic SARIF ingestion remain separate work items on the roadmap.
+1. **No live scanner version matrix yet**: The offline test suite validates pure parsers and injected-runner orchestration against synthetic fixtures only (`None verified yet (synthetic fixture only)` in the table above). Upgrading any row requires running that exact pinned scanner binary on a controlled target and committing a sanitized capture.
+2. **Trivy `Results[].Secrets` is not evaluated as secret findings**: Luregate keeps Trivy scoped to `--scanners vuln,misconfig`. Non-empty `Results[].Secrets` entries explicitly trigger `EXT-TRIVY-PARTIAL-REPORT` (`incomplete`) rather than being parsed into secret-leak findings; use Luregate's built-in secrets check, Gitleaks, or Betterleaks for secret scanning. Other optional Trivy result sections (such as `Licenses` or `CustomResources`) are not evaluated.
+3. **Opengrep / Semgrep benign warning allowlist is conservative**: Only explicitly allowlisted benign `errors[]` warning/notice types (and untyped `level: "info"` notices without `code`/`path`/`spans`/`rule_id`) are ignored. Unrecognized warning types emitted by future Opengrep/Semgrep releases fail closed as `EXT-<TOOL>-PARTIAL-REPORT` (`incomplete`) until explicitly verified and documented.
+4. **Opengrep / Semgrep non-0/1 process exit codes**: Subprocess exit codes other than `0` or `1` (such as fatal exit `2` or `--strict` exit `3`) are treated as `EXT-<TOOL>-ERR` (`incomplete`) without parsing any partial report file.
+5. **Gitleaks / Betterleaks threshold**: Both secret scanners always map every entry to `severity: "critical"` regardless of `minSeverity`.
+6. **Nuclei minimal line check**: `parseNucleiJsonl` requires each non-empty line to be a JSON object with a non-empty string `template-id` or an object `info`; it does not validate full Nuclei template metadata.
+7. **External report import CLI and SARIF ingestion**: This milestone establishes the pure parsing layer inside `@luregate/core`. CLI commands for importing pre-generated reports and generic SARIF ingestion remain separate work items on the roadmap.
 
 ## Updating fixtures
 

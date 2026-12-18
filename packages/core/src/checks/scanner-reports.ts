@@ -174,6 +174,131 @@ export function buildInvalidScannerReportFinding(
   };
 }
 
+export function buildPartialScannerReportFinding(
+  tool: ExternalScannerTool,
+  params: {
+    title: string;
+    summary: string;
+    evidence: string;
+    assistantPrompt?: string;
+  },
+): Finding {
+  return {
+    ruleId: `EXT-${tool.toUpperCase()}-PARTIAL-REPORT`,
+    category: "scanner",
+    status: "incomplete",
+    severity: "high",
+    sourceTool: tool,
+    title: params.title,
+    summary: params.summary,
+    evidence: params.evidence,
+    ...(params.assistantPrompt ? { assistantPrompt: params.assistantPrompt } : {}),
+  };
+}
+
+const OPENGREP_BENIGN_WARNING_TYPES = new Set([
+  "deprecation",
+  "deprecationwarning",
+  "metricswarning",
+  "metricsnotice",
+  "telemetrywarning",
+  "telemetrynotice",
+  "versionwarning",
+  "versioncheckwarning",
+  "updatenotice",
+  "updatewarning",
+  "notice",
+  "info",
+  "informational",
+  "benignwarning",
+]);
+
+type OpengrepErrorLevelBucket = "error" | "warn" | "info" | "unspecified";
+
+function extractOpengrepErrorType(rawType: unknown): string | undefined {
+  if (typeof rawType === "string") return rawType;
+  if (Array.isArray(rawType) && typeof rawType[0] === "string") return rawType[0];
+  return undefined;
+}
+
+function normalizeErrorTypeToken(rawType: string): string {
+  return rawType.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function classifyOpengrepErrorLevel(rawLevel: unknown): OpengrepErrorLevelBucket {
+  if (typeof rawLevel !== "string") return "unspecified";
+  const normalized = rawLevel.trim().toLowerCase();
+  if (normalized === "error" || normalized === "fatal" || normalized === "critical") return "error";
+  if (normalized === "warn" || normalized === "warning") return "warn";
+  if (normalized === "info" || normalized === "informational") return "info";
+  return "unspecified";
+}
+
+function isExplicitlyBenignOpengrepError(rawError: Record<string, unknown>): boolean {
+  const level = classifyOpengrepErrorLevel(rawError.level);
+  if (level !== "warn" && level !== "info") {
+    return false;
+  }
+
+  if (rawError.code !== undefined && rawError.code !== null) {
+    if (
+      typeof rawError.code !== "number" ||
+      !Number.isInteger(rawError.code) ||
+      rawError.code !== 0
+    ) {
+      return false;
+    }
+  }
+
+  if (rawError.path !== undefined && rawError.path !== null) {
+    if (typeof rawError.path !== "string" || rawError.path.trim() !== "") {
+      return false;
+    }
+  }
+
+  if (rawError.spans !== undefined && rawError.spans !== null) {
+    if (!Array.isArray(rawError.spans) || rawError.spans.length > 0) {
+      return false;
+    }
+  }
+
+  if (rawError.type !== undefined && rawError.type !== null) {
+    const rawType = extractOpengrepErrorType(rawError.type);
+    if (!rawType) return false;
+    return OPENGREP_BENIGN_WARNING_TYPES.has(normalizeErrorTypeToken(rawType));
+  }
+
+  if (level === "info") {
+    return rawError.rule_id === undefined || rawError.rule_id === null;
+  }
+
+  return false;
+}
+
+function parseTrivyMisconfigStatus(
+  rawStatus: unknown,
+  resIdx: number,
+  mIdx: number,
+): "FAIL" | "PASS" | "EXCEPTION" {
+  if (rawStatus === undefined) {
+    return "FAIL";
+  }
+  if (typeof rawStatus !== "string") {
+    throw new ScannerInvalidReportError(
+      `trivy report Results[${resIdx}].Misconfigurations[${mIdx}].Status must be "FAIL", "PASS", or "EXCEPTION" when provided.`,
+      "trivy",
+    );
+  }
+  const normalized = rawStatus.trim().toUpperCase();
+  if (normalized === "FAIL" || normalized === "PASS" || normalized === "EXCEPTION") {
+    return normalized;
+  }
+  throw new ScannerInvalidReportError(
+    `trivy report Results[${resIdx}].Misconfigurations[${mIdx}].Status must be "FAIL", "PASS", or "EXCEPTION" when provided.`,
+    "trivy",
+  );
+}
+
 /**
  * Parses a Gitleaks / Betterleaks JSON report.
  * Accepts `[]` and Go's nil-slice `"null"` as valid zero-finding reports.
@@ -247,7 +372,13 @@ export function parseBetterleaksJson(rawJson: string): Finding[] {
 /**
  * Parses a Trivy JSON report (`trivy fs --format json`).
  * Requires a JSON object containing a `Results` array (or a numeric `SchemaVersion` when
- * Trivy omits/nulls `Results` on an empty target). Rejects empty or malformed payloads.
+ * Trivy omits/nulls `Results` on an empty target).
+ *
+ * - `Misconfigurations[].Status`: `"PASS"` and `"EXCEPTION"` are non-failures; omitted `Status`
+ *   remains backwards-compatible with `"FAIL"`; unknown or non-string statuses fail closed.
+ * - `Results[].Secrets`: validated as an array of objects when present; non-empty entries emit
+ *   an explicit `EXT-TRIVY-PARTIAL-REPORT` (`status: "incomplete"`) without copying raw secrets
+ *   while preserving all valid vulnerability and misconfiguration findings.
  */
 export function parseTrivyJson(
   rawJson: string,
@@ -281,6 +412,9 @@ export function parseTrivyJson(
   }
 
   const findings: Finding[] = [];
+  let unsupportedSecretsCount = 0;
+  let unsupportedSecretsTargets = 0;
+
   for (const [resIdx, rawRes] of rawResults.entries()) {
     if (!isPlainObject(rawRes)) {
       throw new ScannerInvalidReportError(
@@ -293,6 +427,7 @@ export function parseTrivyJson(
       Target?: string;
       Vulnerabilities?: unknown;
       Misconfigurations?: unknown;
+      Secrets?: unknown;
     };
     const target = typeof res.Target === "string" ? res.Target : undefined;
 
@@ -357,9 +492,13 @@ export function parseTrivyJson(
           ID?: string;
           Title?: string;
           Severity?: string;
+          Status?: unknown;
           Message?: string;
           CauseMetadata?: { StartLine?: number };
         };
+        const misconfigStatus = parseTrivyMisconfigStatus(m.Status, resIdx, mIdx);
+        if (misconfigStatus === "PASS" || misconfigStatus === "EXCEPTION") continue;
+
         const sev = normalizeScannerSeverity(m.Severity);
         if (!meetsSeverityThreshold(sev, minSeverity)) continue;
         const safeTitle = typeof m.Title === "string" ? redactSecretText(m.Title) : undefined;
@@ -384,6 +523,39 @@ export function parseTrivyJson(
         });
       }
     }
+
+    if (res.Secrets !== undefined && res.Secrets !== null) {
+      if (!Array.isArray(res.Secrets)) {
+        throw new ScannerInvalidReportError(
+          `trivy report Results[${resIdx}].Secrets must be an array.`,
+          "trivy",
+        );
+      }
+      for (const [sIdx, rawSecret] of res.Secrets.entries()) {
+        if (!isPlainObject(rawSecret)) {
+          throw new ScannerInvalidReportError(
+            `trivy report Results[${resIdx}].Secrets[${sIdx}] must be an object.`,
+            "trivy",
+          );
+        }
+      }
+      if (res.Secrets.length > 0) {
+        unsupportedSecretsCount += res.Secrets.length;
+        unsupportedSecretsTargets += 1;
+      }
+    }
+  }
+
+  if (unsupportedSecretsCount > 0) {
+    findings.push(
+      buildPartialScannerReportFinding("trivy", {
+        title: 'Scanner "trivy" report contains unsupported Results[].Secrets entries',
+        summary: `Trivy report includes ${unsupportedSecretsCount} entry(ies) across ${unsupportedSecretsTargets} result(s) in Results[].Secrets, which Luregate's Trivy parser does not evaluate; the report is incomplete and cannot count as a clean pass.`,
+        evidence: `Unsupported Results[].Secrets section: ${unsupportedSecretsCount} entry(ies) across ${unsupportedSecretsTargets} result(s) (raw secret fields omitted).`,
+        assistantPrompt:
+          'Use Luregate\'s built-in secrets check, Gitleaks, or Betterleaks to evaluate repository secrets, or run Trivy with "--scanners vuln,misconfig" and re-run luregate check.',
+      }),
+    );
   }
 
   return findings;
@@ -391,7 +563,11 @@ export function parseTrivyJson(
 
 /**
  * Parses an Opengrep / Semgrep JSON report (`scan --json`).
- * Requires a JSON object with a `results` array of objects.
+ * Requires a JSON object with a `results` array of objects and an optional `errors` array of objects.
+ *
+ * Non-benign `errors[]` entries preserve valid `results[]` findings and emit an explicit
+ * `EXT-<TOOL>-PARTIAL-REPORT` (`status: "incomplete"`) without copying raw error messages so
+ * partial scans never produce a silent pass. Only explicitly benign warnings/notices are ignored.
  */
 export function parseOpengrepJson(
   rawJson: string,
@@ -466,6 +642,64 @@ export function parseOpengrepJson(
       assistantPrompt: `Inspect and fix the ${toolName} finding (${checkId ?? "rule"}) at "${filePath ?? "file"}:${line ?? 1}". Preserve existing behavior and re-run luregate check.`,
     });
   }
+
+  if (Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+    let blockingErrors = 0;
+    let benignWarnings = 0;
+    const levelCounts: Record<OpengrepErrorLevelBucket, number> = {
+      error: 0,
+      warn: 0,
+      info: 0,
+      unspecified: 0,
+    };
+    const errorCodes = new Set<number>();
+
+    for (const [idx, rawError] of parsed.errors.entries()) {
+      if (!isPlainObject(rawError)) {
+        throw new ScannerInvalidReportError(
+          `${toolName} report errors[${idx}] must be an object.`,
+          toolName,
+        );
+      }
+      if (isExplicitlyBenignOpengrepError(rawError)) {
+        benignWarnings += 1;
+        continue;
+      }
+      blockingErrors += 1;
+      levelCounts[classifyOpengrepErrorLevel(rawError.level)] += 1;
+      if (
+        typeof rawError.code === "number" &&
+        Number.isInteger(rawError.code) &&
+        rawError.code > 0
+      ) {
+        errorCodes.add(rawError.code);
+      }
+    }
+
+    if (blockingErrors > 0) {
+      const levelParts: string[] = [];
+      for (const bucket of ["error", "warn", "info", "unspecified"] as const) {
+        const count = levelCounts[bucket];
+        if (count > 0) levelParts.push(`${bucket}=${count}`);
+      }
+      const sortedCodes = [...errorCodes].sort((a, b) => a - b);
+      const codeSummary =
+        sortedCodes.length > 0
+          ? `; codes: ${sortedCodes.slice(0, 5).join(", ")}${sortedCodes.length > 5 ? ", ..." : ""}`
+          : "";
+      const benignNote =
+        benignWarnings > 0 ? `; benign warnings ignored: ${benignWarnings}` : "";
+      findings.push(
+        buildPartialScannerReportFinding(toolName, {
+          title: `Scanner "${toolName}" reported analysis errors (partial scan)`,
+          summary: `External scanner "${toolName}" reported ${blockingErrors} non-benign analysis error(s) in errors[]; the scan is incomplete and cannot count as a clean pass.`,
+          evidence: `errors[] non-benign entries: ${blockingErrors} (levels: ${levelParts.join(", ")}${codeSummary}${benignNote}; raw error messages omitted).`,
+          assistantPrompt: `Resolve the ${toolName} scan errors locally (such as syntax errors, timeouts, or invalid rules) and re-run luregate check until the scan completes cleanly.`,
+        }),
+      );
+    }
+  }
+
   return findings;
 }
 

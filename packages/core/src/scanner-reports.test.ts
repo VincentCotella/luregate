@@ -12,6 +12,7 @@ import {
   type SeverityThreshold,
 } from "./index.js";
 import {
+  buildPartialScannerReportFinding,
   meetsSeverityThreshold,
   normalizeScannerSeverity,
   parseBetterleaksJson,
@@ -76,6 +77,7 @@ test("scanners.ts and index.ts preserve backwards-compatible parser exports and 
   assert.equal(scannersModule.parseNucleiJsonl, parseNucleiJsonl);
   assert.equal(scannersModule.parseScannerReport, parseScannerReport);
   assert.equal(scannersModule.parseScannerReportSafe, parseScannerReportSafe);
+  assert.equal(scannersModule.buildPartialScannerReportFinding, buildPartialScannerReportFinding);
   assert.equal(scannersModule.ScannerInvalidReportError, ScannerInvalidReportError);
 
   assert.equal(indexParseGitleaksJson, parseGitleaksJson);
@@ -224,10 +226,9 @@ test("trivy fixture contract: vulnerabilities, IaC misconfigurations, severity t
     assert.equal(finding.status, "fail");
   }
 
-  // Raw code snippets and ignored Secrets sections must not leak into findings
+  // Raw code snippets must not leak into findings (empty Secrets:[] stays clean)
   const serialized = JSON.stringify(mediumAndAbove);
   assert.doesNotMatch(serialized, /lgt-sentinel-trivy-code-line-9876543210/);
-  assert.doesNotMatch(serialized, /lgt-sentinel-trivy-secret-section-9876543210/);
 
   // Valid empty forms: Results:[], omitted Results with SchemaVersion, null Results with SchemaVersion
   assert.deepEqual(parseTrivyJson(readFixture("trivy/empty-results.json")), []);
@@ -479,4 +480,282 @@ test("parseScannerReportSafe returns ok envelope for valid reports and fails clo
     () => parseScannerReport("unknown-tool" as ExternalScannerTool, "[]"),
     ScannerInvalidReportError,
   );
+});
+
+test("opengrep and semgrep partial errors[] never return silent pass, preserve valid findings, distinguish explicitly benign warnings, and omit raw error payloads", () => {
+  const ogPartialRaw = readFixture("opengrep/partial-errors.json");
+
+  // High threshold: preserves valid high finding + emits EXT-OPENGREP-PARTIAL-REPORT
+  const ogHigh = parseOpengrepJson(ogPartialRaw, "opengrep", "high");
+  assert.deepEqual(
+    ogHigh.map((f) => [f.ruleId, f.status, f.severity, f.sourceTool]),
+    [
+      ["EXT-OPENGREP-synthetic.sql.raw-concat", "fail", "high", "opengrep"],
+      ["EXT-OPENGREP-PARTIAL-REPORT", "incomplete", "high", "opengrep"],
+    ],
+  );
+  assert.match(ogHigh[1]?.summary ?? "", /2 non-benign analysis error\(s\)/);
+  assert.match(ogHigh[1]?.evidence ?? "", /levels: error=1, warn=1; codes: 2, 3; benign warnings ignored: 1/);
+
+  // Medium threshold: preserves both high and medium findings + partial report finding
+  const ogMedium = parseOpengrepJson(ogPartialRaw, "opengrep", "medium");
+  assert.deepEqual(
+    ogMedium.map((f) => [f.ruleId, f.status]),
+    [
+      ["EXT-OPENGREP-synthetic.sql.raw-concat", "fail"],
+      ["EXT-OPENGREP-synthetic.cookie.missing-secure", "fail"],
+      ["EXT-OPENGREP-PARTIAL-REPORT", "incomplete"],
+    ],
+  );
+
+  // Critical threshold: all results filtered out, partial error still prevents empty/pass result
+  const ogCritical = parseOpengrepJson(ogPartialRaw, "opengrep", "critical");
+  assert.deepEqual(
+    ogCritical.map((f) => [f.ruleId, f.status, f.severity]),
+    [["EXT-OPENGREP-PARTIAL-REPORT", "incomplete", "high"]],
+  );
+
+  const ogSerialized = JSON.stringify(ogMedium);
+  for (const sentinel of [
+    "lgt-sentinel-opengrep-benign-msg-9876543210",
+    "lgt-sentinel-opengrep-err-pass",
+    "lgt-sentinel-opengrep-err-secret-9876543210",
+    "lgt-sentinel-opengrep-timeout-msg-9876543210",
+    "src/broken.ts",
+    "src/slow.ts",
+    "api.example.invalid",
+  ]) {
+    assert.equal(ogSerialized.includes(sentinel), false, `Opengrep partial diagnostic leaked "${sentinel}"`);
+  }
+
+  // Semgrep empty results + PartialParsing tuple error -> explicit incomplete across all thresholds
+  const sgPartialRaw = readFixture("semgrep/partial-errors.json");
+  for (const threshold of ["critical", "high", "medium"] as const) {
+    const sgPartial = parseSemgrepJson(sgPartialRaw, threshold);
+    assert.deepEqual(
+      sgPartial.map((f) => [f.ruleId, f.status, f.severity, f.sourceTool]),
+      [["EXT-SEMGREP-PARTIAL-REPORT", "incomplete", "high", "semgrep"]],
+    );
+    assert.match(sgPartial[0]?.evidence ?? "", /levels: warn=1; codes: 23/);
+    const sgSerialized = JSON.stringify(sgPartial);
+    assert.equal(sgSerialized.includes("lgt-sentinel-semgrep-partial-secret-9876543210"), false);
+    assert.equal(sgSerialized.includes("lgt-sentinel-semgrep-url-pass"), false);
+    assert.equal(sgSerialized.includes("internal.example.invalid"), false);
+    assert.equal(sgSerialized.includes("src/partial.py"), false);
+  }
+
+  // Explicitly benign warnings do not trigger incompleteness for either tool
+  const benignRaw = readFixture("opengrep/benign-warnings.json");
+  assert.deepEqual(parseOpengrepJson(benignRaw, "opengrep", "high"), []);
+  assert.deepEqual(parseSemgrepJson(benignRaw, "high"), []);
+});
+
+test("opengrep and semgrep errors[] classification fails closed on ambiguous or malformed entries without leaking raw data", () => {
+  const synthToken = ["sk-proj-", "SENTINEL_OG_ERR_1234567890abcdef"].join("");
+  const synthUrl = "https://svc:SENTINEL_OG_PASS@api.example.invalid/scan";
+
+  const benignEntries: unknown[] = [
+    { level: "warn", type: "DeprecationWarning", message: `Ignore ${synthToken} ${synthUrl}` },
+    { level: "warning", type: "MetricsWarning", code: 0, path: null, spans: [] },
+    { level: "info", type: "Notice", message: "Offline rules active" },
+    { level: "info", message: "Using local ruleset", code: null, path: null, rule_id: null },
+  ];
+  for (const entry of benignEntries) {
+    const out = parseOpengrepJson(JSON.stringify({ results: [], errors: [entry] }));
+    assert.deepEqual(out, [], `Expected benign entry to return []: ${JSON.stringify(entry)}`);
+  }
+
+  const nonBenignEntries: unknown[] = [
+    {},
+    { level: "error", type: "Notice", message: `${synthToken} ${synthUrl}` },
+    { level: "warn", message: `Untyped warning ${synthToken}` },
+    { level: "warn", type: "SemgrepWarning", message: `Generic warning ${synthUrl}` },
+    { level: "warn", type: "Syntax error", code: 3, path: "src/app.ts", message: synthToken },
+    { level: "warn", type: "Timeout", path: "src/app.ts" },
+    { level: "warn", type: "Out of memory", code: 21 },
+    { level: "warn", type: "DeprecationWarning", code: 2, message: synthToken },
+    { level: "warn", type: "DeprecationWarning", path: "src/app.ts" },
+    { level: "warn", type: "DeprecationWarning", spans: [{ file: "src/app.ts" }] },
+    { level: "info", type: "PartialParsing", message: synthUrl },
+    { level: "info", rule_id: "synthetic.skipped.rule", message: synthToken },
+    { level: "info", path: "src/skipped.ts", message: synthUrl },
+    { level: "warn", type: `Custom ${synthToken} ${synthUrl}` },
+  ];
+  for (const entry of nonBenignEntries) {
+    const out = parseOpengrepJson(JSON.stringify({ results: [], errors: [entry] }));
+    assert.equal(out.length, 1, `Expected non-benign entry to emit partial finding: ${JSON.stringify(entry)}`);
+    assert.equal(out[0]?.ruleId, "EXT-OPENGREP-PARTIAL-REPORT");
+    assert.equal(out[0]?.status, "incomplete");
+    const serialized = JSON.stringify(out);
+    assert.equal(serialized.includes(synthToken), false);
+    assert.equal(serialized.includes("SENTINEL_OG_PASS"), false);
+    assert.equal(serialized.includes("api.example.invalid"), false);
+  }
+
+  // Non-object entries in errors[] fail closed as INVALID-REPORT without echoing raw strings
+  for (const badEntry of [null, 42, [], `${synthToken} ${synthUrl}`]) {
+    const safe = parseScannerReportSafe(
+      "semgrep",
+      JSON.stringify({ results: [], errors: [badEntry] }),
+    );
+    assert.equal(safe.ok, false);
+    assert.equal(safe.finding.ruleId, "EXT-SEMGREP-INVALID-REPORT");
+    assert.equal(safe.finding.status, "incomplete");
+    const combined = `${safe.error.message} ${JSON.stringify(safe.finding)}`;
+    assert.equal(combined.includes(synthToken), false);
+    assert.equal(combined.includes("SENTINEL_OG_PASS"), false);
+  }
+});
+
+test("trivy misconfiguration Status contract: PASS/EXCEPTION ignored, omitted Status backwards-compatible, unknown/invalid Status rejected cleanly", () => {
+  const raw = readFixture("trivy/misconfig-statuses.json");
+
+  // Critical threshold: DS001 is CRITICAL but PASS -> 0 findings
+  assert.deepEqual(parseTrivyJson(raw, "critical"), []);
+
+  // High threshold: DS001 (PASS) and DS002 (EXCEPTION) ignored; DS003 (FAIL) kept
+  assert.deepEqual(
+    parseTrivyJson(raw, "high").map((f) => [f.ruleId, f.status, f.severity]),
+    [["EXT-TRIVY-DS003", "fail", "high"]],
+  );
+
+  // Medium threshold: DS003 (FAIL) + DS004 (omitted Status, backwards-compatible) kept
+  assert.deepEqual(
+    parseTrivyJson(raw, "medium").map((f) => [f.ruleId, f.status, f.severity]),
+    [
+      ["EXT-TRIVY-DS003", "fail", "high"],
+      ["EXT-TRIVY-DS004", "fail", "medium"],
+    ],
+  );
+
+  // Lowercase pass/exception are also accepted cleanly
+  const allNonFailures = parseTrivyJson(
+    JSON.stringify({
+      SchemaVersion: 2,
+      Results: [
+        {
+          Target: "Dockerfile",
+          Misconfigurations: [
+            { ID: "DS100", Severity: "CRITICAL", Status: "pass" },
+            { ID: "DS101", Severity: "HIGH", Status: "exception" },
+          ],
+        },
+      ],
+    }),
+    "medium",
+  );
+  assert.deepEqual(allNonFailures, []);
+
+  // Unknown or invalid Status values fail closed even on LOW severity, without echoing raw values
+  const synthToken = ["sk-proj-", "SENTINEL_TRIVY_STATUS_1234567890abcdef"].join("");
+  const synthUrl = "https://ops:SENTINEL_STATUS_PASS@db.example.invalid/iac";
+  for (const invalidStatus of ["", "   ", "UNKNOWN", "SKIP", "ERROR", null, 123, true, {}, synthToken, synthUrl]) {
+    const payload = JSON.stringify({
+      SchemaVersion: 2,
+      Results: [
+        {
+          Target: "Dockerfile",
+          Misconfigurations: [
+            {
+              ID: "DS999",
+              Severity: "LOW",
+              Status: invalidStatus,
+            },
+          ],
+        },
+      ],
+    });
+    const safe = parseScannerReportSafe("trivy", payload, { minSeverity: "high" });
+    assert.equal(safe.ok, false, `Expected invalid Trivy Status ${JSON.stringify(invalidStatus)} to fail`);
+    assert.equal(safe.finding.ruleId, "EXT-TRIVY-INVALID-REPORT");
+    assert.equal(safe.finding.status, "incomplete");
+    assert.match(safe.error.message, /Results\[0\]\.Misconfigurations\[0\]\.Status/);
+    const combined = `${safe.error.message} ${JSON.stringify(safe.finding)}`;
+    assert.equal(combined.includes(synthToken), false);
+    assert.equal(combined.includes("SENTINEL_STATUS_PASS"), false);
+  }
+});
+
+test("trivy Results[].Secrets never masks unsupported entries, preserves other findings, and leaks zero raw secret data", () => {
+  const raw = readFixture("trivy/partial-secrets.json");
+
+  // High threshold: preserves valid CVE-2026-0100 + emits EXT-TRIVY-PARTIAL-REPORT, skips PASS/EXCEPTION misconfigs
+  const highFindings = parseTrivyJson(raw, "high");
+  assert.deepEqual(
+    highFindings.map((f) => [f.ruleId, f.status, f.severity, f.sourceTool]),
+    [
+      ["EXT-TRIVY-CVE-2026-0100", "fail", "high", "trivy"],
+      ["EXT-TRIVY-PARTIAL-REPORT", "incomplete", "high", "trivy"],
+    ],
+  );
+  assert.match(highFindings[1]?.summary ?? "", /2 entry\(ies\) across 2 result\(s\)/);
+  assert.match(highFindings[1]?.evidence ?? "", /Results\[\]\.Secrets/);
+
+  // Critical threshold: CVE filtered out, unsupported Secrets still emits explicit incomplete finding
+  const criticalFindings = parseTrivyJson(raw, "critical");
+  assert.deepEqual(
+    criticalFindings.map((f) => [f.ruleId, f.status, f.severity]),
+    [["EXT-TRIVY-PARTIAL-REPORT", "incomplete", "high"]],
+  );
+
+  // Zero raw secret fields, titles, rule IDs, matches, or credentialed URLs leak
+  const serialized = JSON.stringify(highFindings);
+  for (const sentinel of [
+    "lgt-sentinel-trivy-secret-section-9876543210",
+    "lgt-sentinel-trivy-secret-title-9876543210",
+    "lgt-sentinel-trivy-secret-pass",
+    "lgt-sentinel-trivy-secret-second-9876543210",
+    "synthetic-secret-token",
+    "synthetic-inline-secret",
+    "db.example.invalid",
+  ]) {
+    assert.equal(serialized.includes(sentinel), false, `Trivy partial diagnostic leaked "${sentinel}"`);
+  }
+
+  // Secrets-only report with provider-shaped synthetic token emits incomplete with zero leakage
+  const synthToken = ["sk-proj-", "SENTINEL_TRIVY_SECRET_1234567890abcdef"].join("");
+  const synthUrl = "postgres://admin:SENTINEL_TRIVY_DB_PASS@db.example.invalid:5432/app";
+  const secretsOnly = parseTrivyJson(
+    JSON.stringify({
+      SchemaVersion: 2,
+      Results: [
+        {
+          Target: ".env",
+          Secrets: [{ RuleID: synthToken, Match: `${synthToken} ${synthUrl}`, Title: synthUrl }],
+        },
+      ],
+    }),
+    "high",
+  );
+  assert.deepEqual(
+    secretsOnly.map((f) => [f.ruleId, f.status]),
+    [["EXT-TRIVY-PARTIAL-REPORT", "incomplete"]],
+  );
+  const secretsOnlySerialized = JSON.stringify(secretsOnly);
+  assert.equal(secretsOnlySerialized.includes(synthToken), false);
+  assert.equal(secretsOnlySerialized.includes("SENTINEL_TRIVY_DB_PASS"), false);
+  assert.equal(secretsOnlySerialized.includes("db.example.invalid"), false);
+
+  // Empty or null Secrets produces no incompleteness
+  assert.deepEqual(
+    parseTrivyJson(
+      JSON.stringify({
+        SchemaVersion: 2,
+        Results: [{ Target: ".env", Secrets: [] }, { Target: "app.ts", Secrets: null }],
+      }),
+    ),
+    [],
+  );
+
+  // Malformed Secrets structure fails closed as INVALID-REPORT without echoing raw strings
+  for (const badSecrets of ["not-an-array", [null], [synthToken]]) {
+    const safe = parseScannerReportSafe(
+      "trivy",
+      JSON.stringify({ SchemaVersion: 2, Results: [{ Target: ".env", Secrets: badSecrets }] }),
+    );
+    assert.equal(safe.ok, false);
+    assert.equal(safe.finding.ruleId, "EXT-TRIVY-INVALID-REPORT");
+    assert.equal(safe.finding.status, "incomplete");
+    assert.equal(`${safe.error.message} ${JSON.stringify(safe.finding)}`.includes(synthToken), false);
+  }
 });
