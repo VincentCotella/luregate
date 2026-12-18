@@ -1,5 +1,5 @@
 -- Post-migration grants and setup preflight for the demo-invoices evidence run.
--- Emulates Supabase's default SELECT grant on public tables so PostgreSQL evaluates
+-- Grants SELECT explicitly so PostgreSQL evaluates
 -- RLS policies for `anon` and `authenticated` instead of aborting on table ACLs,
 -- then fails loudly if any test fixture invariant is broken.
 

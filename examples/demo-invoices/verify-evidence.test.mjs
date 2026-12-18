@@ -42,8 +42,9 @@ function buildSampleTapOutput(okVector) {
       lines.push(`not ok ${num} - ${desc}`);
       lines.push(`# Failed test ${num}: "${desc}"`);
       lines.push("#     Results differ beginning at row 1:");
-      lines.push("#         have: (1)");
-      lines.push("#         want: (0)");
+      const owner = num === 1 || num === 3;
+      lines.push(`#         have: (${Number(!owner)})`);
+      lines.push(`#         want: (${Number(owner)})`);
     }
   }
   if (failures > 0) {
@@ -117,29 +118,10 @@ if (file.endsWith(".rls.sql")) {
     process.stderr.write("ERROR: unexpected generated SQL\\n");
     process.exit(3);
   }
-  const vectors = {
-    rev_01_broken: mode === "mismatch"
-      ? [true, true, true, true, true, true]
-      : [true, false, true, false, true, true],
-    rev_02_deny_all: [false, true, false, true, true, true],
-    rev_03_fixed: [true, true, true, true, true, true],
-  };
-  const vec = vectors[db];
-  const descs = ${JSON.stringify(ASSERTION_DESCRIPTIONS)};
-  process.stdout.write("1..6\\n");
-  let failed = 0;
-  for (let i = 0; i < 6; i++) {
-    if (vec[i]) {
-      process.stdout.write("ok " + (i + 1) + " - " + descs[i] + "\\n");
-    } else {
-      failed++;
-      process.stdout.write("not ok " + (i + 1) + " - " + descs[i] + "\\n");
-      process.stdout.write('# Failed test ' + (i + 1) + ': "' + descs[i] + '"\\n');
-    }
-  }
-  if (failed > 0) {
-    process.stdout.write("# Looks like you failed " + failed + " tests of 6\\n");
-  }
+  const samples = ${JSON.stringify(Object.fromEntries(EXPECTED_REVISIONS.map((rev) =>
+    [rev.dbName, buildSampleTapOutput(rev.pgTapExpectedOk)]
+  )))};
+  process.stdout.write(mode === "mismatch" ? samples.rev_03_fixed : samples[db]);
 }
 `;
 
@@ -160,6 +142,8 @@ test("real static Gate checks match expectations on all 3 existing revisions", (
   for (const rev of EXPECTED_REVISIONS) {
     const run = runStaticCheck(rev.id);
     const verified = verifyStaticReport(run.report, run.exitCode, rev.staticExpected);
+    const wrongScope = { ...run.report, coverage: [{ kind: "live-database", status: "ran" }] };
+    assert.equal(verifyStaticReport(wrongScope, run.exitCode, rev.staticExpected).ok, false);
     assert.equal(verified.ok, true, `${rev.id} static mismatch: ${verified.errors.join("; ")}`);
     assert.equal(verified.rlsFinding?.ruleId, rev.staticExpected.rlsRuleId);
     assert.equal(verified.secretsFinding?.ruleId, rev.staticExpected.secretsRuleId);
@@ -200,6 +184,10 @@ test("verifyPgTapOutput rejects wrong failing assertions, setup truncations, and
   // Wrong pair fails (deny-all output checked against broken-rls expectation)
   const denyAllTap = buildSampleTapOutput([false, true, false, true, true, true]);
   assert.equal(verifyPgTapOutput(denyAllTap, EXPECTED_REVISIONS[0].pgTapExpectedOk).ok, false);
+
+  const wrongCounts = denyAllTap.replace("have: (0)", "have: (1)");
+  assert.equal(verifyPgTapOutput(wrongCounts, EXPECTED_REVISIONS[1].pgTapExpectedOk).ok, false);
+  assert.equal(verifyPgTapOutput("", EXPECTED_REVISIONS[2].pgTapExpectedOk).passedCount, 0);
 
   // Missing plan
   const noPlan = allPassTap.replace("1..6\n", "");

@@ -38,7 +38,7 @@ npm run demo
 
 Watch what happens when the developer blocks **everyone**. The check still fails because Alice needs her own invoices. The next revision restores access for the owner and removes the exposed secret.
 
-The three revisions above use static SQL analysis. The demo does not connect to a database.
+The three revisions above use static SQL analysis. To see which invoices each user can actually read, [run the same three policies on local PostgreSQL with pgTAP](docs/invoice-evidence.md).
 
 A separate HTTP example compares the status codes returned by two local routes.
 
