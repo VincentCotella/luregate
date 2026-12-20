@@ -16,13 +16,11 @@ Run checks locally or in CI. Review the evidence, fix the problem yourself or wi
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="./assets/luregate-demo.png">
       <source type="image/avif" srcset="./assets/luregate-demo.avif">
-      <img src="./assets/luregate-demo.png" width="100%" alt="Luregate flags Bob’s access to Alice’s invoices, checks the corrected policy, then groups ten decoy replays into one alert.">
+      <img src="./assets/luregate-demo.png" width="100%" alt="Luregate CLI blocks Bob’s access to Alice’s invoices, opens the real local web UI and finding insights modal, compares reruns from broken to deny-all to fixed, collapses ten decoy replays into one alert, and summarizes the open-source toolkit.">
     </picture>
   </a>
   <br>
-  <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">Download the demo with sound</a> · 27 seconds · 1080p · MP4
-  <br>
-  <em>Early demo recording (December 2026) — predates the local web UI, rerun comparison and newer CLI workflows.</em>
+  <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">Download the demo with sound</a> · 32 seconds · 1080p · 60fps · MP4
 </p>
 
 ## Try the invoice demo
