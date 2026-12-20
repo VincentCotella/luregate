@@ -86,6 +86,8 @@ The goal is to bind a specific application release, the redacted Luregate policy
 }
 ```
 
+**Policy digest compatibility.** The policy digest now includes the secret scanner's `enabled`, `scanPaths` and `ignorePaths` settings. Earlier builds masked the entire `secrets` module. For configurations with that module, review the intended settings, recompute the expected digest from the trusted configuration, rerun Gate and regenerate the manifest. Avoid copying a digest from an unverified manifest.
+
 ## Release, Policy, and Report Digest Binding
 
 - **Canonical JSON (`canonicalizeJson`)**: Object keys are recursively sorted by UTF-16 code point order (`compareCodePoint`), `undefined` object properties are omitted, and insignificant whitespace is removed. Two equivalent policies or reports serialized with different key orders always produce the same SHA-256 digest.

@@ -515,7 +515,21 @@ function detectManifestSecretLeak(value: unknown, keyName?: string): boolean {
   return false;
 }
 
-function redactPolicyValue(value: unknown, keyName?: string): unknown {
+// A Luregate "secrets" module contains scanner settings. Only preserve its
+// documented fields, and keep treating arbitrary secret containers as sensitive.
+function redactScanSettings(settings: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (typeof settings.enabled === "boolean") out.enabled = settings.enabled;
+  for (const key of ["ignorePaths", "scanPaths"]) {
+    const paths = settings[key];
+    if (Array.isArray(paths) && paths.every((path) => typeof path === "string")) {
+      out[key] = redactPolicyValue(paths);
+    }
+  }
+  return out;
+}
+
+function redactPolicyValue(value: unknown, keyName?: string, schemaVersion?: unknown): unknown {
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {
@@ -545,13 +559,18 @@ function redactPolicyValue(value: unknown, keyName?: string): unknown {
     }
     const sortedKeys = Object.keys(value).sort(compareCodePoint);
     const out: Record<string, unknown> = {};
+    const scanModule =
+      (keyName === undefined && schemaVersion === "0.1.0") ||
+      (schemaVersion === "1.0" && (keyName === "modules" || keyName === "overrides"));
     for (const key of sortedKeys) {
       const child = value[key];
       if (child === undefined) continue;
-      if (isSensitiveOrWebhookFieldName(key)) {
+      if (key === "secrets" && scanModule && isRecord(child)) {
+        out[key] = redactScanSettings(child);
+      } else if (isSensitiveOrWebhookFieldName(key)) {
         out[key] = "[REDACTED]";
       } else {
-        out[key] = redactPolicyValue(child, key);
+        out[key] = redactPolicyValue(child, key, schemaVersion);
       }
     }
     return out;
@@ -570,7 +589,8 @@ export function redactPolicyForDigest(
   if (!isRecord(config)) {
     throw new Error("Policy config must be a plain object.");
   }
-  return redactPolicyValue(config) as Record<string, unknown>;
+  const schema = config.schemaVersion ?? (typeof config.projectName === "string" ? "0.1.0" : null);
+  return redactPolicyValue(config, undefined, schema) as Record<string, unknown>;
 }
 
 function canonicalizeJsonValue(value: unknown): string {

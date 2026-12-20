@@ -192,6 +192,23 @@ describe("Canonical digests and policy redaction", () => {
     assert.notEqual(computePolicyDigest(policyChanged), digestA);
   });
 
+  test("secret scan settings affect release verification while sensitive values stay redacted", () => {
+    const settings = { enabled: true, scanPaths: ["src"], ignorePaths: ["fixtures"] };
+    const policy = { schemaVersion: "0.1.0", projectName: "web", secrets: settings };
+    const expected = computePolicyDigest(policy);
+    for (const change of [{ enabled: false }, { scanPaths: ["lib"] }, { ignorePaths: ["src"] }]) {
+      assert.notEqual(computePolicyDigest({ ...policy, secrets: { ...settings, ...change } }), expected);
+    }
+    const withExtra = { ...policy, secrets: { ...settings, token: "private-value" } };
+    assert.deepEqual(redactPolicyForDigest(withExtra), policy);
+    assert.equal(computePolicyDigest(withExtra), expected);
+    const progressive = (enabled: boolean) => ({
+      schemaVersion: "1.0", projectName: "web", roots: { web: { modules: { secrets: { enabled } } } },
+    });
+    assert.notEqual(computePolicyDigest(progressive(true)), computePolicyDigest(progressive(false)));
+    assert.deepEqual(redactPolicyForDigest({ secrets: "private-value" }), { secrets: "[REDACTED]" });
+  });
+
   test("computePolicyDigest supports progressive 1.0 configs and strips webhook URLs and URL credentials", () => {
     const progressiveA: ProgressiveLuregateConfig & Record<string, unknown> = {
       schemaVersion: "1.0",
