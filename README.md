@@ -21,6 +21,8 @@ Run checks locally or in CI. Review the evidence, fix the problem yourself or wi
   </a>
   <br>
   <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">Download the demo with sound</a> · 27 seconds · 1080p · MP4
+  <br>
+  <em>Early demo recording (December 2026) — predates the local web UI, rerun comparison and newer CLI workflows.</em>
 </p>
 
 ## Try the invoice demo
@@ -54,7 +56,7 @@ The demo prints only Bob’s result for the broken route. It finishes with an op
 
 After installing dependencies, run `npm run ui:demo` for the broken invoice example or `npm run ui -- ../my-app` for a configured project. With the CLI installed, use `luregate ui ../my-app`.
 
-Open the full private URL printed in your terminal. The server listens on `127.0.0.1` and the page runs Gate's built-in offline checks when opened. Select a finding to inspect evidence and copy a suggested fix when available. After editing your project, choose **Run checks** to refresh the report. **Export JSON** saves a local copy that can include project paths and evidence. Review it before sharing.
+Open the full private URL printed in your terminal. The server listens on `127.0.0.1` and the page runs Gate's built-in offline checks when opened. Search or filter findings by status or severity, and select a finding to open structured insights (impact, verification scope, remediation steps, verify command and a copyable fix prompt when available) with modal navigation. After editing your project, choose **Run checks** to refresh the report and view an in-memory comparison against the previous run; if coverage shrinks or becomes incomparable, the UI flags it instead of assuming a finding was fixed. **Export JSON** saves a local copy that can include project paths and evidence. Review it before sharing.
 
 The UI does not run HTTP checks, external scanners or live database tests. **Coverage** shows what ran. Use `luregate check` for the full configured workflow. Press Ctrl+C in the terminal to stop the server.
 
@@ -124,8 +126,8 @@ For editors that support MCP over stdio, [`luregate mcp --root ../my-app`](docs/
 
 Decoy runs separately from Gate. It uses synthetic credentials and decoy endpoints to flag unexpected activity in staging. In the demo, ten repeated events produce one alert. An alert warrants investigation because an authorized test can also trigger it.
 
-The [Decoy CLI](docs/decoy-scaling.md) uses one in-memory replica. It refuses to start if `LUREGATE_DECOY_REPLICAS` requests more. See the [staging deployment guide](kits/staging-docker/README.md) for setup, isolation and self-tests.
+The [Decoy CLI](docs/decoy-scaling.md) uses one in-memory replica. It refuses to start if `LUREGATE_DECOY_REPLICAS` requests more. See the [staging deployment guide](kits/staging-docker/README.md) for setup, isolation and self-tests, plus additional deployment kits for [Caddy](kits/caddy/README.md), [systemd](kits/systemd/README.md), [Kubernetes](kits/kubernetes/README.md), [Helm](kits/helm/luregate-decoy/README.md) and [Edge routing](docs/edge-routing.md). Live binary, cluster and native Edge runtime validations remain pending in the [roadmap](ROADMAP.md).
 
 [Architecture](docs/architecture.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
 
-Documentation: [CI ingestion](docs/ci-ingestion.md) · [Release verification](docs/release-verification.md) · [OCI images](docs/oci-images.md) · [Scanner DB age](docs/scanner-db-age.md) · [Agent matrix](docs/agent-matrix.md) · [Comparison benchmark](docs/comparison-benchmark.md) · [Decoy observability](docs/decoy-observability.md) · [Decoy outages](docs/decoy-outages.md) · [Decoy staging scenarios](docs/decoy-staging-scenarios.md) · [Event to regression](docs/event-to-regression.md) · [Adapter guide](docs/adapter-guide.md) · [Adapter protocol pilot](docs/adapter-protocol.md) · [Support levels](docs/support-levels.md) · [Governance](docs/governance.md) · [Local MCP](docs/local-mcp.md) · [Edge routing](docs/edge-routing.md)
+Documentation: [Offline isolation](docs/offline-isolation.md) · [Scanner reports](docs/scanner-reports.md) · [JSON schemas](docs/json-schemas.md) · [CI ingestion](docs/ci-ingestion.md) · [Release verification](docs/release-verification.md) · [OCI images](docs/oci-images.md) · [Scanner DB age](docs/scanner-db-age.md) · [Agent matrix](docs/agent-matrix.md) · [Comparison benchmark](docs/comparison-benchmark.md) · [Test receipt](docs/test-receipt.md) · [Decoy observability](docs/decoy-observability.md) · [Decoy outages](docs/decoy-outages.md) · [Decoy staging scenarios](docs/decoy-staging-scenarios.md) · [Event to regression](docs/event-to-regression.md) · [Adapter guide](docs/adapter-guide.md) · [Adapter protocol pilot](docs/adapter-protocol.md) · [Support levels](docs/support-levels.md) · [Governance](docs/governance.md) · [Local MCP](docs/local-mcp.md) · [Edge routing](docs/edge-routing.md) · [Field pilot (optional)](docs/field-pilot.md)
