@@ -69,7 +69,7 @@ Keep:
 
 Leave out:
 
-- `getConfigSummary()` wholesale: it contains `testSecret` and both webhook URLs;
+- `getConfigSummary()` now redacts secrets and returns boolean flags (`hasTestSecret`, `hasOperationalWebhook`, `hasTestWebhook`, `otel.hasHeaders`); still avoid dumping raw `DecoyConfig` objects or environment variables;
 - raw receipts, tokens, canary values or cursor strings, even from your own test run;
 - proxy access logs with client IPs, query strings, cookies or authorization headers;
 - response bodies from the application under test. An `http-status` conclusion does not need them.
