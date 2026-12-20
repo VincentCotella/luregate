@@ -2,9 +2,9 @@
 
 **Milestone 2 · Verification harness** · [Agent Guide](agent-guide.md) · [Configuration](configuration.md) · [Agent JSON Contract](agent-json.md)
 
-This document describes the reproducible Linux offline verification runner ([`scripts/test-offline-isolated.mjs`](../scripts/test-offline-isolated.mjs) and [`scripts/offline-cli-isolated-inner.mjs`](../scripts/offline-cli-isolated-inner.mjs)). It executes the existing offline CLI fixture workflows (`agent-workflow`, `agent-json`, and `fixtures`) plus untrusted-fixture sentinel checks inside an unprivileged Linux network namespace with outbound traffic denied by the OS for the runner and all descendant processes.
+Run the existing offline CLI workflows and eight configuration checks inside a Linux network namespace. The [launcher](../scripts/test-offline-isolated.mjs) restricts the environment and monitors a local listener. The [isolated process](../scripts/offline-cli-isolated-inner.mjs) checks the network boundary before running the CLI tests.
 
-`npm test` remains portable and unchanged.
+**Scope.** These controls apply to this test command. Running `luregate check` directly still requires a trusted runner to restrict network access and protected variables. Only run the build and tests from a trusted checkout. Installation and compilation happen before isolation.
 
 ## Command
 
@@ -55,7 +55,7 @@ There is no silent skip, no proxy-only fallback, and no simulated pass.
    - `PATH=<sandbox>/bin` (symlinks to `node`, `git`, and `sh` only — no external scanners or network tools)
    - `TMPDIR=<sandbox>/tmp`
 
-   Ambient caller variables are never inherited. Direct `node` child processes assert exact key equality with these eight variables; the `sh -> node` grandchild check additionally permits POSIX shell-populated `PWD` and `SHLVL` while rejecting any other key.
+   Ambient caller variables are never inherited. Direct `node` child processes assert exact key equality with these eight variables; the `sh -> node` grandchild check additionally permits shell-populated `PWD`, `SHLVL` and `_` (only when it equals the Node executable path).
 3. **Deterministic OS blocking proof (zero external traffic)**:
    - The outer launcher binds an ephemeral HTTP server on `127.0.0.1:0` in the **outer** network namespace and counts all TCP connections and HTTP requests.
    - Inside `unshare --user --map-root-user --net` (with `lo` left down), the inner runner verifies:
@@ -68,7 +68,7 @@ There is no silent skip, no proxy-only fallback, and no simulated pass.
        - IPv6 TCP `2001:db8::1:80` (RFC 3849) -> `EADDRNOTAVAIL` or `ENETUNREACH`
        - Outer-namespace loopback TCP `127.0.0.1:<port>` -> `ENETUNREACH`
        - Outer-namespace loopback `fetch("http://127.0.0.1:<port>/...")` -> `ENETUNREACH`
-   - The same namespace, interface, route, TCP, UDP, and `fetch()` checks are repeated from both a direct `node` child and a `sh -> node` grandchild to prove descendant inheritance.
+   - A direct Node child and a Node grandchild launched through `sh` check namespace inheritance, active interfaces, IPv4 routes, IPv4 TCP and UDP failures, and loopback access with TCP and `fetch()`. The parent checks IPv6.
    - After the run completes, the outer launcher verifies `tcpConnections === 0` and `httpRequests === 0` on the outer loopback server.
 
 No `fetch` mock, fake proxy, or `PATH` stub is used to simulate network blocking.
@@ -96,8 +96,6 @@ Fresh temporary copies of repository fixtures are created under `TMPDIR` (shared
 
 ## Test Runner Guarantee vs. Product State
 
-It is important to separate what this **verification harness** enforces from what the **Luregate CLI product** currently enforces on its own:
-
 ### Enforced by this test runner
 
 - OS-level outbound network denial for the runner and all descendants via `unshare --user --map-root-user --net` (`lo` down, zero routes).
@@ -120,11 +118,9 @@ It is important to separate what this **verification harness** enforces from wha
 - `schemaVersion: "1.0"` validation allows profiles with `network: true` and arbitrary valid `*Env` identifiers; enforcing whether a protected environment or variable may actually be accessed remains the trusted runner's responsibility.
 - `luregate self-test` and `luregate exercise` read `process.env.LUREGATE_DECOY_URL` and `process.env.LUREGATE_TEST_SECRET` directly and issue `fetch()` calls when set.
 
-## CI Integration Decision
+## Continuous integration
 
-`.github/workflows/ci.yml` was intentionally left unchanged (permissions remain `contents: read`).
-
-Unprivileged `unshare --user --map-root-user --net` was verified locally (`util-linux 2.42.4`, `unprivileged_userns_clone=1`), but GitHub-hosted `ubuntu-latest` (Ubuntu 24.04+) runners may restrict unprivileged user namespaces via AppArmor (`kernel.apparmor_restrict_unprivileged_userns`). Because this task cannot execute against the live GitHub runner and the check must fail closed with no silent skip or fallback, wiring it blindly could break CI. Once unprivileged `unshare --user --map-root-user --net` is confirmed on the target Linux runner, add the step without expanding `permissions:`:
+The default `npm test` command stays portable. This check is separate because the hosted CI runner has not been verified to support unprivileged user and network namespaces. On a Linux runner with those prerequisites, add this step after dependency installation.
 
 ```yaml
 - run: npm run test:offline-isolated

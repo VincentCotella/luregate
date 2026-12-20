@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
@@ -43,9 +44,7 @@ const ALLOWED_ENV_KEYS = Object.freeze([
 ]);
 
 function fail(message) {
-  console.error(`[offline-isolated] FAILED: ${message}`);
-  console.error("[offline-isolated] No fallback was attempted.");
-  process.exit(1);
+  throw new Error(message);
 }
 
 function findExecutableOnPath(name, pathValue) {
@@ -161,6 +160,7 @@ function startOuterSentinelServer() {
         close: () =>
           new Promise((done) => {
             server.close(() => done());
+            server.closeAllConnections();
           }),
       });
     });
@@ -256,7 +256,8 @@ async function main() {
     const proofPath = join(stateDir, "proof.json");
     writeFileSync(sentinelsPath, `${JSON.stringify(sentinels, null, 2)}\n`, "utf8");
 
-    const innerRes = spawnSync(
+    // Let the outer listener service connections while the isolated tests run.
+    const child = spawn(
       unshareBin,
       [
         "--user",
@@ -284,13 +285,9 @@ async function main() {
       },
     );
 
-    if (innerRes.error) {
-      fail(`Failed to execute isolated runner: ${innerRes.error.message}`);
-    }
-    if (innerRes.status !== 0) {
-      fail(
-        `Isolated offline run failed with exit code ${String(innerRes.status)}${innerRes.signal ? ` (signal ${innerRes.signal})` : ""}.`,
-      );
+    const [status, signal] = await once(child, "close");
+    if (status !== 0) {
+      fail(`Isolated offline run failed with exit code ${status}${signal ? ` (signal ${signal})` : ""}.`);
     }
 
     if (sentinelServer.stats.tcpConnections !== 0 || sentinelServer.stats.httpRequests !== 0) {
@@ -344,5 +341,7 @@ async function main() {
 }
 
 main().catch((err) => {
-  fail(err instanceof Error ? err.message : String(err));
+  console.error(`[offline-isolated] FAILED: ${err instanceof Error ? err.message : String(err)}`);
+  console.error("[offline-isolated] No fallback was attempted.");
+  process.exitCode = 1;
 });

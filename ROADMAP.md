@@ -77,10 +77,11 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 - [x] Introduce the [internal registry](docs/architecture.md#implemented-state-native-check-registry) and migrate the three native checks.
 - [x] Migrate the six existing integrations into the [external scanner registry](docs/architecture.md#implemented-state-external-scanner-registry). Verify configured order and failure handling with synthetic reports and injected runners.
 - [x] Separate subprocess execution from [report parsing](docs/scanner-reports.md) and test all six tools with synthetic fixtures.
-- [ ] Test specific scanner versions against saved, sanitized outputs.
+- [x] Test specific scanner versions against [14 sanitized captures from six pinned releases](docs/scanner-reports.md#provenance-and-verified-scanner-versions). Betterleaks 2.0.3 is incompatible with the current command and parser. Regression tests confirm an incomplete verdict.
 - [ ] Split reporting from notification delivery. Support importing external reports.
 - [x] Publish [versioned configuration, report and event schemas](docs/json-schemas.md) with compatibility tests for 0.1.0.
 - [ ] Run offline tests with outbound traffic denied. Verify protected environments cannot be enabled by untrusted project settings.
+  - The [Linux isolation check](docs/offline-isolation.md) now verifies outbound denial and environment filtering for the offline CLI workflows. Direct CLI execution still needs a trusted boundary for protected variables and network access.
 
 ## 3 · Ship portable CI
 

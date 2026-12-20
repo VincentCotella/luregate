@@ -28,7 +28,7 @@ const ALLOWED_ENV_KEYS = Object.freeze([
   "TMPDIR",
 ]);
 
-const EXPECTED_ROUTE_REJECT_FLAG = 0x00200000;
+const EXPECTED_ROUTE_REJECT_FLAG = 0x0200; // RTF_REJECT in linux/route.h
 const PROBE_TIMEOUT_MS = 2_000;
 const CLI_TIMEOUT_MS = 20_000;
 const SUITE_TIMEOUT_MS = 180_000;
@@ -75,7 +75,8 @@ function assertAllowedEnvKeys(actualEnv, label, { allowShellBuiltins = false } =
   const actualKeys = Object.keys(actualEnv).sort();
   const allowedSet = new Set(ALLOWED_ENV_KEYS);
   if (allowShellBuiltins) {
-    // POSIX shells (e.g., bash acting as /bin/sh) may set PWD and SHLVL automatically.
+    // Bash also sets "_" to the executable path for a child of sh.
+    if (actualEnv._ === process.execPath) allowedSet.add("_");
     const unexpected = actualKeys.filter(
       (k) => !allowedSet.has(k) && k !== "PWD" && k !== "SHLVL",
     );
@@ -311,7 +312,6 @@ function runDescendantProbe(viaShell, probePort, sentinelValues) {
       const out = {
         netNs: readlinkSync("/proc/self/ns/net"),
         interfaces: Object.keys(networkInterfaces()).sort(),
-        envKeys: Object.keys(process.env).sort(),
         envDump: JSON.stringify(process.env),
         tcp4Doc: await tcp("192.0.2.1", 80),
         udp4Doc: await udp("192.0.2.1", 53),
@@ -327,7 +327,7 @@ function runDescendantProbe(viaShell, probePort, sentinelValues) {
   `;
 
   const res = viaShell
-    ? spawnSync("sh", ["-c", `exec "$0" -e "$1" "$2"`, process.execPath, descendantCode, String(probePort)], {
+    ? spawnSync("sh", ["-c", `"$0" -e "$1" "$2"; exit $?`, process.execPath, descendantCode, String(probePort)], {
         env: process.env,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -348,7 +348,7 @@ function runDescendantProbe(viaShell, probePort, sentinelValues) {
   );
   const parsed = JSON.parse(res.stdout);
   assertAllowedEnvKeys(
-    Object.fromEntries(parsed.envKeys.map((k) => [k, ""])),
+    JSON.parse(parsed.envDump),
     viaShell ? "grandchild sh->node" : "child node",
     { allowShellBuiltins: viaShell },
   );
