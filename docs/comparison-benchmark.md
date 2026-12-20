@@ -32,7 +32,7 @@ Developer trials and agent trials are **never pooled** into a blended average or
   - `tokensIn` (non-negative integer)
   - `tokensOut` (non-negative integer)
 - `summarizeTrialCohort(trials, trialType)` strictly filters to a single cohort and throws on any invalid `trialType`.
-- `compareCohorts(trials)` reports `cohorts.developer` and `cohorts.agent` independently with `cohortSeparation: "strict"`. Within each cohort, `luregate` is compared against `direct-scanners` only when both workflows have at least one trial (`status: "comparable"`).
+- `compareCohorts(trials)` reports `cohorts.developer` and `cohorts.agent` independently with `cohortSeparation: "strict"`. Within each cohort, `luregate` is compared against `direct-scanners` only when both workflows have trials covering the exact same task set with matching task-share distributions (`status: "comparable"`). Otherwise `status` is `"no-trials"`, `"partial"`, or `"non-comparable"`, and `deltaLuregateMinusDirect` is `null`.
 
 ## Trial record schema
 
@@ -46,7 +46,7 @@ Each record in a JSON trial file (`{ "trials": [...] }` or bare array `[...]`) m
 | `workflow` | `"luregate" \| "direct-scanners"` | all | Workflow arm being evaluated. |
 | `completed` | boolean | all | Whether the task reached its completion state. |
 | `completionRate` | number `[0, 1]` | all | Recorded completion ratio for the trial. |
-| `timeToVerifiedFixMs` | number `>= 0` | all | Wall-clock time in milliseconds to a verified fix. |
+| `timeToVerifiedFixMs` | number `>= 0` (or `null` when incomplete or unverified) | all | Wall-clock time in milliseconds to a verified fix. Required and finite non-negative when `completed: true` and `verifiedLegitimateAndForbiddenAccess: true`; may be `null` (or a recorded non-negative duration for legacy compatibility) when incomplete or unverified, and is excluded from `timeToVerifiedFixMs` statistics in those cases. |
 | `commandCount` | integer `>= 0` | all | Total CLI commands executed during the trial. |
 | `retryCount` | integer `>= 0` | all | Number of retries after an error or failed verification. |
 | `humanInterventions` | integer `>= 0` | all | Count of manual interventions/unblocks during the trial. |
@@ -58,10 +58,17 @@ Each record in a JSON trial file (`{ "trials": [...] }` or bare array `[...]`) m
 
 ### Metrics reported per cohort and workflow
 
-- **Completion rate:** `completedCount / count`, plus summary stats for per-trial `completionRate`.
+- **Denominators retain unfinished attempts:** `count` includes every trial in the workflow arm (completed, incomplete, verified, and unverified).
+- **Completion rate:** `completedCount / count` (plus `incompleteCount = count - completedCount` and summary stats for per-trial `completionRate`).
 - **Verified access rate:** `verifiedAccessCount / count`.
-- **Distribution stats (`min`, `median`, `p95`, `max`, `mean`):** `timeToVerifiedFixMs`, `commandCount`, `retryCount`, and `humanInterventions` (plus `tokensIn`, `tokensOut`, and `totalTokens` for `agent` cohorts).
-- **Workflow deltas (`deltaLuregateMinusDirect`):** Computed within each cohort only when `status === "comparable"`. Negative time/command/retry/intervention/token deltas favor Luregate; positive completion/verified-access deltas favor Luregate.
+- **Verified fix rate:** `verifiedFixCount / count`, counting only trials where both `completed: true` and `verifiedLegitimateAndForbiddenAccess: true`.
+- **Time to verified fix (`timeToVerifiedFixMs`):** Summary stats (`min`, `median`, `p95`, `max`, `mean`, `count`) include **only** concluded and verified trials (`completed: true` and `verifiedLegitimateAndForbiddenAccess: true`). Incomplete or unverified attempts are never counted in this timing distribution, even if a numeric duration is present, and `timeToVerifiedFixMs` is `null` when no trial is concluded and verified.
+- **Effort and token distribution stats (`min`, `median`, `p95`, `max`, `mean`):** `commandCount`, `retryCount`, and `humanInterventions` (plus `tokensIn`, `tokensOut`, and `totalTokens` for `agent` cohorts) are reported across all attempted trials so abandoned effort remains visible.
+- **Task composition:** `taskIds` and `taskCounts` list every task included in the cohort summary.
+- **Comparability and workflow deltas (`deltaLuregateMinusDirect`):** Computed within each cohort only when `status === "comparable"` (`comparable: true`), meaning both workflows cover the exact same `taskId` set with identical per-task proportions (checked via exact integer cross-multiplication, `luregateCount * directTotal === directCount * luregateTotal`). Disjoint tasks (`"disjoint-tasks"`), partial task overlap (`"unmatched-tasks"`), or incompatible task proportions (`"task-distribution-mismatch"`) yield `status: "non-comparable"` and `deltaLuregateMinusDirect: null`, with full details in `taskComparison` and `comparabilityReasons`.
+  - When overall tasks are comparable, `timeToVerifiedFixMedianMs` and `timeToVerifiedFixP95Ms` are computed only when `timeToVerifiedFixComparability.comparable === true`—i.e., both workflows have concluded and verified trials covering the same task set with matching proportions. Otherwise those two timing deltas are `null` to prevent survivorship or task-mix bias (for example, `"insufficient-verified-trials"`, `"disjoint-tasks"`, `"unmatched-tasks"`, or `"task-distribution-mismatch"`).
+  - Negative time/command/retry/intervention/token deltas favor Luregate; positive completion/verified-access/verified-fix deltas favor Luregate.
+  - Note: Within the `agent` cohort, the validator keeps models separate from developer trials and reports `models`, but does not currently block deltas when different model IDs are mixed inside an `agent` cohort.
 
 ## Script usage (`scripts/benchmark-comparison.mjs`)
 
@@ -118,7 +125,9 @@ Every JSON report and error emitted by the script passes through `sanitizeCompar
 
 - Replaces repository, home, and temporary workspace roots with `<repo>`, `<home>`, and `<work>`.
 - Masks any remaining POSIX or Windows absolute paths with `<abs-path>`.
-- Redacts recognized secret prefixes (`sb_secret_*`, `sk_live_*`, `sk_test_*`, `ghp_*`, `github_pat_*`) and `Bearer` tokens.
+- Redacts recognized secret prefixes (`sb_secret_*`, `sk_live_*`, `sk_test_*`, `ghp_*`, `github_pat_*`, `AKIA*`, `xox*`, `AIza*`), `Bearer` tokens, URL credentials (`https://user:pass@...`), and email addresses.
+- Raw trial fields such as `prompt`, `participantCode`, and `notes` are never copied into validation summaries or formatted reports.
+- `validateTrialsDocument` sanitizes its returned validation report directly, in addition to CLI output sanitization (including `--trials` path redaction on error).
 
 ## Tests
 
@@ -128,4 +137,4 @@ Run the unit and integration test suite with:
 npm run build && node --test scripts/benchmark-comparison.test.mjs
 ```
 
-The suite covers pure helpers (`percentile`, `summarizeNumeric`, `validateTrialRecord`, `summarizeTrialCohort`, `compareCohorts`, `sanitizeComparisonReport`), strict refusal of invalid or mixed trial records, blank `--mode template` output, `--mode validate-trials` success and failure paths, explicit `unavailable` handling for missing external scanners, and a real end-to-end `runLocalComparison` run over disposable temporary copies.
+The suite covers pure helpers (`percentile`, `summarizeNumeric`, `validateTrialRecord`, `summarizeTrialCohort`, `compareCohorts`, `sanitizeComparisonReport`), strict refusal of invalid or mixed trial records, exclusion of incomplete or unverified trials from `timeToVerifiedFixMs` while preserving them in denominators, comparability guards against disjoint/unmatched/incompatible task distributions and verified-fix task-mix skew, blank `--mode template` output, `--mode validate-trials` success/failure and privacy-redaction paths, explicit `unavailable` handling for missing external scanners, and a real end-to-end `runLocalComparison` run over disposable temporary copies.

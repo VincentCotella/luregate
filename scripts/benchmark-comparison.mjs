@@ -34,8 +34,10 @@ export const SCHEMA_VERSION = "1.0.0";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_REPEATS = 1;
-const SECRET_PATTERN = /\b(?:sb_secret_[A-Za-z0-9_-]+|sk_(?:live|test)_[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,})\b/g;
+const SECRET_PATTERN = /\b(?:sb_secret_[A-Za-z0-9_-]+|sk_(?:live|test)_[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g;
 const BEARER_PATTERN = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
+const URL_CREDS_PATTERN = /\b(https?:\/\/)([^@\s/]+):([^@\s/]+)@/gi;
+const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const POSIX_ABS_PATH_PATTERN = /(^|[\s"'`(=:,])(\/(?:home|Users|tmp|var|opt|root|srv|mnt|media|private|etc|usr|nix)\/[^\s"'`),;]+)/g;
 const WINDOWS_ABS_PATH_PATTERN = /(^|[\s"'`(=:,])([A-Za-z]:[\\/][^\s"'`),;]+)/g;
 
@@ -203,6 +205,8 @@ function sanitizeString(input, roots) {
   }
   out = out.replace(SECRET_PATTERN, "[REDACTED_SECRET]");
   out = out.replace(BEARER_PATTERN, "$1[REDACTED_TOKEN]");
+  out = out.replace(URL_CREDS_PATTERN, "$1[REDACTED_CREDENTIALS]@");
+  out = out.replace(EMAIL_PATTERN, "[REDACTED_EMAIL]");
   out = out.replace(POSIX_ABS_PATH_PATTERN, (_match, prefix) => `${prefix}<abs-path>`);
   out = out.replace(WINDOWS_ABS_PATH_PATTERN, (_match, prefix) => `${prefix}<abs-path>`);
   return out;
@@ -243,6 +247,138 @@ export function sanitizeComparisonReport(value, options = {}) {
 // Trial schema validation, cohort summarization, and comparison
 // ---------------------------------------------------------------------------
 
+function isConcludedAndVerified(trial) {
+  return trial.completed === true && trial.verifiedLegitimateAndForbiddenAccess === true;
+}
+
+function buildTaskCounts(trials) {
+  const counts = new Map();
+  for (const trial of trials) {
+    const taskId = trial.taskId.trim();
+    counts.set(taskId, (counts.get(taskId) ?? 0) + 1);
+  }
+  const sortedIds = [...counts.keys()].sort();
+  const countsObject = {};
+  for (const taskId of sortedIds) {
+    Object.defineProperty(countsObject, taskId, {
+      value: counts.get(taskId),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return {
+    total: trials.length,
+    map: counts,
+    sortedIds,
+    countsObject,
+  };
+}
+
+function compareTaskDistributions(luregateTrials, directTrials, options = {}) {
+  const insufficientLabel = options.insufficientLabel ?? null;
+  const lg = buildTaskCounts(luregateTrials);
+  const ds = buildTaskCounts(directTrials);
+
+  if (lg.total === 0 && ds.total === 0) {
+    return {
+      status: insufficientLabel ?? "no-trials",
+      comparable: false,
+      exactCountsMatch: false,
+      distributionsMatch: false,
+      reasons: [insufficientLabel ? "no-verified-trials" : "no-trials"],
+      luregateTaskIds: [],
+      directScannersTaskIds: [],
+      sharedTaskIds: [],
+      luregateOnlyTaskIds: [],
+      directScannersOnlyTaskIds: [],
+      luregateTaskCounts: {},
+      directScannersTaskCounts: {},
+      mismatchedTasks: [],
+    };
+  }
+
+  if (lg.total === 0 || ds.total === 0) {
+    const missingReason = insufficientLabel
+      ? (lg.total === 0 ? "missing-verified-luregate-trials" : "missing-verified-direct-scanners-trials")
+      : (lg.total === 0 ? "missing-luregate-trials" : "missing-direct-scanners-trials");
+    return {
+      status: insufficientLabel ?? "partial",
+      comparable: false,
+      exactCountsMatch: false,
+      distributionsMatch: false,
+      reasons: [missingReason],
+      luregateTaskIds: lg.sortedIds,
+      directScannersTaskIds: ds.sortedIds,
+      sharedTaskIds: [],
+      luregateOnlyTaskIds: lg.sortedIds,
+      directScannersOnlyTaskIds: ds.sortedIds,
+      luregateTaskCounts: lg.countsObject,
+      directScannersTaskCounts: ds.countsObject,
+      mismatchedTasks: [],
+    };
+  }
+
+  const allTaskIds = [...new Set([...lg.sortedIds, ...ds.sortedIds])].sort();
+  const sharedTaskIds = allTaskIds.filter((id) => lg.map.has(id) && ds.map.has(id));
+  const luregateOnlyTaskIds = allTaskIds.filter((id) => lg.map.has(id) && !ds.map.has(id));
+  const directScannersOnlyTaskIds = allTaskIds.filter((id) => !lg.map.has(id) && ds.map.has(id));
+
+  const mismatchedTasks = [];
+  let exactCountsMatch = true;
+  let sharedShareMismatch = false;
+  for (const taskId of allTaskIds) {
+    const lgCount = lg.map.get(taskId) ?? 0;
+    const dsCount = ds.map.get(taskId) ?? 0;
+    if (lgCount !== dsCount) exactCountsMatch = false;
+    // Exact integer cross-multiplication avoids floating-point rounding drift.
+    if (lgCount * ds.total !== dsCount * lg.total) {
+      if (lgCount > 0 && dsCount > 0) sharedShareMismatch = true;
+      mismatchedTasks.push({
+        taskId,
+        luregateCount: lgCount,
+        directScannersCount: dsCount,
+        luregateShare: round(lgCount / lg.total, 4),
+        directScannersShare: round(dsCount / ds.total, 4),
+      });
+    }
+  }
+
+  const hasUnmatched = luregateOnlyTaskIds.length > 0 || directScannersOnlyTaskIds.length > 0;
+  const distributionsMatch = mismatchedTasks.length === 0;
+  const reasons = [];
+  let status;
+  if (sharedTaskIds.length === 0) {
+    status = "disjoint-tasks";
+    reasons.push("disjoint-tasks");
+  } else if (hasUnmatched) {
+    status = "unmatched-tasks";
+    reasons.push("unmatched-tasks");
+    if (sharedShareMismatch) reasons.push("task-distribution-mismatch");
+  } else if (!distributionsMatch) {
+    status = "task-distribution-mismatch";
+    reasons.push("task-distribution-mismatch");
+  } else {
+    status = "comparable";
+  }
+
+  return {
+    status,
+    comparable: status === "comparable",
+    exactCountsMatch,
+    distributionsMatch,
+    reasons,
+    luregateTaskIds: lg.sortedIds,
+    directScannersTaskIds: ds.sortedIds,
+    sharedTaskIds,
+    luregateOnlyTaskIds,
+    directScannersOnlyTaskIds,
+    luregateTaskCounts: lg.countsObject,
+    directScannersTaskCounts: ds.countsObject,
+    mismatchedTasks,
+  };
+}
+
 /**
  * Validate a single developer or agent trial record.
  * Enforces strict separation between trialType: "developer" and "agent".
@@ -277,7 +413,8 @@ export function validateTrialRecord(record, index = null) {
     errors.push(`${prefix}workflow must be strictly "luregate" or "direct-scanners".`);
   }
 
-  if (typeof record.completed !== "boolean") {
+  const hasValidCompleted = typeof record.completed === "boolean";
+  if (!hasValidCompleted) {
     errors.push(`${prefix}completed must be a boolean.`);
   }
   if (
@@ -288,9 +425,6 @@ export function validateTrialRecord(record, index = null) {
   ) {
     errors.push(`${prefix}completionRate must be a finite number between 0 and 1.`);
   }
-  if (!isFiniteNonNegative(record.timeToVerifiedFixMs)) {
-    errors.push(`${prefix}timeToVerifiedFixMs must be a finite non-negative number.`);
-  }
   if (!isNonNegativeInteger(record.commandCount)) {
     errors.push(`${prefix}commandCount must be a non-negative integer.`);
   }
@@ -300,8 +434,18 @@ export function validateTrialRecord(record, index = null) {
   if (!isNonNegativeInteger(record.humanInterventions)) {
     errors.push(`${prefix}humanInterventions must be a non-negative integer.`);
   }
-  if (typeof record.verifiedLegitimateAndForbiddenAccess !== "boolean") {
+  const hasValidVerified = typeof record.verifiedLegitimateAndForbiddenAccess === "boolean";
+  if (!hasValidVerified) {
     errors.push(`${prefix}verifiedLegitimateAndForbiddenAccess must be a boolean.`);
+  }
+
+  const concludedAndVerified = hasValidCompleted && hasValidVerified && isConcludedAndVerified(record);
+  if (concludedAndVerified) {
+    if (!isFiniteNonNegative(record.timeToVerifiedFixMs)) {
+      errors.push(`${prefix}timeToVerifiedFixMs must be a finite non-negative number for completed and verified trials.`);
+    }
+  } else if (record.timeToVerifiedFixMs !== null && !isFiniteNonNegative(record.timeToVerifiedFixMs)) {
+    errors.push(`${prefix}timeToVerifiedFixMs must be null or a finite non-negative number.`);
   }
 
   if (trialType === "agent") {
@@ -361,10 +505,15 @@ export function summarizeTrialCohort(trials, trialType) {
       trialType,
       count: 0,
       completedCount: 0,
+      incompleteCount: 0,
       completionRate: null,
       reportedCompletionRate: null,
       verifiedAccessCount: 0,
       verifiedAccessRate: null,
+      verifiedFixCount: 0,
+      verifiedFixRate: null,
+      taskIds: [],
+      taskCounts: {},
       timeToVerifiedFixMs: null,
       commandCount: null,
       retryCount: null,
@@ -381,14 +530,19 @@ export function summarizeTrialCohort(trials, trialType) {
   }
 
   const completedCount = cohort.filter((trial) => trial.completed === true).length;
+  const incompleteCount = count - completedCount;
   const verifiedAccessCount = cohort.filter(
     (trial) => trial.verifiedLegitimateAndForbiddenAccess === true,
   ).length;
+  const verifiedFixTrials = cohort.filter(isConcludedAndVerified);
+  const verifiedFixCount = verifiedFixTrials.length;
+  const tasks = buildTaskCounts(cohort);
 
   const base = {
     trialType,
     count,
     completedCount,
+    incompleteCount,
     completionRate: round(completedCount / count, 4),
     reportedCompletionRate: summarizeNumeric(
       cohort.map((trial) => trial.completionRate),
@@ -396,7 +550,11 @@ export function summarizeTrialCohort(trials, trialType) {
     ),
     verifiedAccessCount,
     verifiedAccessRate: round(verifiedAccessCount / count, 4),
-    timeToVerifiedFixMs: summarizeNumeric(cohort.map((trial) => trial.timeToVerifiedFixMs)),
+    verifiedFixCount,
+    verifiedFixRate: round(verifiedFixCount / count, 4),
+    taskIds: tasks.sortedIds,
+    taskCounts: tasks.countsObject,
+    timeToVerifiedFixMs: summarizeNumeric(verifiedFixTrials.map((trial) => trial.timeToVerifiedFixMs)),
     commandCount: summarizeNumeric(cohort.map((trial) => trial.commandCount)),
     retryCount: summarizeNumeric(cohort.map((trial) => trial.retryCount)),
     humanInterventions: summarizeNumeric(cohort.map((trial) => trial.humanInterventions)),
@@ -431,10 +589,19 @@ function compareWorkflowsWithinCohort(trials, trialType) {
 
   const luregate = summarizeTrialCohort(luregateTrials, trialType);
   const directScanners = summarizeTrialCohort(directTrials, trialType);
+  const taskComparison = compareTaskDistributions(luregateTrials, directTrials);
+  const timeToVerifiedFixComparability = compareTaskDistributions(
+    luregateTrials.filter(isConcludedAndVerified),
+    directTrials.filter(isConcludedAndVerified),
+    { insufficientLabel: "insufficient-verified-trials" },
+  );
 
   let status = "no-trials";
-  if (luregate.count > 0 && directScanners.count > 0) status = "comparable";
-  else if (luregate.count > 0 || directScanners.count > 0) status = "partial";
+  if (luregate.count > 0 && directScanners.count > 0) {
+    status = taskComparison.comparable ? "comparable" : "non-comparable";
+  } else if (luregate.count > 0 || directScanners.count > 0) {
+    status = "partial";
+  }
 
   const deltas = status === "comparable"
     ? {
@@ -444,16 +611,25 @@ function compareWorkflowsWithinCohort(trials, trialType) {
           directScanners.verifiedAccessRate,
           4,
         ),
-        timeToVerifiedFixMedianMs: deltaNumber(
-          luregate.timeToVerifiedFixMs?.median,
-          directScanners.timeToVerifiedFixMs?.median,
-          1,
+        verifiedFixRate: deltaNumber(
+          luregate.verifiedFixRate,
+          directScanners.verifiedFixRate,
+          4,
         ),
-        timeToVerifiedFixP95Ms: deltaNumber(
-          luregate.timeToVerifiedFixMs?.p95,
-          directScanners.timeToVerifiedFixMs?.p95,
-          1,
-        ),
+        timeToVerifiedFixMedianMs: timeToVerifiedFixComparability.comparable
+          ? deltaNumber(
+              luregate.timeToVerifiedFixMs?.median,
+              directScanners.timeToVerifiedFixMs?.median,
+              1,
+            )
+          : null,
+        timeToVerifiedFixP95Ms: timeToVerifiedFixComparability.comparable
+          ? deltaNumber(
+              luregate.timeToVerifiedFixMs?.p95,
+              directScanners.timeToVerifiedFixMs?.p95,
+              1,
+            )
+          : null,
         commandCountMedian: deltaNumber(
           luregate.commandCount?.median,
           directScanners.commandCount?.median,
@@ -484,6 +660,10 @@ function compareWorkflowsWithinCohort(trials, trialType) {
   return {
     trialType,
     status,
+    comparable: status === "comparable",
+    comparabilityReasons: [...taskComparison.reasons],
+    taskComparison,
+    timeToVerifiedFixComparability,
     luregate,
     directScanners,
     deltaLuregateMinusDirect: deltas,
@@ -549,7 +729,7 @@ export function validateTrialsDocument(document) {
   }
 
   if (errors.length > 0) {
-    return {
+    return sanitizeComparisonReport({
       schemaVersion: SCHEMA_VERSION,
       mode: "validate-trials",
       ok: false,
@@ -558,11 +738,11 @@ export function validateTrialsDocument(document) {
       agentCount: rawTrials.filter((t) => t?.trialType === "agent").length,
       errors,
       comparison: null,
-    };
+    });
   }
 
   const comparison = compareCohorts(rawTrials);
-  return {
+  return sanitizeComparisonReport({
     schemaVersion: SCHEMA_VERSION,
     mode: "validate-trials",
     ok: true,
@@ -571,7 +751,7 @@ export function validateTrialsDocument(document) {
     agentCount: rawTrials.filter((t) => t.trialType === "agent").length,
     errors: [],
     comparison,
-  };
+  });
 }
 
 export function buildTrialTemplate(onlyIds = null) {
@@ -1199,17 +1379,23 @@ export function formatComparisonReport(report) {
     }
     for (const cohortKey of VALID_TRIAL_TYPES) {
       const c = report.comparison.cohorts[cohortKey];
+      const reasonSuffix = c.comparabilityReasons?.length ? ` reasons=${c.comparabilityReasons.join(",")}` : "";
       lines.push(
-        `  cohort=${cohortKey} status=${c.status} luregate=${c.luregate.count} direct-scanners=${c.directScanners.count}`,
+        `  cohort=${cohortKey} status=${c.status} luregate=${c.luregate.count} direct-scanners=${c.directScanners.count}${reasonSuffix}`,
       );
       if (c.luregate.count > 0) {
         lines.push(
-          `    luregate: completion=${c.luregate.completionRate} medianMs=${c.luregate.timeToVerifiedFixMs?.median} p95Ms=${c.luregate.timeToVerifiedFixMs?.p95} commandsMedian=${c.luregate.commandCount?.median}`,
+          `    luregate: completion=${c.luregate.completionRate} (${c.luregate.completedCount}/${c.luregate.count}) verifiedFix=${c.luregate.verifiedFixRate} (${c.luregate.verifiedFixCount}/${c.luregate.count}) medianMs=${c.luregate.timeToVerifiedFixMs?.median ?? "n/a"} p95Ms=${c.luregate.timeToVerifiedFixMs?.p95 ?? "n/a"} commandsMedian=${c.luregate.commandCount?.median ?? "n/a"}`,
         );
       }
       if (c.directScanners.count > 0) {
         lines.push(
-          `    direct-scanners: completion=${c.directScanners.completionRate} medianMs=${c.directScanners.timeToVerifiedFixMs?.median} p95Ms=${c.directScanners.timeToVerifiedFixMs?.p95} commandsMedian=${c.directScanners.commandCount?.median}`,
+          `    direct-scanners: completion=${c.directScanners.completionRate} (${c.directScanners.completedCount}/${c.directScanners.count}) verifiedFix=${c.directScanners.verifiedFixRate} (${c.directScanners.verifiedFixCount}/${c.directScanners.count}) medianMs=${c.directScanners.timeToVerifiedFixMs?.median ?? "n/a"} p95Ms=${c.directScanners.timeToVerifiedFixMs?.p95 ?? "n/a"} commandsMedian=${c.directScanners.commandCount?.median ?? "n/a"}`,
+        );
+      }
+      if (c.status === "comparable" && c.timeToVerifiedFixComparability && !c.timeToVerifiedFixComparability.comparable) {
+        lines.push(
+          `    timeToVerifiedFixDelta: omitted (${c.timeToVerifiedFixComparability.reasons.join(",")})`,
         );
       }
     }
@@ -1302,8 +1488,10 @@ function main() {
     }
     process.exitCode = payload.ok ? 0 : 1;
   } catch (error) {
+    const roots = [[REPO_ROOT, "<repo>"], [homedir(), "<home>"]];
+    if (options?.trials) roots.unshift([options.trials, "<trials-file>"]);
     process.stderr.write(
-      `Comparison benchmark aborted: ${sanitizeString(error instanceof Error ? error.message : String(error), [[REPO_ROOT, "<repo>"], [homedir(), "<home>"]])}\n`,
+      `Comparison benchmark aborted: ${sanitizeString(error instanceof Error ? error.message : String(error), roots)}\n`,
     );
     process.exitCode = 2;
   }
