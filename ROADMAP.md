@@ -15,25 +15,25 @@ The [onboarding benchmark](docs/onboarding-benchmark.md) covers five small fixtu
 - [x] Publish a [worked invoice example](docs/invoice-evidence.md) that runs generated database assertions locally and compares them with static findings. Cover unintended access, denial of legitimate reads and the corrected policy.
 - [x] Offer an optional [local web UI](README.md#open-the-local-web-ui) for reviewing offline findings, copying fix prompts, inspecting coverage and rerunning Gate after a change.
 
-### Test adoption before expanding scope
+### Validate on real repositories without external participants
 
-Use the [observer guide](docs/field-pilot.md) and a private copy of the [session sheet](docs/field-pilot-session.md) for each trial. The [local summary script](scripts/field-pilot-summary.mjs) aggregates consented first-run observations, abandonments and seven-day follow-ups. Optional maintainer reviews count sessions separately from individual findings, classifications and deployment decisions. Only synthetic tests have been run. The public target remains unverified until all five initial sessions can be reported.
+Validate Gate end-to-end using public open-source repositories, cold-start coding agents and a clean VM with real tools—without depending on recruiting external developers. The [observer guide](docs/field-pilot.md), [session sheet](docs/field-pilot-session.md) and [local summary script](scripts/field-pilot-summary.mjs) remain available as an optional protocol if external human trials are ever conducted. Only synthetic tests have been run so far; real-repository evidence remains pending.
 
-- [ ] Observe at least five first-time users on their own projects with permission. Record time from opening the README to the first correctly interpreted result, including setup and failed attempts. Target four out of five within five minutes without coaching.
-- [ ] Ask maintainers to review findings and identify previously unknown issues. Record confirmed issues, false alarms, unresolved results and whether they would block deployment. Measure missed findings separately on labeled examples.
-- [ ] Compare time to a verified fix with and without Gate, including agent-assisted workflows. Recheck both legitimate and forbidden access after each fix.
-- [ ] Follow up after seven days. Report how many users ran Gate again, kept it in CI, removed it or did not respond, and why. Publish anonymized results with consent.
-- [ ] Use the results to prioritize the next fixes. Document whether to expand integrations or repeat the pilot, including the reasons for that decision.
+- [ ] Run Gate on at least five real public repositories (covering Next.js with Supabase, FastAPI with PostgreSQL, Go, infrastructure-only and mixed workspaces) in a clean VM. Record setup steps, cold and warm timings, errors and time to the first correctly interpreted result.
+- [ ] Triage findings from those real repositories. Record confirmed issues, false positives, inconclusive results and skipped checks, and measure missed findings separately on labeled or upstream-advisory cases.
+- [ ] Run cold-start coding-agent trials (fresh sessions given only the target repository and `README.md`, with no coaching) to complete discovery, setup, check, fix and recheck. Recheck both legitimate and forbidden access after each fix, recording commands, retries and elapsed time.
+- [ ] Exercise real external tooling on a clean VM with internet access: pinned scanner binaries (including Betterleaks git history and built-in rules, Trivy DB updates), real proxy binaries (`nginx`, `traefik`, `caddy`), container network partitions, deployment kits and native Edge checks.
+- [ ] Publish sanitized results with pinned repository commits, environment details, failures and limits. Use the results to prioritize the next fixes, clearly labeling evidence as self-run VM/agent validation rather than external user adoption.
 
 ### Delivery sequence
 
-Complete the evidence and adoption work alongside milestones 0 and 1 before broadening integrations. Keep existing Decoy deployments supported. Defer catalog growth while validating the reliability of a small representative set. The milestone numbers below remain stable for existing links.
+Complete the evidence and real-repository validation alongside milestones 0 and 1 before broadening integrations. Keep existing Decoy deployments supported. Defer catalog growth while validating the reliability of a small representative set. The milestone numbers below remain stable for existing links.
 
 | Milestone | Exit test |
 | --- | --- |
 | 0 · Reliable results | Missing or invalid results never count as successful checks |
 | 1 · First minute | Installed CLI completes a useful offline check in under 60 seconds on reference repositories |
-| 1b · Field validation | Publish the pilot results, including unsuccessful attempts and the seven-day follow-up |
+| 1b · Real-repo validation | Publish sanitized results from real public repositories, cold-start agent runs and VM tooling checks |
 | 2 · Adapter contracts | A new built-in check requires no orchestration changes |
 | 3 · Portable CI | GitHub, GitLab and Bitbucket produce equivalent findings and verdicts on the same fixtures |
 | 4 · Runtime operations | Single-host and shared-state deployments pass isolation, concurrency and recovery tests |
@@ -52,8 +52,8 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 ## Practical benchmarks
 
 - [x] **Milestone 1** — Extend the [offline onboarding benchmark](docs/practical-benchmark.md) to measure repeat checks and staged-file hook latency across repository sizes. Report cold and warm runs separately and verify the expected verdict before counting a run as successful.
-- [ ] **Milestone 2** — Compare the same fix-and-recheck tasks with Luregate and with the same scanners run directly. Measure completion rate, time to a verified fix, commands, retries and human interventions. Report developer and agent trials separately, recording agent model, prompt and token use.
-  - The [comparison harness](scripts/benchmark-comparison.mjs) separates time spent on attempts from time to a verified fix and checks the task mix before reporting differences. The [protocol](docs/comparison-benchmark.md) still needs real developer and agent trials and live runs against installed scanners.
+- [ ] **Milestone 2** — Compare the same fix-and-recheck tasks with Luregate and with the same scanners run directly using reproducible scripted runs and fresh coding-agent sessions (external human developer trials are optional). Measure completion rate, time to a verified fix, commands, retries and interventions, recording agent model, prompt and token use.
+  - The [comparison harness](scripts/benchmark-comparison.mjs) separates time spent on attempts from time to a verified fix and checks the task mix before reporting differences. The [protocol](docs/comparison-benchmark.md) still needs cold-start agent trials and live runs against installed scanners.
 - [x] **Milestone 2** — Use [labeled clean and seeded fixtures](docs/accuracy.md) to publish false positives, missed findings and duplicate reports per native check. Report incomplete runs separately.
 - [ ] **Milestone 5** — Publish scripts, sanitized raw results, environment, versions, sample counts, median and p95 timings. Compare releases against a pinned baseline and flag regressions against published budgets.
   - [`scripts/benchmark-agent-matrix.mjs`](scripts/benchmark-agent-matrix.mjs) provides sanitized JSON results, environment/version metadata, median/p95 stats and baseline/budget comparison; published CI baselines remain pending.
@@ -91,7 +91,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 ## 3 · Ship portable CI
 
 - [ ] Publish signed core, full and Decoy OCI images with SBOMs and immutable references.
-  - Multi-variant Dockerfiles and fail-closed tests live in [`kits/oci/`](kits/oci/), with release workflow [`.github/workflows/luregate-release-images.yml`](.github/workflows/luregate-release-images.yml) and [`docs/oci-images.md`](docs/oci-images.md). Replacing the six external action SHA placeholders, live image builds, SBOM generation (`syft`), Cosign keyless signing and registry pushes remain pending.
+  - Multi-variant Dockerfiles and fail-closed tests live in [`kits/oci/`](kits/oci/), with release workflow [`.github/workflows/luregate-release-images.yml`](.github/workflows/luregate-release-images.yml) (external actions pinned to verified commit SHAs) and [`docs/oci-images.md`](docs/oci-images.md). Live image builds, SBOM generation (`syft`), Cosign keyless signing and registry pushes remain pending.
 - [x] Ship reusable GitHub Actions, GitLab CI and Bitbucket examples.
   - Added [`kits/bitbucket-pipelines/`](kits/bitbucket-pipelines/) matching the pinned Node.js digest, `@luregate/cli` `0.1.0` verification, and single-execution SARIF/Markdown export contract. All four distributed CI kits are now generated and drift-checked by `scripts/generate-workflows.mjs` (`npm run check:workflows`). Bitbucket Cloud execution has only been validated statically/structurally.
 - [ ] Validate SARIF upload, GitLab security ingestion and DefectDojo reimport with stable fingerprints.

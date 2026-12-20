@@ -1,6 +1,6 @@
 # Gate field pilot
 
-Can a first-time user explain what Gate checked on their own project within five minutes of opening the README? The [milestone 1b target](../ROADMAP.md#test-adoption-before-expanding-scope) is **at least four of the first five participants without observer help**. Start with independent developers and small teams using Next.js and Supabase. This is an observer guide. No results have been collected here.
+Can a first-time user explain what Gate checked on their own project within five minutes of opening the README? This is an **optional** observer guide for external human trials; the primary [milestone 1b validation](../ROADMAP.md#validate-on-real-repositories-without-external-participants) runs on real public repositories, cold-start coding agents and a clean VM without external participants. If external sessions are run, aim for at least four of the first five participants without observer help, starting with independent developers and small teams using Next.js and Supabase. No results have been collected here.
 
 ## Before opening the README
 
