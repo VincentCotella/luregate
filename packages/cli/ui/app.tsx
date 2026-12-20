@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX,
+  ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, CircleDashed, CircleX,
   Clock3, Copy, Database, Download, FileCode2, FileKey2, FolderGit2, GitCompareArrows, Globe,
-  LayoutDashboard, ListFilter, LoaderCircle, Monitor, Play, ScanLine, Search, Settings2,
+  Info, LayoutDashboard, LoaderCircle, Play, ScanLine, Search, Settings2,
   ShieldAlert, ShieldCheck, ShieldX, TriangleAlert, X, type LucideIcon,
 } from "lucide-react";
-import type { CheckCoverage, CheckEvidenceKind, CheckReport, Finding, FindingStatus } from "@luregate/core";
+import type { CheckCoverage, CheckEvidenceKind, CheckReport, Finding, FindingCategory, FindingStatus } from "@luregate/core";
 import {
   compareReports, isSameProject, recordValidReport,
   type ComparisonHistory, type CoverageComparisonEntry, type FailureComparisonItem, type ReportComparison,
@@ -16,18 +16,22 @@ import "./app.css";
 
 const pages = { Overview: LayoutDashboard, Findings: TriangleAlert, Coverage: ScanLine };
 type Page = keyof typeof pages;
+
 const statuses = {
   fail: ["Failed", CircleX, "failed"],
   pass: ["Passed", CircleCheck, "passed"],
   incomplete: ["Incomplete", CircleAlert, "incomplete"],
   skipped: ["Skipped", CircleDashed, "skipped"],
 } as const;
+
 const order: FindingStatus[] = ["fail", "incomplete", "skipped", "pass"];
+
 const verdicts = {
   fail: ["Delivery blocked", ShieldX],
   pass: ["Local checks passed", ShieldCheck],
   incomplete: ["Check incomplete", ShieldAlert],
 } as const;
+
 const methods: Record<CheckEvidenceKind, [string, LucideIcon]> = {
   "static-sql": ["Static SQL analysis", FileCode2],
   "live-database": ["Live database tests", Database],
@@ -36,10 +40,38 @@ const methods: Record<CheckEvidenceKind, [string, LucideIcon]> = {
   "external-scanner": ["External scanner", ScanLine],
   configuration: ["Configuration", Settings2],
 };
-const coverageLabels = {
-  ran: "Ran", "not-run": "Not run", "needs-configuration": "Needs setup",
-  skipped: "Skipped", incomplete: "Incomplete",
+
+const categoryLabels: Record<FindingCategory, string> = {
+  rls: "RLS",
+  secrets: "Secrets",
+  "api-auth": "API auth",
+  scanner: "Scanner",
+  config: "Config",
 };
+
+const coverageLabels = {
+  ran: "Ran",
+  "not-run": "Not run",
+  "needs-configuration": "Needs setup",
+  skipped: "Skipped",
+  incomplete: "Incomplete",
+};
+
+const coverageChangeLabels = {
+  unchanged: "Unchanged",
+  reduced: "Reduced",
+  expanded: "Expanded",
+  changed: "Changed",
+  removed: "Removed",
+  added: "Added",
+} as const;
+
+const verdictLabels = {
+  fail: "Failed",
+  pass: "Passed",
+  incomplete: "Incomplete",
+} as const;
+
 // Remove the token from the address bar once this tab can reload without it.
 function sessionToken() {
   const fragment = location.hash.slice(1);
@@ -54,79 +86,32 @@ function sessionToken() {
 }
 const token = sessionToken();
 const timeFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" });
-
-function Verdict({ report }: { report: CheckReport }) {
-  const { overallStatus, summary } = report;
-  const [title, Icon] = verdicts[overallStatus];
-  const description = {
-    fail: `${summary.failed} ${summary.failed === 1 ? "check" : "checks"} failed. Review the findings before deploying.`,
-    pass: "Review coverage to see which checks ran and what remains untested.",
-    incomplete: "Gate needs more information to complete the local checks.",
-  };
-  return <section aria-live="polite" className={`verdict glass ${overallStatus}`}>
-    <GateArt status={overallStatus} />
-    <div className="verdict-text">
-      <div className="eyebrow"><Icon size={17} /> Gate verdict</div>
-      <h2>{title}</h2>
-      <p>{description[overallStatus]}</p>
-      <div className="stats">
-        {(["pass", "fail", "incomplete", "skipped"] as const).map(status => {
-          const [name, Mark, key] = statuses[status];
-          return <div key={status} className={status}>
-            <span><Mark size={15} />{name}</span><strong>{summary[key]}</strong>
-          </div>;
-        })}
-      </div>
-    </div>
-  </section>;
-}
-
-function Coverage({ report, overview }: { report: CheckReport; overview: boolean }) {
-  const entries = report.coverage ?? [];
-  function row({ kind, tool, status, detail }: CheckCoverage, i: number) {
-    const [label, Icon] = methods[kind];
-    return <li key={i}>
-      <div className="method"><Icon size={17} />{tool ?? label}
-        <span className={`method-status ${status}`}>{coverageLabels[status]}</span>
-      </div>
-      {!overview && detail && <p>{detail}</p>}
-    </li>;
-  }
-  return <>
-    <ul className="methods">{(overview ? entries.slice(0, 5) : entries).map(row)}</ul>
-    {!entries.length && <p className="empty">Coverage unavailable.</p>}
-    {!overview && <div className="limits"><h3>Coverage limits</h3>
-      <ul>{report.coverageLimits.map((text, i) => <li key={i}>{text}</li>)}</ul>
-    </div>}
-  </>;
-}
-
-function source(f: Finding) {
-  return f.file ? f.file + (f.line ? `:${f.line}` : "") : f.sourceTool ?? (f.evidenceKind && methods[f.evidenceKind][0]);
-}
-
-function Badge({ finding }: { finding: Finding }) {
-  return <span className={`badge ${finding.status}`}>
-    {finding.status === "fail" ? finding.severity : statuses[finding.status][0]}
-  </span>;
-}
-
-const coverageChangeLabels = {
-  unchanged: "Unchanged",
-  reduced: "Reduced",
-  expanded: "Expanded",
-  changed: "Changed",
-  removed: "Removed",
-  added: "Added",
-} as const;
 const shortTimeFormat = new Intl.DateTimeFormat("en", { timeStyle: "medium" });
-const verdictLabels = {
-  fail: "Failed",
-  pass: "Passed",
-  incomplete: "Incomplete",
-} as const;
 
 type ComparisonTab = "all" | "new" | "persistent" | "not-found" | "coverage";
+
+interface MeterSegment {
+  key: string;
+  value: number;
+  className: string;
+}
+
+/** CSP-safe segmented horizontal meter rendered with SVG attributes (no inline styles). */
+function Meter({ segments, label }: { segments: MeterSegment[]; label: string }) {
+  const total = segments.reduce((sum, s) => sum + s.value, 0);
+  if (total <= 0) return null;
+  let offset = 0;
+  return <div className="meter-wrap">
+    <svg className="meter" viewBox="0 0 100 4" preserveAspectRatio="none" role="img" aria-label={label}>
+      {segments.filter(s => s.value > 0).map(s => {
+        const width = (s.value / total) * 100;
+        const x = offset;
+        offset += width;
+        return <rect key={s.key} x={x} y={0} width={width} height={4} className={s.className} />;
+      })}
+    </svg>
+  </div>;
+}
 
 function isValidReport(data: unknown): data is CheckReport {
   if (!data || typeof data !== "object") return false;
@@ -160,36 +145,166 @@ function formatDuplicateNote(item: FailureComparisonItem) {
   return `Count ${item.previousCount} → ${item.currentCount}`;
 }
 
-function Details({ finding: f, close, previousRun }: { finding: Finding; close: () => void; previousRun?: boolean }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [result, setResult] = useState("");
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  async function copy() {
+function source(f: Finding) {
+  return f.file ? f.file + (f.line ? `:${f.line}` : "") : f.sourceTool ?? (f.evidenceKind && methods[f.evidenceKind][0]);
+}
+
+function Badge({ finding }: { finding: Finding }) {
+  return <span className={`badge ${finding.status}`}>
+    {finding.status === "fail" ? finding.severity : statuses[finding.status][0]}
+  </span>;
+}
+
+function CopyButton({ text, label, doneLabel = "Copied" }: { text: string; label: string; doneLabel?: string }) {
+  const [state, setState] = useState<"" | "ok" | "fail">("");
+  useEffect(() => {
+    if (!state) return;
+    const timer = setTimeout(() => setState(""), 2200);
+    return () => clearTimeout(timer);
+  }, [state]);
+  async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(f.assistantPrompt!);
-      setResult("Copied");
+      await navigator.clipboard.writeText(text);
+      setState("ok");
     } catch {
-      setResult("Select and copy the prompt below");
+      setState("fail");
     }
   }
+  return <button type="button" className="secondary compact" onClick={handleCopy}>
+    {state === "ok" ? <Check /> : <Copy />}
+    <span aria-live="polite">{state === "ok" ? doneLabel : state === "fail" ? "Select text manually" : label}</span>
+  </button>;
+}
+
+function Verdict({ report }: { report: CheckReport }) {
+  const { overallStatus, summary } = report;
+  const [title, Icon] = verdicts[overallStatus];
+  const description = {
+    fail: `${summary.failed} ${summary.failed === 1 ? "check" : "checks"} failed. Review the findings before deploying.`,
+    pass: "Review coverage to see which checks ran and what remains untested.",
+    incomplete: "Gate needs more information to complete the local checks.",
+  };
+  const meterLabel = `${summary.passed} passed, ${summary.failed} failed, ${summary.incomplete} incomplete, ${summary.skipped} skipped`;
+  return <section aria-live="polite" className={`verdict glass ${overallStatus}`}>
+    <GateArt status={overallStatus} />
+    <div className="verdict-text">
+      <div className="eyebrow"><Icon size={15} /> Gate verdict</div>
+      <h2>{title}</h2>
+      <p>{description[overallStatus]}</p>
+      <div className="stats">
+        {(["pass", "fail", "incomplete", "skipped"] as const).map(status => {
+          const [name, Mark, key] = statuses[status];
+          const value = summary[key];
+          return <div key={status} className={`${status}${value === 0 ? " is-zero" : ""}`}>
+            <span><Mark size={14} />{name}</span><strong>{value}</strong>
+          </div>;
+        })}
+      </div>
+      <Meter
+        label={meterLabel}
+        segments={[
+          { key: "pass", value: summary.passed, className: "meter-pass" },
+          { key: "fail", value: summary.failed, className: "meter-fail" },
+          { key: "incomplete", value: summary.incomplete, className: "meter-incomplete" },
+          { key: "skipped", value: summary.skipped, className: "meter-skipped" },
+        ]}
+      />
+    </div>
+  </section>;
+}
+
+function Coverage({ report, overview }: { report: CheckReport; overview: boolean }) {
+  const entries = report.coverage ?? [];
+  const visible = overview ? entries.slice(0, 5) : entries;
+  const ran = entries.filter(e => e.status === "ran").length;
+  const needs = entries.filter(e => e.status === "needs-configuration" || e.status === "incomplete").length;
+  const notRun = entries.filter(e => e.status === "not-run" || e.status === "skipped").length;
+
+  function row({ kind, tool, status, detail }: CheckCoverage, i: number) {
+    const [label, Icon] = methods[kind];
+    return <li key={i}>
+      <div className="method">
+        <Icon size={16} />
+        <span>{tool ?? label}</span>
+        <span className={`method-status ${status}`}>{coverageLabels[status]}</span>
+      </div>
+      {!overview && detail && <p>{detail}</p>}
+    </li>;
+  }
+
+  return <>
+    {!overview && entries.length > 0 && <div className="coverage-summary">
+      <div className="coverage-metrics">
+        <div className={`coverage-metric${ran === 0 ? " is-zero" : ""}`}>
+          <span>Ran</span><strong>{ran}</strong>
+        </div>
+        <div className={`coverage-metric needs${needs === 0 ? " is-zero" : ""}`}>
+          <span>Needs attention</span><strong className={needs === 0 ? "is-zero" : ""}>{needs}</strong>
+        </div>
+        <div className={`coverage-metric${notRun === 0 ? " is-zero" : ""}`}>
+          <span>Not run / skipped</span><strong>{notRun}</strong>
+        </div>
+      </div>
+      <div className="coverage-meter">
+        <Meter
+          label={`${ran} ran, ${needs} need attention, ${notRun} not run or skipped`}
+          segments={[
+            { key: "ran", value: ran, className: "meter-ran" },
+            { key: "needs", value: needs, className: "meter-setup" },
+            { key: "not-run", value: notRun, className: "meter-not-run" },
+          ]}
+        />
+      </div>
+    </div>}
+    <ul className="methods">{visible.map(row)}</ul>
+    {!entries.length && <p className="empty">Coverage unavailable.</p>}
+    {!overview && <div className="limits">
+      <div className="limits-header"><Info /><h3>Coverage limits</h3></div>
+      <ul>{report.coverageLimits.map((text, i) => <li key={i}>{text}</li>)}</ul>
+    </div>}
+  </>;
+}
+
+function Details({ finding: f, close, previousRun }: { finding: Finding; close: () => void; previousRun?: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const locationText = source(f);
   return <dialog ref={dialog} onClose={close} aria-labelledby="finding-title"
     onClick={event => { if (event.target === dialog.current) dialog.current.close(); }}>
     <article>
-      <header><Badge finding={f} /><code>{f.ruleId}</code>
-        {previousRun && <span className="pill neutral">Previous run</span>}
-        <button type="button" className="icon" aria-label="Close details" onClick={() => dialog.current?.close()}><X /></button>
+      <header>
+        <div className="detail-meta">
+          <Badge finding={f} />
+          <code>{f.ruleId}</code>
+          <span className="meta-cat">{categoryLabels[f.category]}</span>
+          {previousRun && <span className="badge neutral">Previous run</span>}
+        </div>
+        <button type="button" className="icon ghost" aria-label="Close details" onClick={() => dialog.current?.close()}>
+          <X />
+        </button>
       </header>
       <h2 id="finding-title">{f.title}</h2>
-      <code>{source(f)}</code>
-      <p>{f.summary}</p>
-      <h3>Evidence</h3>
-      <pre>{f.evidence}</pre>
-      {f.assistantPrompt && <>
-        <header><h3>Suggested fix</h3><button type="button" className="secondary" onClick={copy}>
-          {result === "Copied" ? <Check /> : <Copy />}<span aria-live="polite">{result || "Copy fix prompt"}</span>
-        </button></header>
-        <p>{f.assistantPrompt}</p>
-      </>}
+      {locationText && <div className="detail-location">
+        <code>{locationText}</code>
+        <CopyButton text={locationText} label="Copy path" />
+      </div>}
+      <p className="detail-summary">{f.summary}</p>
+      <div className="detail-section">
+        <header>
+          <h3>Evidence</h3>
+          {f.evidence && <CopyButton text={f.evidence} label="Copy" />}
+        </header>
+        <pre>{f.evidence}</pre>
+      </div>
+      {f.assistantPrompt && <div className="fix-card">
+        <div className="detail-section">
+          <header>
+            <h3>Suggested fix prompt</h3>
+            <CopyButton text={f.assistantPrompt} label="Copy fix prompt" />
+          </header>
+          <p>{f.assistantPrompt}</p>
+        </div>
+      </div>}
     </article>
   </dialog>;
 }
@@ -213,10 +328,11 @@ function ComparisonRow({
       : item.notFoundReason === "absence-of-signal"
         ? "not-found"
         : "caution";
-  return <button type="button" className="diff-row" onClick={() => onSelect(f, kind === "not-found")}>
+  const rowTone = kind === "new" ? "fail" : kind === "persistent" ? "incomplete" : "skipped";
+  return <button type="button" className={`diff-row ${rowTone}`} onClick={() => onSelect(f, kind === "not-found")}>
     <span className="finding-content">
       <span className="meta">
-        <span className={`pill ${chipTone}`}>{chipLabel}</span>
+        <span className={`badge ${chipTone}`}>{chipLabel}</span>
         <code>{f.ruleId}</code>
         {item.severityChanged
           ? <span className="diff-note">{item.severityChanged.from} → {item.severityChanged.to}</span>
@@ -249,13 +365,20 @@ function ComparisonCoverageRow({ entry }: { entry: CoverageComparisonEntry }) {
       <span className="diff-coverage-states">
         {formatCoverageStatus(entry.previousStatus)} → {formatCoverageStatus(entry.currentStatus)}
       </span>
-      <span className={`pill ${tone}`}>{coverageChangeLabels[entry.change]}</span>
+      <span className={`badge ${tone}`}>{coverageChangeLabels[entry.change]}</span>
     </div>
   </li>;
 }
 
-function Comparison({ comparison }: { comparison: ReportComparison }) {
-  const [expanded, setExpanded] = useState(false);
+function Comparison({
+  comparison,
+  expanded,
+  setExpanded,
+}: {
+  comparison: ReportComparison;
+  expanded: boolean;
+  setExpanded: (next: boolean) => void;
+}) {
   const [tab, setTab] = useState<ComparisonTab>("all");
   const [selected, setSelected] = useState<{ finding: Finding; previousRun: boolean }>();
 
@@ -295,12 +418,12 @@ function Comparison({ comparison }: { comparison: ReportComparison }) {
   return <section aria-label="Changes since previous run" className={`glass comparison${hasCoverageIssue ? " has-warning" : ""}`}>
     <div className="comparison-top">
       <div className="comparison-title">
-        <div className="eyebrow neutral"><GitCompareArrows size={15} /> Since previous run</div>
+        <div className="eyebrow neutral"><GitCompareArrows size={14} /> Since previous run</div>
         <div className="comparison-meta">
           <time dateTime={comparison.previousGeneratedAt}>{shortTimeFormat.format(new Date(comparison.previousGeneratedAt))}</time>
           <span aria-hidden="true">→</span>
           <time dateTime={comparison.currentGeneratedAt}>{shortTimeFormat.format(new Date(comparison.currentGeneratedAt))}</time>
-          <span className={`pill ${statusPill.tone}`}>{statusPill.label}</span>
+          <span className={`badge ${statusPill.tone}`}>{statusPill.label}</span>
         </div>
       </div>
       <div className="comparison-metrics" role="group" aria-label="Failure change summary">
@@ -322,17 +445,17 @@ function Comparison({ comparison }: { comparison: ReportComparison }) {
         className="secondary comparison-toggle"
         aria-expanded={expanded}
         aria-controls="comparison-details"
-        onClick={() => setExpanded(value => !value)}
+        onClick={() => setExpanded(!expanded)}
       >
         <span>{expanded ? "Hide details" : "View details"}</span>
-        <ChevronDown className={expanded ? "rotated" : ""} />
+        {expanded ? <ChevronUp /> : <ChevronDown />}
       </button>
     </div>
 
     <span className="sr-only" aria-live="polite">{liveAnnouncement}</span>
 
     {comparison.warnings.length > 0 && <ul className="comparison-warnings" role="status">
-      {comparison.warnings.map((warning, i) => <li key={i}><TriangleAlert size={15} /><span>{warning}</span></li>)}
+      {comparison.warnings.map((warning, i) => <li key={i}><TriangleAlert size={14} /><span>{warning}</span></li>)}
     </ul>}
 
     <p className="comparison-caveat">{comparison.caveat}</p>
@@ -340,14 +463,14 @@ function Comparison({ comparison }: { comparison: ReportComparison }) {
     {expanded && <div id="comparison-details" className="comparison-details">
       <div className="comparison-tabs" role="group" aria-label="Filter comparison details">
         {([
-          ["all", `All (${totalFailuresChanged})`],
-          ["new", `New (${comparison.newFailures.length})`],
-          ["persistent", `Persistent (${comparison.persistentFailures.length})`],
-          ["not-found", `Not found (${comparison.notFoundFailures.length})`],
-          ["coverage", `Coverage (${changedCoverageCount || comparison.coverageChanges.length})`],
-        ] as const).map(([key, label]) =>
+          ["all", "All", totalFailuresChanged],
+          ["new", "New", comparison.newFailures.length],
+          ["persistent", "Persistent", comparison.persistentFailures.length],
+          ["not-found", "Not found", comparison.notFoundFailures.length],
+          ["coverage", "Coverage", changedCoverageCount || comparison.coverageChanges.length],
+        ] as const).map(([key, label, qty]) =>
           <button key={key} type="button" className="tab-pill" aria-pressed={tab === key} onClick={() => setTab(key)}>
-            {label}
+            <span>{label}</span><span className="chip-count">{qty}</span>
           </button>
         )}
       </div>
@@ -386,37 +509,127 @@ function Comparison({ comparison }: { comparison: ReportComparison }) {
   </section>;
 }
 
-function Findings({ report, overview }: { report: CheckReport; overview: boolean }) {
+function Findings({
+  report,
+  overview,
+  onViewAll,
+}: {
+  report: CheckReport;
+  overview: boolean;
+  onViewAll?: () => void;
+}) {
   const [filter, setFilter] = useState("all");
-  const severities = [...new Set(report.findings.filter(f => f.status === "fail").map(f => f.severity))];
   const [search, setSearch] = useState("");
   const [selected, select] = useState<Finding>();
+  const searchInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (overview) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      searchInput.current?.focus();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [overview]);
+
+  const severities = [...new Set(report.findings.filter(f => f.status === "fail").map(f => f.severity))];
+  const chipOptions: Array<{ key: string; label: string; count: number }> = [
+    { key: "all", label: "All", count: report.findings.length },
+    ...severities.map(level => ({
+      key: level,
+      label: `${level[0]?.toUpperCase()}${level.slice(1)}`,
+      count: report.findings.filter(f => f.status === "fail" && f.severity === level).length,
+    })),
+    ...order
+      .map(status => ({
+        key: status,
+        label: statuses[status][0],
+        count: report.findings.filter(f => f.status === status).length,
+      }))
+      .filter(opt => opt.count > 0),
+  ];
+
+  const query = search.trim().toLowerCase();
   const matches = report.findings.filter(f => {
     if (overview) return f.status === "fail" || f.status === "incomplete";
     if (filter !== "all" && filter !== f.status && !(f.status === "fail" && f.severity === filter)) return false;
-    return [f.title, source(f), f.ruleId].join(" ").toLowerCase().includes(search.trim().toLowerCase());
+    if (!query) return true;
+    return [f.title, source(f), f.ruleId, categoryLabels[f.category]].join(" ").toLowerCase().includes(query);
   }).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+
+  const visible = overview ? matches.slice(0, 4) : matches;
+  const hasActiveFilter = filter !== "all" || query.length > 0;
+
   return <>
     {!overview && <div className="filters">
-      <label><Search /><input type="search" aria-label="Search findings" placeholder="Search title, file or rule" value={search}
-        onChange={event => setSearch(event.target.value)} /></label>
-      <label><ListFilter /><select value={filter} aria-label="Filter results" onChange={event => setFilter(event.target.value)}>
-        <option value="all">All results</option>
-        {severities.map(level => <option key={level} value={level}>{level[0]?.toUpperCase()}{level.slice(1)} failures</option>)}
-        {order.map(status => <option key={status} value={status}>{statuses[status][0]}</option>)}
-      </select></label>
+      <div className="filters-row">
+        <label className="search-wrap">
+          <Search />
+          <input
+            ref={searchInput}
+            type="search"
+            aria-label="Search findings"
+            placeholder="Search title, file, rule or category"
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+          />
+          {search
+            ? <button type="button" className="icon ghost" aria-label="Clear search" onClick={() => setSearch("")}><X /></button>
+            : <kbd className="kbd" aria-hidden="true">/</kbd>}
+        </label>
+        <span className="filter-summary" aria-live="polite">
+          {matches.length} of {report.findings.length}
+        </span>
+      </div>
+      <div className="filter-chips" role="group" aria-label="Filter findings by status or severity">
+        {chipOptions.map(opt =>
+          <button
+            key={opt.key}
+            type="button"
+            className="tab-pill"
+            aria-pressed={filter === opt.key}
+            onClick={() => setFilter(opt.key)}
+          >
+            <span>{opt.label}</span>
+            <span className="chip-count">{opt.count}</span>
+          </button>
+        )}
+      </div>
     </div>}
-    {(overview ? matches.slice(0, 4) : matches).map((f, index) =>
-      <button className="finding" key={index} onClick={() => select(f)}>
+
+    {visible.map((f, index) =>
+      <button type="button" className={`finding ${f.status}`} key={index} onClick={() => select(f)}>
         <span className="finding-content">
-          <span className="meta"><Badge finding={f}/><code>{f.ruleId}</code></span>
+          <span className="meta">
+            <Badge finding={f} />
+            <code>{f.ruleId}</code>
+            <span className="meta-cat">{categoryLabels[f.category]}</span>
+          </span>
           <strong>{f.title}</strong>
-          <code className="path" title={source(f)}>{source(f)}</code>
+          {source(f) && <code className="path" title={source(f)}>{source(f)}</code>}
         </span>
         <ChevronRight />
       </button>
     )}
-    {!matches.length && <p className="empty">{overview ? "No failed or incomplete checks." : "No results match these filters."}</p>}
+
+    {overview && matches.length > visible.length && onViewAll && <div className="panel-footer">
+      <span>Showing {visible.length} of {matches.length} active findings</span>
+      <button type="button" onClick={onViewAll}>View all <ArrowRight /></button>
+    </div>}
+
+    {!matches.length && <div className="empty empty-stack">
+      {overview ? <ShieldCheck /> : <Search />}
+      <p>{overview ? "No failed or incomplete checks." : "No results match these filters."}</p>
+      {!overview && hasActiveFilter && <button type="button" className="secondary compact" onClick={() => { setFilter("all"); setSearch(""); }}>
+        Clear filters
+      </button>}
+    </div>}
+
     {selected && <Details finding={selected} close={() => select(undefined)} />}
   </>;
 }
@@ -431,15 +644,23 @@ function download(report: CheckReport) {
 
 function App() {
   const [page, navigate] = useState<Page>("Overview");
-  const [runState, setRunState] = useState<{ history: ComparisonHistory; projectChanged: boolean }>({
+  const [runState, setRunState] = useState<{
+    history: ComparisonHistory;
+    projectChanged: boolean;
+    comparisonExpanded: boolean;
+  }>({
     history: {},
     projectChanged: false,
+    comparisonExpanded: false,
   });
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  const { history, projectChanged } = runState;
+  const { history, projectChanged, comparisonExpanded } = runState;
+  const setComparisonExpanded = (next: boolean) =>
+    setRunState(prev => (prev.comparisonExpanded === next ? prev : { ...prev, comparisonExpanded: next }));
   const report = history.current;
   const comparison = compareReports(history.previous, history.current);
+
   async function run() {
     setBusy(true);
     setError("");
@@ -449,10 +670,14 @@ function App() {
       if (!response.ok) throw new Error();
       const data: unknown = await response.json();
       if (!isValidReport(data)) throw new Error();
-      setRunState(prev => ({
-        history: recordValidReport(prev.history, data),
-        projectChanged: Boolean(prev.history.current && !isSameProject(prev.history.current, data)),
-      }));
+      setRunState(prev => {
+        const changed = Boolean(prev.history.current && !isSameProject(prev.history.current, data));
+        return {
+          history: recordValidReport(prev.history, data),
+          projectChanged: changed,
+          comparisonExpanded: changed ? false : prev.comparisonExpanded,
+        };
+      });
     } catch {
       setError(
         history.current
@@ -463,18 +688,25 @@ function App() {
       setBusy(false);
     }
   }
+
   useEffect(() => { void run(); }, []);
+
   const overview = page === "Overview";
-  const count = report && report.summary.failed + report.summary.incomplete;
+  const count = report ? report.summary.failed + report.summary.incomplete : 0;
+  const countTone = report?.summary.failed ? " has-fail" : report?.summary.incomplete ? " has-incomplete" : "";
+  const coverageEntries = report?.coverage ?? [];
+  const ranCount = coverageEntries.filter(c => c.status === "ran").length;
+  const activeFindingsCount = report ? report.findings.filter(f => f.status === "fail" || f.status === "incomplete").length : 0;
+
   return <>
     <header className="top">
       <div className="wrap">
         <div className="identity">
-          <div className="brand"><img src="/logo.svg" width="27" height="27" alt="" />Luregate</div>
+          <div className="brand"><img src="/logo.svg" width="25" height="25" alt="" />Luregate</div>
           {report && <div className="project" title={report.targetDir}><FolderGit2 /><span>{report.projectName}</span></div>}
         </div>
         <div className="toolbar">
-          <span className="local"><Monitor />Local only</span>
+          <span className="local"><span className="local-dot" aria-hidden="true" />Local only</span>
           <button type="button" className="secondary export" disabled={!report || busy} onClick={() => report && download(report)} aria-label="Export JSON report">
             <Download /><span>Export JSON</span>
           </button>
@@ -483,50 +715,74 @@ function App() {
           {(Object.keys(pages) as Page[]).map(name => {
             const Icon = pages[name];
             return <button type="button" key={name} onClick={() => navigate(name)} aria-current={page === name ? "page" : undefined}>
-              <Icon />{name}{name === "Findings" && !!count && <span className="count">{count}</span>}
+              <Icon />{name}{name === "Findings" && !!count && <span className={`count${countTone}`}>{count}</span>}
             </button>;
           })}
         </nav>
       </div>
     </header>
+
     <main className="wrap">
       <div className="heading">
         <div>
           <h1>{overview ? "Gate overview" : page}</h1>
-          {report && <p><Clock3 />Last run <time dateTime={report.generatedAt}>{timeFormat.format(new Date(report.generatedAt))}</time></p>}
+          {report && <div className="heading-meta">
+            <span><Clock3 />Last run <time dateTime={report.generatedAt}>{timeFormat.format(new Date(report.generatedAt))}</time></span>
+            {coverageEntries.length > 0 && <span className="ratio">{ranCount}/{coverageEntries.length} checks ran</span>}
+          </div>}
         </div>
         <button type="button" className="primary" onClick={run} disabled={busy}>
-          {busy ? <LoaderCircle className="spin"/> : <Play fill="currentColor" />} {busy ? "Running…" : "Run checks"}
+          {busy ? <LoaderCircle className="spin" /> : <Play fill="currentColor" />} {busy ? "Running…" : "Run checks"}
         </button>
       </div>
+
       {busy && !report && <p className="glass empty" role="status">Running local checks…</p>}
       {error && (report
         ? <p role="alert" className="rerun-error"><TriangleAlert /><span>{error}</span></p>
         : <p role="alert" className="glass empty">{error}</p>)}
-      {report && <div aria-busy={busy}>
+
+      {report && <div key={page} className="view-enter" aria-busy={busy}>
         {overview && <Verdict report={report} />}
         {overview && (comparison
-          ? <Comparison comparison={comparison} />
+          ? <Comparison comparison={comparison} expanded={comparisonExpanded} setExpanded={setComparisonExpanded} />
           : <p className="comparison-hint" role="status">
-              {projectChanged
-                ? "Project changed — comparison baseline reset for this project."
-                : "Run checks again after a change to compare results in this tab."}
+              <GitCompareArrows />
+              <span>
+                {projectChanged
+                  ? "Project changed — comparison baseline reset for this project."
+                  : "Run checks again after a change to compare results in this tab."}
+              </span>
             </p>)}
         <div className={overview ? "panels" : ""}>
           {page !== "Coverage" && <section className="glass">
-            {overview && <header><h2>Findings</h2>
-              <button onClick={() => navigate("Findings")}>View all <ArrowRight /></button>
+            {overview && <header>
+              <div className="panel-title">
+                <h2>Findings</h2>
+                {activeFindingsCount > 0 && <span className="panel-count">{activeFindingsCount}</span>}
+              </div>
+              <button type="button" onClick={() => navigate("Findings")}>View all <ArrowRight /></button>
             </header>}
-            <Findings report={report} overview={overview} key={page + report.generatedAt}/>
+            <Findings report={report} overview={overview} onViewAll={() => navigate("Findings")} key={page + report.generatedAt} />
           </section>}
           {page !== "Findings" && <section className="glass">
-            {overview && <header><h2>Coverage</h2>
-              <button onClick={() => navigate("Coverage")}>Details <ArrowRight /></button>
+            {overview && <header>
+              <div className="panel-title">
+                <h2>Coverage</h2>
+                {coverageEntries.length > 0 && <span className="panel-count">{ranCount}/{coverageEntries.length}</span>}
+              </div>
+              <button type="button" onClick={() => navigate("Coverage")}>Details <ArrowRight /></button>
             </header>}
             <Coverage report={report} overview={overview} />
+            {overview && coverageEntries.length > 5 && <div className="panel-footer">
+              <span>Showing 5 of {coverageEntries.length} checks</span>
+              <button type="button" onClick={() => navigate("Coverage")}>Details <ArrowRight /></button>
+            </div>}
           </section>}
         </div>
-        <footer><span>Luregate v{report.toolVersion}</span><span>Built-in offline checks only</span></footer>
+        <footer>
+          <span>Luregate v{report.toolVersion}</span>
+          <span>Built-in offline checks only</span>
+        </footer>
       </div>}
     </main>
   </>;
