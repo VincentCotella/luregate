@@ -1,0 +1,168 @@
+# Edge Routing Kits (Cloudflare Workers & Vercel Edge)
+
+**Milestone 6 · Open the extension ecosystem** · [Edge kit README](../kits/edge/README.md) · [Staging Docker Kit](../kits/staging-docker/README.md) · [Decoy Outages](decoy-outages.md) · [Roadmap](../ROADMAP.md)
+
+Luregate Decoy ships reverse-proxy snippets for Nginx, Traefik, Caddy, Kubernetes Ingress and Helm. The **Edge routing kits** add the same public ingress boundary for teams whose staging or preview environments live on Edge runtimes (Cloudflare Workers, Vercel Edge Runtime). They are optional: the CLI and the other kits remain the canonical ways to expose `/decoy/`.
+
+The kits are written against the **Web Fetch API only** — `Request`, `Response`, `Headers`, `URL`, `AbortController`, `setTimeout` and `fetch` — with no Node.js module, no ambient environment access, no Node.js global and no dependency. Each runtime-specific concern (bindings, environment variables, framework continuation) is handled by a thin entry file, so the routing core is one auditable module.
+
+| File | Role |
+| --- | --- |
+| [`kits/edge/luregate-edge.mjs`](../kits/edge/luregate-edge.mjs) | Routing core: `handleLuregateEdgeRequest(request, config)` |
+| [`kits/edge/cloudflare-worker.mjs`](../kits/edge/cloudflare-worker.mjs) | Cloudflare Workers module: maps `env.LUREGATE_*` bindings to the config |
+| [`kits/edge/vercel-edge-middleware.mjs`](../kits/edge/vercel-edge-middleware.mjs) | Vercel Edge middleware factory: `createLuregateEdgeMiddleware(options)` |
+| [`kits/edge/edge-kits.test.mjs`](../kits/edge/edge-kits.test.mjs) | Static guarantees and functional parity on a simulated runtime |
+
+## Verification Command
+
+```bash
+node --test kits/edge/edge-kits.test.mjs
+```
+
+## Request Flow
+
+```
+incoming request
+  │
+  ├─ normalized path matches a private route
+  │    → 403 {"error":"Forbidden"} · Cache-Control: no-store · no upstream call
+  │
+  ├─ normalized path starts with /decoy/
+  │    → copy headers, strip the 8 sensitive headers + transport framing headers,
+  │      set X-Luregate-Public-Proxy: 1, forward to LUREGATE_DECOY_ORIGIN
+  │      with AbortController timeout (default 5000 ms) and redirect: "manual"
+  │        ├─ response → strip Set-Cookie, force Cache-Control: no-store, pass body/status through
+  │        ├─ timeout → 504 {"error":"Gateway timeout"}
+  │        └─ any other failure / missing or invalid origin → 502 {"error":"Bad gateway"}
+  │
+  └─ any other path
+       → passthrough(request) hook when provided (Vercel / Next.js: NextResponse.next())
+       → otherwise fetch(request), or fetch to LUREGATE_APP_ORIGIN when configured
+```
+
+Path normalization for the routing decision lowercases the pathname, decodes percent-encoding,
+collapses duplicate slashes and resolves dot segments. `/DECOY//Self-Test/`, `/decoy/%73elf-test` and
+`/decoy/x/../health` are therefore matched like `/decoy/self-test` and `/health`, and never reach an
+upstream. Forwarded requests keep the client's path and query as sent; the lowercased form is used for
+matching only, so case-sensitive redeem tokens in `/decoy/redeem/<token>` are preserved.
+
+## Security Parity Matrix
+
+| Guarantee | Nginx / Traefik / Caddy kits | Edge kits |
+| --- | --- | --- |
+| `/decoy/self-test`, `/decoy/exercise`, `/decoy/metrics` denied with `403` | `location ~*` / `PathRegexp` / `path_regexp` | `PRIVATE_ROUTE_PATTERNS` on the normalized path |
+| `/metrics` denied; `/health`, `/inbox` never routed to Decoy | `403` for `/metrics`; never proxied | `403` for all three |
+| 8 sensitive request headers stripped | `proxy_set_header ""` / `customRequestHeaders` | `Headers.delete` for the exact names in [`redaction.ts`](../packages/decoy/src/redaction.ts) |
+| `X-Luregate-Public-Proxy: 1` | set, overwritten | `Headers.set`, overwritten |
+| Bounded upstream timeout | `5s` connect/send/read; `forwardingTimeouts` | `AbortController` abort, default `5000 ms`, clamped to `30000 ms` |
+| Upstream retries disabled | `proxy_next_upstream off` | single `fetch`, no retry |
+| `Set-Cookie` removed, `Cache-Control: no-store` on every status | `proxy_hide_header` / `add_header ... always` | response headers rewritten before returning |
+| Intentional Decoy `403`/`503` bodies preserved | `proxy_intercept_errors off` | status and body passed through untouched |
+| Minimal `502`/`504`, no banner or stack trace | JSON `error_page` handlers | fixed JSON bodies; the caught error is discarded |
+| No raw-IP / query / cookie logging | `access_log off`, redacted formats | nothing is logged |
+| Concurrency cap on `/decoy/` | Traefik `inFlightReq: 20` | **none** (platform isolation + bounded timeout) |
+| Total body-read deadline | Traefik `readTimeout` (static config) | **none** (header wait only) |
+
+Transport and framing headers (`Host`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Transfer-Encoding`,
+`Upgrade`, `Proxy-Connection`, `Content-Length`) are never copied to an upstream request: the runtime
+re-frames the body stream. The request body is streamed, never buffered in memory.
+
+## Configuration
+
+| Setting | Cloudflare | Vercel | Default | Failure mode |
+| --- | --- | --- | --- | --- |
+| Decoy origin (`http(s)://host[:port]`, no path/query/fragment/credentials) | `LUREGATE_DECOY_ORIGIN` | `decoyOrigin` | unset | `/decoy/*` fails closed with `502`; nothing is forwarded |
+| Application origin for pass-through | `LUREGATE_APP_ORIGIN` | `appOrigin` | unset → incoming URL reused | malformed → configuration error (never a silent fallback to the incoming URL) |
+| Decoy timeout (ms) | `LUREGATE_DECOY_TIMEOUT_MS` | `timeoutMs` | `5000` | non-numeric or negative → default; values above `30000` are clamped |
+| Native pass-through hook | n/a | `passthrough(request)` | unset → runtime `fetch` | errors propagate to the framework |
+
+## Cloudflare Workers
+
+Module-syntax Worker; Wrangler bundles the relative import of `luregate-edge.mjs`. Deployment, route
+binding, verification and removal commands are in the [README](../kits/edge/README.md#cloudflare-workers).
+
+- Bind the Worker to the **whole hostname** (`staging.example.com/*`): private-route `403`s need the
+  Worker to see `/health`, `/inbox` and `/metrics`, and non-Decoy routes continue to the origin behind
+  the Worker with `fetch(request)`.
+- The Decoy origin must be reachable from the Workers runtime (public hostname restricted to your
+  egress, Cloudflare Tunnel or private network). A Decoy bound to `127.0.0.1:4040` on one of your
+  machines, as in the Docker kit, is not reachable from Workers.
+- On `*.workers.dev` there is no origin behind `fetch(request)`; use it to verify the `403` blocks and
+  `/decoy/*` forwarding, or set `LUREGATE_APP_ORIGIN`.
+- Service bindings (Worker → Decoy Worker without a public URL) are a natural fit for the Decoy origin
+  but are **not** implemented by this kit; the kit only speaks `fetch` to an origin.
+
+## Vercel Edge Runtime
+
+The kit exports `createLuregateEdgeMiddleware(options)` and never reads ambient configuration, so
+your `middleware.js` wrapper passes the settings explicitly. For Next.js, use the `passthrough` hook
+with `NextResponse.next()` so non-Decoy requests are continued natively instead of fetching your own
+deployment URL from inside middleware (which would re-enter the middleware). Edge environment
+variables are inlined at build time: redeploy after changing `LUREGATE_DECOY_ORIGIN`. Full wrapper,
+`matcher` guidance, verification and removal steps are in the [README](../kits/edge/README.md#vercel-edge-runtime-nextjs-middleware).
+
+## Runtime Compatibility Status
+
+Milestone 6 requires **separate runtime compatibility tests for native Edge support**. This page
+separates what has been verified from what has not.
+
+### Tested — Node.js simulated Web-Fetch runtime
+
+[`edge-kits.test.mjs`](../kits/edge/edge-kits.test.mjs) runs on Node.js (`undici` `Request`/`Response`,
+`fetch` injected per invocation). It covers, for **both** entry points:
+
+- static checks on every kit source: valid ES module, no `node:` import, no `process.env`/`process.*`,
+  no `Buffer`, no `require(`, no `__dirname`/`__filename`, relative imports only;
+- `403` + `Cache-Control: no-store` + zero upstream calls for every private route (casing, trailing
+  slash, duplicate slashes, percent-encoding, dot segments, subpaths, GET/POST/HEAD);
+- exact stripping of the 8 sensitive headers (including lowercase duplicates), preservation of other
+  headers, `X-Luregate-Public-Proxy: 1` overwriting client-supplied values, transport headers dropped;
+- `/decoy/*` forwarded only to the Decoy origin with method, query, body and `redirect: "manual"`;
+  every other path passed through with cookies and `Authorization` intact;
+- `504` on timeout (abort signal observed by the upstream), `502` on network failure and on
+  missing/malformed Decoy origin, `502`/`504` bodies exactly `{"error":"..."}` with no internal host,
+  no secret and no stack trace;
+- `Set-Cookie` (multi-value) removed and `Cache-Control: no-store` enforced on `200`, `403` and `503`
+  Decoy responses with bodies intact; unrelated upstream headers preserved;
+- business application availability and header integrity during a Decoy outage, with and without
+  `appOrigin`; `passthrough` hook delegation for the Vercel factory.
+
+### Not yet been executed — native runtimes
+
+| Runtime | Status | What a native run must confirm |
+| --- | --- | --- |
+| **workerd** — Wrangler (`wrangler dev`, `wrangler deploy`) | **not yet been executed** | `env` binding names and string typing; `Request` with `duplex: "half"` streaming bodies; multi-value `Set-Cookie` deletion; `AbortController` → `504` timing; `fetch(request)` to the origin behind a route; `request.url` percent-encoding preservation; CPU/wall-time limits |
+| **Vercel Edge Runtime** (Next.js `middleware.js` on a real deployment) | **not yet been executed** | `process.env` inlining in the user wrapper; `NextResponse.next()` through the `passthrough` hook; `matcher` coverage of case and duplicate-slash variants; header guard behavior; timeout and body streaming |
+| **Deno Deploy** | **not yet been executed** | No entry point is shipped; the core uses only Web APIs, so a thin wrapper plus the same test matrix would be required before any claim |
+
+Until those runs exist, treat the Edge kits as **reference configurations with simulated-runtime
+coverage only**. The native runs should reuse the same request table and failure injection (hanging
+upstream, throwing upstream, multi-cookie upstream) so results are comparable across runtimes, and
+each should be recorded here with the runtime version and the date.
+
+## Operational Behavior
+
+- **Logging:** none. The kits never write paths, query strings, headers or client details anywhere,
+  matching the `access_log off` posture of the Nginx kit. Edge platform logs are your responsibility:
+  keep request URLs and headers out of them.
+- **Caching:** Decoy responses are always `Cache-Control: no-store` and are not served from any cache.
+  Application responses are returned as received.
+- **Redirects:** Decoy and application `3xx` responses are passed through (`redirect: "manual"`), never
+  followed by the Edge function.
+- **Decoy outage:** `/decoy/*` answers `502` (or `504` on timeout) in bounded time; every other route is
+  unaffected because it never depends on the Decoy origin. Stop the Decoy with the kill-switch or by
+  shutting it down as described in [Decoy Outages](decoy-outages.md).
+
+## Removal
+
+Edge kits are pure routing layers: removing them never touches the Decoy, its data or your application.
+
+1. **Cloudflare:** remove the hostname route(s) from the Worker, run `wrangler delete`, delete the copied files and the `LUREGATE_*` variables.
+2. **Vercel:** delete `middleware.js` (and the copied kit files), remove the environment variables, redeploy.
+
+## Out of Scope
+
+- A Cloudflare service binding or Durable Object–based Decoy origin, and an mTLS or Cloudflare Access–protected Decoy origin.
+- A Deno Deploy entry point and the native runtime compatibility runs listed above.
+- Explicit concurrency capping (`inFlightReq` equivalent), rate limiting and total body-read deadlines.
+- Wiring `kits/edge/edge-kits.test.mjs` into the root `npm test` script, the coverage map and the adapter support-level table.
