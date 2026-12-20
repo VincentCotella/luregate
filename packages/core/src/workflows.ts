@@ -12,6 +12,7 @@ export const DISTRIBUTED_CI_KIT_PATHS = {
   githubPr: "kits/github-actions/luregate-pr.yml",
   githubStaging: "kits/github-actions/luregate-staging.yml",
   gitlabCi: "kits/gitlab-ci/.gitlab-ci.luregate.yml",
+  bitbucketPipelines: "kits/bitbucket-pipelines/bitbucket-pipelines.luregate.yml",
 } as const;
 
 export interface DistributedCiKit {
@@ -33,7 +34,8 @@ function indentLines(text: string, spaces: number): string {
 }
 
 /**
- * Shared Node.js ESM verification script embedded in both GitHub Actions and GitLab CI templates.
+ * Shared Node.js ESM verification script embedded in GitHub Actions, GitLab CI,
+ * and Bitbucket Pipelines templates.
  * Must not contain single quotes because it is passed via `node --input-type=module -e '...'`.
  */
 function renderCliVersionVerifierScript(): string {
@@ -369,11 +371,12 @@ export function buildGithubStagingWorkflowYaml(): string {
 }
 
 /**
- * Shared GitLab CI template (`kits/gitlab-ci/.gitlab-ci.luregate.yml`).
- * Preserves POSIX `sh` compatibility, single-execution multi-format reporting, and pinned metadata verification.
+ * Shared POSIX `sh` helper function embedded in GitLab CI and Bitbucket Pipelines templates.
+ * Resolves the CLI in strict order (`LUREGATE_CLI_BIN` -> `./node_modules/.bin/luregate` -> `PATH`),
+ * verifies pinned `@luregate/cli` package metadata before execution, and preserves exact exit codes.
  */
-export function buildGitlabCiYaml(): string {
-  const cliHelper = [
+function renderPosixCliHelper(): string {
+  return [
     "run_luregate() {",
     '  CLI_USE_NODE="false"',
     '  CHECK_LOCAL_NODE_MODULES="false"',
@@ -409,6 +412,14 @@ export function buildGitlabCiYaml(): string {
     "  fi",
     "}",
   ].join("\n");
+}
+
+/**
+ * Shared GitLab CI template (`kits/gitlab-ci/.gitlab-ci.luregate.yml`).
+ * Preserves POSIX `sh` compatibility, single-execution multi-format reporting, and pinned metadata verification.
+ */
+export function buildGitlabCiYaml(): string {
+  const cliHelper = renderPosixCliHelper();
 
   return [
     "# Include this template in your .gitlab-ci.yml:",
@@ -461,6 +472,74 @@ export function buildGitlabCiYaml(): string {
 }
 
 /**
+ * Shared Bitbucket Pipelines template (`kits/bitbucket-pipelines/bitbucket-pipelines.luregate.yml`).
+ * Preserves POSIX `sh` compatibility, single-execution multi-format reporting, pinned container digest,
+ * and pinned CLI metadata verification.
+ */
+export function buildBitbucketPipelinesYaml(): string {
+  const cliHelper = [
+    `LUREGATE_CLI_VERSION="${PINNED_CLI_VERSION}"`,
+    renderPosixCliHelper(),
+  ].join("\n");
+
+  return [
+    "# Drop-in Bitbucket Pipelines configuration for Luregate.",
+    "# Copy this file to bitbucket-pipelines.yml or merge its image, definitions,",
+    "# and pipelines blocks into your existing bitbucket-pipelines.yml.",
+    "#",
+    "# Distribution note: @luregate/cli is not published on public npm yet.",
+    `# Provide a pinned ${PINNED_CLI_VERSION} CLI binary before running (e.g. a lockfile-installed`,
+    "# ./node_modules/.bin/luregate, a pre-installed 'luregate' binary on PATH, or",
+    "# the LUREGATE_CLI_BIN repository/deployment variable).",
+    "#",
+    "# Verification note: Bitbucket Cloud execution has not been tested live in",
+    "# this repository. Validate in a test branch before requiring this pipeline.",
+    "",
+    `image: ${PINNED_GITLAB_NODE_IMAGE}`,
+    "",
+    "definitions:",
+    "  steps:",
+    "    - step: &luregate-gate",
+    "        name: Luregate Security Gate",
+    `        image: ${PINNED_GITLAB_NODE_IMAGE}`,
+    "        script:",
+    "          - &luregate-cli-helper |",
+    indentLines(cliHelper, 12),
+    "          - run_luregate check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md",
+    "        artifacts:",
+    "          - luregate.sarif",
+    "          - luregate-report.md",
+    "",
+    "    - step: &luregate-staging-self-test",
+    "        name: Luregate Staging Decoy Self-Test",
+    `        image: ${PINNED_GITLAB_NODE_IMAGE}`,
+    "        deployment: staging",
+    "        script:",
+    "          - *luregate-cli-helper",
+    "          - |",
+    '            if [ -z "${LUREGATE_DECOY_URL:-}" ] || [ -z "${LUREGATE_TEST_SECRET:-}" ]; then',
+    '              echo "Staging self-test requires LUREGATE_DECOY_URL and LUREGATE_TEST_SECRET deployment variables." >&2',
+    "              exit 2",
+    "            fi",
+    '            run_luregate self-test --url "$LUREGATE_DECOY_URL" --expect-version "$BITBUCKET_COMMIT"',
+    "",
+    "pipelines:",
+    "  pull-requests:",
+    "    '**':",
+    "      - step: *luregate-gate",
+    "",
+    "  branches:",
+    "    main:",
+    "      - step: *luregate-gate",
+    "",
+    "  custom:",
+    "    luregate-staging-self-test:",
+    "      - step: *luregate-staging-self-test",
+    "",
+  ].join("\n");
+}
+
+/**
  * Returns the deterministic list of all distributed CI kit files rendered from shared templates.
  */
 export function renderDistributedCiKits(): DistributedCiKit[] {
@@ -476,6 +555,10 @@ export function renderDistributedCiKits(): DistributedCiKit[] {
     {
       relativePath: DISTRIBUTED_CI_KIT_PATHS.gitlabCi,
       content: buildGitlabCiYaml(),
+    },
+    {
+      relativePath: DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines,
+      content: buildBitbucketPipelinesYaml(),
     },
   ];
 }

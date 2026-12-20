@@ -1,0 +1,210 @@
+# Agent Workflow Matrix & Regression Budgets
+
+**Milestone 5 · Agent compatibility & practical benchmarks** · [Roadmap](../ROADMAP.md#agent-compatibility-across-milestones) · [Agent Guide](agent-guide.md) · [Agent JSON Contract](agent-json.md) · [Practical Benchmark](practical-benchmark.md)
+
+[`scripts/benchmark-agent-matrix.mjs`](../scripts/benchmark-agent-matrix.mjs) gates releases against the full local CLI workflow matrix with **stdin closed**, tracks **elapsed time** (`median` and `p95`) and **output size** (`stdout` and `stderr` in bytes), and flags regressions against absolute budgets and a pinned JSON baseline.
+
+The script uses Node.js built-in modules only (`node:*`), runs the compiled CLI (`packages/cli/dist/bin.js`) in disposable temporary directories without modifying fixtures or the repository checkout, and writes a sanitized JSON report containing zero raw local user or workspace paths.
+
+## Execution Contract & Isolation
+
+Every measured invocation runs under strict non-interactive conditions:
+
+- **Closed stdin / no TTY**: spawned with `stdio: ["ignore", "pipe", "pipe"]` so any command that attempts to prompt interactively receives immediate EOF or fails its strict timeout.
+- **Deterministic environment**: `CI=1`, `NO_COLOR=1`, `LANG=C.UTF-8`, fresh empty temporary `HOME`, isolated Git config (`GIT_CONFIG_NOSYSTEM=1`, empty `GIT_CONFIG_GLOBAL`), minimal `PATH` (`node` + `git`), and unreachable proxy variables (`HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:1`).
+- **Strict timeout**: each CLI invocation is killed (`SIGKILL`) if it exceeds `--timeout-ms` (default `15000` ms).
+- **Per-sample workspace isolation**: every sample (`1..N`) runs in a fresh disposable copy of a pre-initialized template directory so mutating commands (`init --apply`, `hooks install --apply`, `hooks uninstall --apply`) measure identical work on every sample rather than idempotent no-ops.
+- **Zero-write verification**: all read-only and dry-run workflows snapshot the workspace tree before and after execution and fail if any file is added, modified, or removed.
+- **Redaction verification**: all finding workflows inject synthetic secrets constructed at runtime and fail if the raw secret value appears anywhere in `stdout` or `stderr`.
+
+## Covered Workflow Matrix
+
+The matrix covers all **22** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning all five local command families (`init`, `hooks`, `config`, `check`, `import`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`).
+
+> **Note on CLI subcommands:** Discovery is implemented through `luregate init --json` (dry-run); there is no separate `detect` subcommand. `luregate doctor` (text-only), `luregate config schema` (raw Draft 2020-12 JSON Schema without `--json`), `luregate ui` (interactive local server), and network/decoy commands (`self-test`, `exercise`, `catalog`, `canary`, `demo`) are outside the local JSON workflow matrix.
+
+| Group | Workflow ID | Command | Fixture / Input | Contract | Exit | Outcome | Zero writes |
+| --- | --- | --- | --- | --- | :---: | --- | :---: |
+| `discovery` | `init-dry-run` | `init --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `init` | `init-apply` | `init --apply --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | no |
+| `hooks` | `hooks-status-initial` | `hooks status --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `hooks` | `hooks-install-dry-run` | `hooks install --native --claude --cursor --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `hooks` | `hooks-install-apply` | `hooks install --native --claude --cursor --apply --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | no |
+| `hooks` | `hooks-status-installed` | `hooks status --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `config` | `config-validate` | `config validate --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `config` | `config-validate-invalid` | `config validate --config invalid.config.json --json` | `nextjs-supabase` | `agent-json-1.0` | `1` | `finding` | yes |
+| `config` | `config-explain` | `config explain --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `config` | `config-migrate` | `config migrate --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `check` | `check-offline-clean` | `check --offline --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `check` | `check-offline-with-skips` | `check --offline --json` | `go-service` | `agent-json-1.0` | `0` | `ok-with-skips` | yes |
+| `check` | `check-offline-finding` | `check --offline --json` | `nextjs-supabase` + synthetic leak | `agent-json-1.0` | `1` | `finding` | yes |
+| `check` | `check-staged-clean` | `check --staged --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
+| `check` | `check-staged-finding` | `check --staged --json` | `nextjs-supabase` (staged secret) | `agent-json-1.0` | `1` | `finding` | yes |
+| `hooks` | `hooks-run-clean` | `hooks run --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
+| `check` | `check-offline-incomplete` | `check --offline --json` | `nextjs-supabase` (no config) | `agent-json-1.0` | `2` | `incomplete` | yes |
+| `error-handling` | `cli-error-envelope` | `init --table documents --json` | `nextjs-supabase` | `agent-json-1.0` | `2` | `error` | yes |
+| `import` | `import-gitleaks-clean` | `import --tool gitleaks --input gitleaks-clean.json --json` | synthetic report | `check-report-0.1.0` | `0` | `pass` | yes |
+| `import` | `import-gitleaks-finding` | `import --tool gitleaks --input gitleaks-finding.json --json` | synthetic report | `check-report-0.1.0` | `1` | `fail` | yes |
+| `removal` | `hooks-uninstall-dry-run` | `hooks uninstall --all --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
+| `removal` | `hooks-uninstall-apply` | `hooks uninstall --all --apply --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | no |
+
+## Recommended Initial Budgets
+
+To keep coding-agent feedback fast and context-window friendly, each workflow is gated on both **tail latency (`elapsedMs.p95`)** and **maximum total output size (`stdout + stderr` bytes)**.
+
+### Reference observations (`v0.1.0`, Node v26.13.1, `linux/x64`, `samples=3`)
+
+- **Elapsed time (`p95`)**: `151 ms – 404 ms` across all 22 workflows.
+- **Output size (`stdout`)**: `666 B – 10,913 B` (`init --json` is the largest payload at ~10.9 KiB; all `check`, `config`, `hooks`, and `import` responses stay below 3.7 KiB).
+- **Output size (`stderr`)**: `0 B` across all 22 workflows.
+
+### Default & Recommended Thresholds
+
+| Profile | `--budget-ms` (per-workflow p95) | `--budget-bytes` (per-workflow max `stdout + stderr`) | When to use |
+| --- | :---: | :---: | --- |
+| **Default (shared CI runners)** | `3000` ms | `32768` B (32 KiB) | Built-in script defaults; tolerates shared runner jitter while catching accidental hangs or payload bloat. |
+| **Dedicated release runner** | `1500` ms | `16384` B (16 KiB) | Stricter ceiling for consistent hardware or self-hosted release runners. |
+
+### Baseline Regression Margins
+
+When `--baseline <path>` is provided, every workflow present in the baseline is checked for:
+
+1. **Coverage regression**: a workflow present in the pinned baseline disappeared from the current run (unless excluded intentionally via `--only`).
+2. **Status regression**: a workflow that passed in the baseline now fails.
+3. **Timing regression** (evaluated on both `elapsedMs.median` and `elapsedMs.p95`):
+   ```text
+   allowedMs = max(baselineMs * (1 + maxTimeRegressionPct / 100), baselineMs + maxTimeRegressionMs)
+   ```
+   Defaults: `--max-time-regression-pct 25` (+25%) and `--max-time-regression-ms 50` (50 ms noise floor).
+4. **Output-size regression** (evaluated on `outputBytes.total.max`):
+   ```text
+   allowedBytes = max(ceil(baselineBytes * (1 + maxBytesRegressionPct / 100)), baselineBytes + maxBytesRegressionBytes)
+   ```
+   Defaults: `--max-bytes-regression-pct 15` (+15%) and `--max-bytes-regression-bytes 128` (128 B floor).
+
+## Statistical Method (Median & p95)
+
+`computePercentile(values, percentile)` uses **R-7 linear interpolation** (the standard definition in NumPy, R, and PostgreSQL `PERCENTILE_CONT`):
+
+1. Filter finite numeric values and sort them in ascending order `x[0] <= x[1] <= ... <= x[n-1]`.
+2. Compute the continuous 0-based rank: `rank = (percentile / 100) * (n - 1)`.
+3. Let `lo = floor(rank)` and `hi = ceil(rank)`.
+4. Return `x[lo] + (x[hi] - x[lo]) * (rank - lo)`.
+
+Properties:
+- At `percentile = 50` (`median`), this produces the exact standard median for both odd and even sample counts.
+- At `percentile = 95` (`p95`), it smoothly interpolates between order statistics and never falls outside `[min, max]`.
+- Timings are rounded to 0.1 ms; byte counts are reported as exact integers.
+
+**Sample counts:**
+- `--samples 1`: fast smoke check (used in automated unit/integration tests, ~5–7 s).
+- `--samples 3` (default): balanced local/PR check (~15 s).
+- `--samples 7` or `--samples 11`: recommended when generating or checking a pinned release baseline so `p95` captures tail variance cleanly.
+
+## Usage
+
+Build the workspace first so `packages/cli/dist/bin.js` is up to date:
+
+```bash
+npm run build
+```
+
+### Run the full matrix locally
+
+```bash
+# Default run (3 samples per workflow, human-readable summary table)
+node scripts/benchmark-agent-matrix.mjs
+
+# Write a sanitized JSON report for archiving or use as a pinned baseline
+node scripts/benchmark-agent-matrix.mjs --samples 7 --out agent-matrix-baseline.json
+
+# Compare the current build against a pinned baseline with custom budgets
+node scripts/benchmark-agent-matrix.mjs \
+  --samples 7 \
+  --baseline agent-matrix-baseline.json \
+  --budget-ms 2500 \
+  --budget-bytes 24576 \
+  --out agent-matrix-current.json
+
+# Run a targeted subset and print JSON directly to stdout
+node scripts/benchmark-agent-matrix.mjs --samples 1 --only init-dry-run,check-offline-clean --json
+```
+
+### Exit Codes
+
+| Exit code | Meaning |
+| :---: | --- |
+| `0` | All workflows passed assertions, all budgets passed, and (if `--baseline` was set) zero regressions were detected. |
+| `1` | One or more workflow assertions failed, timed out, violated an absolute budget, or regressed against the pinned baseline. |
+| `2` | Invalid CLI options, missing compiled CLI (`npm run build` not run), or missing/invalid baseline file. |
+
+## Sanitized JSON Report Format
+
+Every report written via `--out` or `--json` passes through `sanitizePaths(...)`, which replaces repository, home, temporary workspace, and OS-specific absolute paths (`/home/...`, `/Users/...`, `/tmp/...`, `C:\...`) with neutral placeholders (`<repo>`, `<home>`, `<work>`, `<tmp>`, `<redacted-path>`).
+
+Top-level fields:
+- `schemaVersion`: `"1.0"`
+- `generatedAt`: ISO-8601 UTC timestamp
+- `ok`, `exitCode`: overall gate verdict (`true`/`0` or `false`/`1`)
+- `source`: `{ commit, dirty }`
+- `versions`: `{ cli, core, node, platform, release, arch }`
+- `environment`: `{ ci, noColor, stdin, cpuCount, cpuModel, totalMemoryMb, fileSystem }` (no hostname or username)
+- `config`: `{ samples, timeoutMs, budgetMs, budgetBytes, only, baselineFile, regressionMargins }`
+- `coverage`: `{ totalWorkflows, passedWorkflows, failedWorkflows, coveragePct, commandFamilies, agentStatesCovered, exitCodesCovered }`
+- `summary`: `{ totalRuns, passedRuns, failedRuns, overallElapsedMs, maxStdoutBytes, maxStderrBytes, maxTotalOutputBytes }`
+- `workflows[]`: per-workflow metadata, `elapsedMs` (`count`, `min`, `median`, `p95`, `max`, `mean`), `outputBytes` (`stdout`, `stderr`, `total`), `samples[]`, and `failures[]`
+- `budgets`: `{ ok, budgetMs, budgetBytes, violations[] }`
+- `baselineComparison`: `null` or `{ ok, baselineGeneratedAt, baselineCliVersion, comparedWorkflows, missingWorkflows, addedWorkflows, regressions[], deltas[] }`
+
+## Wiring into Release CI
+
+Add a dedicated job to your release workflow that builds the CLI, runs the full matrix against the pinned baseline committed in the repository (for example `docs/agent-matrix-baseline.json` once recorded on the target release runner), uploads the sanitized JSON artifact, and blocks publication on non-zero exit:
+
+```yaml
+jobs:
+  agent-matrix-gate:
+    name: Agent workflow matrix & regression gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies and build
+        run: npm ci --ignore-scripts && npm run build
+
+      - name: Run agent matrix test suite
+        run: node --test scripts/benchmark-agent-matrix.test.mjs
+
+      - name: Gate release on full agent workflow matrix
+        run: |
+          node scripts/benchmark-agent-matrix.mjs \
+            --samples 7 \
+            --budget-ms 3000 \
+            --budget-bytes 32768 \
+            --baseline docs/agent-matrix-baseline.json \
+            --out agent-matrix-report.json
+
+      - name: Upload sanitized matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-matrix-report
+          path: agent-matrix-report.json
+          retention-days: 30
+```
+
+> **Refreshing a pinned baseline:** Record the baseline on the same runner class used for release gating (`node scripts/benchmark-agent-matrix.mjs --samples 7 --out docs/agent-matrix-baseline.json`) and commit baseline updates only in explicit release or optimization PRs so regressions are never silently absorbed.
+
+## Adding New Local Workflows
+
+Whenever a new local CLI command, subcommand, or Agent JSON state is added to `packages/cli/src/bin.ts`:
+
+1. Add a corresponding entry to `buildWorkflowMatrix()` in [`scripts/benchmark-agent-matrix.mjs`](../scripts/benchmark-agent-matrix.mjs) with its expected exit code, contract assertions, zero-write flag, and redaction check (if findings can be emitted).
+2. Update the coverage table in this document and verify `npm run build && node --test scripts/benchmark-agent-matrix.test.mjs` passes with 100% matrix coverage.
+3. Update any pinned release baseline intentionally when new workflows are added (note that newly added workflows appear under `baselineComparison.addedWorkflows` and do not fail baseline comparison, whereas removing a workflow fails as a coverage regression).
