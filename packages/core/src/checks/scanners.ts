@@ -2,13 +2,19 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { redactSecretText } from "../config-redact.js";
+import { redactSecretText, validateSafeRelativePath } from "../config-redact.js";
 import type {
   ExternalScannerConfig,
   ExternalScannerTool,
   Finding,
   SeverityThreshold,
 } from "../types.js";
+import {
+  formatDatabaseAgeFinding,
+  getDefaultScannerDatabasePolicy,
+  inspectLocalDatabaseFileAge,
+  type ScannerDatabaseAgeEvaluation,
+} from "./scanner-db-age.js";
 import {
   buildInvalidScannerReportFinding,
   buildPartialScannerReportFinding,
@@ -79,9 +85,28 @@ export type ScannerCommandRunner = (
   options: ScannerCommandOptions,
 ) => ScannerCommandResult;
 
+export interface ScannerDbAgeConfig {
+  /** Workspace-relative POSIX path to a JSON metadata file under targetDir. */
+  metadataPath: string;
+  /** Optional override for maximum allowed age in milliseconds (finite, >= 0). */
+  maxAgeMs?: number;
+}
+
+export type ScannerDbAgeMap = Partial<Record<ExternalScannerTool, ScannerDbAgeConfig>>;
+
 export interface ExternalScannerDeps {
   runCommand?: ScannerCommandRunner;
   env?: Record<string, string | undefined>;
+  /**
+   * Optional per-scanner database/ruleset freshness checks.
+   * When omitted (or no entry exists for a scanner), no metadata file is read.
+   */
+  scannerDbAge?: ScannerDbAgeMap;
+  /**
+   * Injectable reference clock for scannerDbAge checks (Date, finite Unix epoch ms,
+   * or strict RFC 3339 string). Defaults to Date.now() only when a scannerDbAge check runs.
+   */
+  now?: Date | number | string;
 }
 
 export interface ExternalScannerCapabilities {
@@ -825,12 +850,108 @@ function readReportOutput(
   return readFileSync(outPath, "utf8");
 }
 
+function buildInvalidDbAgeOptionFinding(
+  toolId: string,
+  required: boolean,
+  reason: "path-traversal-rejected" | "invalid-metadata-json",
+  diagnostic: string,
+): Finding {
+  const policy = getDefaultScannerDatabasePolicy(toolId);
+  const evaluation: ScannerDatabaseAgeEvaluation = Object.freeze({
+    tool: toolId,
+    artifact: policy?.artifact ?? `${toolId}-database`,
+    status: "invalid",
+    reason,
+    enforceMaxAge: true,
+    blocking: true,
+    decision: "block",
+    source: "metadata-json",
+    updatedAt: null,
+    evaluatedAt: null,
+    ageMs: null,
+    maxAgeMs: policy?.defaultMaxAgeMs ?? null,
+    futureSkewMs: null,
+    diagnostic,
+  });
+  return formatDatabaseAgeFinding(evaluation, { required });
+}
+
+function checkScannerDbAgeGate(
+  targetDir: string,
+  toolId: string,
+  required: boolean,
+  deps: ExternalScannerDeps | undefined,
+): Finding | null {
+  const scannerDbAge = deps?.scannerDbAge;
+  if (scannerDbAge === undefined) {
+    return null;
+  }
+  if (!scannerDbAge || typeof scannerDbAge !== "object" || Array.isArray(scannerDbAge)) {
+    return buildInvalidDbAgeOptionFinding(
+      toolId,
+      required,
+      "invalid-metadata-json",
+      `Scanner "${toolId}" database age configuration map must be a plain object.`,
+    );
+  }
+  if (!Object.prototype.hasOwnProperty.call(scannerDbAge, toolId)) {
+    return null;
+  }
+  const entry = (scannerDbAge as Record<string, unknown>)[toolId];
+  if (entry === undefined) {
+    return null;
+  }
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return buildInvalidDbAgeOptionFinding(
+      toolId,
+      required,
+      "invalid-metadata-json",
+      `Scanner "${toolId}" database age entry must be an object with a relative metadataPath.`,
+    );
+  }
+
+  const record = entry as Record<string, unknown>;
+  const rawMetadataPath = record.metadataPath;
+  const safePath = validateSafeRelativePath(rawMetadataPath as string);
+  if (!safePath.ok || safePath.value === ".") {
+    return buildInvalidDbAgeOptionFinding(
+      toolId,
+      required,
+      "path-traversal-rejected",
+      `Scanner "${toolId}" database metadataPath must be a safe file path relative to targetDir.`,
+    );
+  }
+
+  const nowValue = deps?.now !== undefined ? deps.now : Date.now();
+  const evaluation = inspectLocalDatabaseFileAge(safePath.value, {
+    tool: toolId,
+    baseDir: targetDir,
+    mode: "json-metadata",
+    rejectSymlinks: true,
+    enforceMaxAge: true,
+    maxAgeMs: record.maxAgeMs as number | undefined,
+    now: nowValue,
+  });
+
+  if (evaluation.status !== "fresh") {
+    return formatDatabaseAgeFinding(evaluation, {
+      required,
+      file: safePath.value,
+    });
+  }
+
+  return null;
+}
+
 /**
  * Executes configured external OSS scanner adapters from an internal typed registry,
  * preserving the caller's exact configured order and strict fail-safe semantics:
  * - Missing optional binary (or unsatisfied optional prepare check) -> "skipped" (never "pass").
  * - Missing required binary (or unsatisfied required prepare check) -> "incomplete".
  * - Unregistered scanner IDs -> "incomplete" (never "pass" or "skipped").
+ * - When caller supplies scannerDbAge for a tool, stale/unknown/invalid JSON metadata
+ *   relative to targetDir returns "incomplete" without running the version probe or scanner.
+ *   Fresh metadata authorizes execution without counting as a passing check on its own.
  * - Timeouts, signals, non-allowed exit codes, missing report files, or malformed reports -> "incomplete".
  * - Partial reports preserve valid findings and emit explicit `EXT-<TOOL>-PARTIAL-REPORT` ("incomplete") diagnostics.
  * - Only a clean run with a valid, complete parsed report and zero blocking findings emits "pass".
@@ -857,6 +978,12 @@ export function executeExternalScanners(
     const toolId = adapter.id;
     const command = adapter.command ?? adapter.id;
     const upperTool = toolId.toUpperCase();
+
+    const dbAgeFailure = checkScannerDbAgeGate(targetDir, toolId, required, deps);
+    if (dbAgeFailure) {
+      findings.push(dbAgeFailure);
+      continue;
+    }
 
     const probe = probeScannerBinary(command, runCommand);
     if (!probe.available) {

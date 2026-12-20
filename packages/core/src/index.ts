@@ -4,7 +4,7 @@ import {
   executeChecks,
   executeChecksAsync,
 } from "./checks/registry.js";
-import type { ScannerCommandRunner } from "./checks/scanners.js";
+import type { ScannerCommandRunner, ScannerDbAgeMap } from "./checks/scanners.js";
 import type { CheckReport } from "./types.js";
 
 export * from "./types.js";
@@ -51,6 +51,8 @@ export {
   type ScannerCommandOptions,
   type ScannerCommandResult,
   type ScannerCommandRunner,
+  type ScannerDbAgeConfig,
+  type ScannerDbAgeMap,
 } from "./checks/scanners.js";
 
 export interface RunChecksOptions {
@@ -60,6 +62,16 @@ export interface RunChecksOptions {
   env?: Record<string, string | undefined>;
   fetchFn?: FetchLike;
   scannerCommandRunner?: ScannerCommandRunner;
+  /**
+   * Optional per-scanner database/ruleset freshness checks (ignored in offline mode
+   * and when external scanners are disabled).
+   */
+  scannerDbAge?: ScannerDbAgeMap;
+  /**
+   * Injectable reference clock for scannerDbAge checks (Date, finite Unix epoch ms,
+   * or strict RFC 3339 string).
+   */
+  now?: Date | number | string;
   /**
    * Caller-enforced offline boundary. When true, project configuration cannot
    * enable network access, api-auth checks, binary probes, external scanner

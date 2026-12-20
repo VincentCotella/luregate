@@ -10,6 +10,7 @@ import {
   formatUnregisteredScannerFinding,
   type ExternalScannerRegistry,
   type ScannerCommandRunner,
+  type ScannerDbAgeMap,
 } from "./scanners.js";
 import { runSecretChecks } from "./secrets.js";
 
@@ -81,6 +82,16 @@ export interface CheckExecutionOptions {
   env?: Record<string, string | undefined>;
   fetchFn?: FetchLike;
   scannerCommandRunner?: ScannerCommandRunner;
+  /**
+   * Optional per-scanner database/ruleset freshness checks (ignored in offline mode
+   * and when external scanners are disabled).
+   */
+  scannerDbAge?: ScannerDbAgeMap;
+  /**
+   * Injectable reference clock for scannerDbAge checks (Date, finite Unix epoch ms,
+   * or strict RFC 3339 string).
+   */
+  now?: Date | number | string;
   /**
    * Caller-enforced offline boundary. When true, project configuration cannot
    * enable network access, api-auth checks, binary probes, external scanner
@@ -492,6 +503,8 @@ function runExternalPhase(
     {
       runCommand: options.scannerCommandRunner,
       env: options.env,
+      scannerDbAge: options.scannerDbAge,
+      now: options.now,
     },
     scannerRegistry,
   );
