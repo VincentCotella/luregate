@@ -808,6 +808,9 @@ export async function handleScenarioRequest(
           if (depth < c.alertDepthThreshold) {
             engine.recordScenarioProbe(scenario.id);
           } else {
+            // The ":depth" suffix is a literal on purpose: the key omits the reached depth so one
+            // client gets one alert per dedup window however deep it crawls (the depth travels in
+            // intentSignal). Interpolating it would emit one alert per page past the threshold.
             await engine.emitScenarioAlert({
               scenario: scenario.id,
               pack: scenario.pack,

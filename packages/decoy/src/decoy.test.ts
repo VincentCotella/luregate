@@ -193,3 +193,44 @@ test("webhook formatter auto-detects Slack, Discord, and generic JSON payloads",
   const generic = formatWebhookBody("https://hooks.internal.local/luregate", sample) as { journeyId?: string };
   assert.equal(generic.journeyId, "7F2");
 });
+
+test("getConfigSummary never exposes the test secret, webhook URLs or OTLP headers", () => {
+  const ciSecret = "super-secret-ci";
+  const opSecretUrl = "https://hooks.slack.com/services/T00000000/B00000000/OPSECRET";
+  const testSecretUrl = "https://discord.com/api/webhooks/999888777/TESTSECRET";
+  const otelToken = "otel-raw-token";
+  const engine = new DecoyEngine({
+    testSecret: ciSecret,
+    operationalWebhookUrl: opSecretUrl,
+    testWebhookUrl: testSecretUrl,
+    observability: {
+      otel: { enabled: false, endpoint: "https://otel.internal/v1/logs", headers: { Authorization: `Bearer ${otelToken}` } },
+    },
+    enableLocalInbox: true,
+    activePacks: ["web-api"],
+  });
+
+  const summary = engine.getConfigSummary();
+  const serialized = JSON.stringify(summary);
+  for (const secret of [ciSecret, "OPSECRET", "TESTSECRET", otelToken]) {
+    assert.equal(serialized.includes(secret), false, `getConfigSummary() leaked ${secret}`);
+  }
+
+  assert.equal("testSecret" in summary, false);
+  assert.equal("operationalWebhookUrl" in summary, false);
+  assert.equal("testWebhookUrl" in summary, false);
+  assert.equal("headers" in (summary.observability?.otel ?? {}), false);
+  assert.equal(summary.hasTestSecret, true);
+  assert.equal(summary.hasOperationalWebhook, true);
+  assert.equal(summary.hasTestWebhook, true);
+  assert.equal(summary.observability?.otel?.hasHeaders, true);
+  assert.equal(summary.observability?.otel?.endpoint, "https://otel.internal/v1/logs");
+  assert.equal(summary.enableLocalInbox, true);
+  assert.deepEqual(summary.activePacks, ["web-api"]);
+
+  const bare = new DecoyEngine({}).getConfigSummary();
+  assert.equal(bare.hasTestSecret, false);
+  assert.equal(bare.hasOperationalWebhook, false);
+  assert.equal(bare.hasTestWebhook, false);
+  assert.equal(bare.observability, undefined);
+});
