@@ -64,6 +64,6 @@ Record task class, matched starting conditions, order, common tests and time lim
 - Final state and cleanup issues, including steps after abandonment
 - Follow-up date or contact declined
 - Reply date or no response by agreed closing date
-- Ran again, active in CI, kept unused or removed, and reasons
+- Ran again, active in CI, kept unused or removed, and reasons (keep free-text notes private; for optional aggregator export, use only closed codes — continued: `found-real-issue`, `clear-output`, `low-friction`, `fits-workflow`, `confidence-check`, `other`; discontinued: `too-noisy`, `limited-coverage`, `setup-friction`, `unclear-output`, `not-needed`, `other`; leave empty if unrecorded or not replied)
 - Main friction points and suggested fixes
 - Publication consent reconfirmed and identifying details removed, or internal only

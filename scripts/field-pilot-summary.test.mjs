@@ -132,6 +132,33 @@ test("summarizes a synthetic first-five cohort that meets 4/5 with dropout, foll
       declined: 1,
       pending: 1,
       outcomes: { ranAgain: 2, activeInCi: 1, leftUnused: 0, removed: 1 },
+      reasons: {
+        sessions: {
+          replied: 2,
+          withReasons: 0,
+          withoutReasons: 2,
+          withContinuedReasons: 0,
+          withDiscontinuedReasons: 0,
+          repliedWithContinuedOutcome: 2,
+          repliedWithDiscontinuedOutcome: 1,
+        },
+        continued: {
+          foundRealIssue: 0,
+          clearOutput: 0,
+          lowFriction: 0,
+          fitsWorkflow: 0,
+          confidenceCheck: 0,
+          other: 0,
+        },
+        discontinued: {
+          tooNoisy: 0,
+          limitedCoverage: 0,
+          setupFriction: 0,
+          unclearOutput: 0,
+          notNeeded: 0,
+          other: 0,
+        },
+      },
     },
     maintainerReview: {
       sessions: {
@@ -477,4 +504,374 @@ test("rejects invalid maintainer review fields, contradictions and free text wit
   const internal = summarizeFieldPilot(makePayload([privateReviewed]), { mode: "internal" });
   assert.equal(internal.publishable, false);
   assert.equal(internal.cohorts.firstFive.maintainerReview.findings.classifications.newConfirmed, 1);
+});
+
+test("aggregates optional follow-up reasons across legacy, absent, multiple and overlapping replies", () => {
+  const payload = makePayload([
+    // Legacy format: reasons omitted
+    makeSession({ followUp: { status: "replied", outcomes: ["ran-again"] } }),
+    // Explicitly empty reasons
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["left-unused"],
+        reasons: { continued: [], discontinued: [] },
+      },
+    }),
+    // Multiple continued reasons
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again", "active-in-ci"],
+        reasons: {
+          continued: ["found-real-issue", "clear-output", "low-friction", "fits-workflow"],
+          discontinued: [],
+        },
+      },
+    }),
+    // Overlapping outcomes with reasons on both sides
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again", "removed"],
+        reasons: {
+          continued: ["confidence-check", "other"],
+          discontinued: ["too-noisy", "limited-coverage", "other"],
+        },
+      },
+    }),
+    // Non-response with empty reasons allowed
+    makeSession({
+      followUp: {
+        status: "no-response",
+        outcomes: [],
+        reasons: { continued: [], discontinued: [] },
+      },
+    }),
+    // Additional cohort: declined (consent false) and replied discontinued
+    makeSession({
+      cohort: "additional",
+      consent: { followUp: false },
+      followUp: { status: "declined", outcomes: [] },
+    }),
+    makeSession({
+      cohort: "additional",
+      followUp: {
+        status: "replied",
+        outcomes: ["removed"],
+        reasons: {
+          continued: [],
+          discontinued: ["setup-friction", "unclear-output", "not-needed"],
+        },
+      },
+    }),
+    // Pending with omitted reasons
+    makeSession({
+      cohort: "additional",
+      followUp: { status: "pending", outcomes: [] },
+    }),
+  ]);
+
+  const summary = summarizeFieldPilot(payload);
+  assert.equal(summary.scope, "public");
+  assert.equal(summary.publishable, true);
+  assert.equal(summary.noFreeText, true);
+  assert.equal(summary.noIdentifiers, true);
+
+  assert.deepEqual(summary.cohorts.firstFive.followUp, {
+    total: 5,
+    replied: 4,
+    noResponse: 1,
+    declined: 0,
+    pending: 0,
+    outcomes: { ranAgain: 3, activeInCi: 1, leftUnused: 1, removed: 1 },
+    reasons: {
+      sessions: {
+        replied: 4,
+        withReasons: 2,
+        withoutReasons: 2,
+        withContinuedReasons: 2,
+        withDiscontinuedReasons: 1,
+        repliedWithContinuedOutcome: 3,
+        repliedWithDiscontinuedOutcome: 2,
+      },
+      continued: {
+        foundRealIssue: 1,
+        clearOutput: 1,
+        lowFriction: 1,
+        fitsWorkflow: 1,
+        confidenceCheck: 1,
+        other: 1,
+      },
+      discontinued: {
+        tooNoisy: 1,
+        limitedCoverage: 1,
+        setupFriction: 0,
+        unclearOutput: 0,
+        notNeeded: 0,
+        other: 1,
+      },
+    },
+  });
+
+  const ffReasons = summary.cohorts.firstFive.followUp.reasons;
+  assert.equal(
+    ffReasons.sessions.withReasons + ffReasons.sessions.withoutReasons,
+    ffReasons.sessions.replied,
+  );
+  assert.equal(ffReasons.sessions.replied, summary.cohorts.firstFive.followUp.replied);
+  assert.ok(
+    summary.warnings.some((w) => w.includes("follow-up reason bucket") && w.includes("fewer than 3")),
+  );
+
+  // Confirm no fine cross-tabulation fields are leaked
+  assert.deepEqual(Object.keys(ffReasons), ["sessions", "continued", "discontinued"]);
+
+  assert.deepEqual(summary.cohorts.additional.followUp.reasons, {
+    sessions: {
+      replied: 1,
+      withReasons: 1,
+      withoutReasons: 0,
+      withContinuedReasons: 0,
+      withDiscontinuedReasons: 1,
+      repliedWithContinuedOutcome: 0,
+      repliedWithDiscontinuedOutcome: 1,
+    },
+    continued: {
+      foundRealIssue: 0,
+      clearOutput: 0,
+      lowFriction: 0,
+      fitsWorkflow: 0,
+      confidenceCheck: 0,
+      other: 0,
+    },
+    discontinued: {
+      tooNoisy: 0,
+      limitedCoverage: 0,
+      setupFriction: 1,
+      unclearOutput: 1,
+      notNeeded: 1,
+      other: 0,
+    },
+  });
+});
+
+test("rejects inconsistent, duplicate, cross-category, non-replied and free-text follow-up reasons without echoing secrets", () => {
+  const sentinel = "synthetic-private-followup-reason-note";
+  const leakCases = [
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: { continued: [sentinel], discontinued: [] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["removed"],
+        reasons: { continued: [], discontinued: [sentinel] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: { continued: [], discontinued: [], note: sentinel },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: JSON.parse(`{"continued":[],"discontinued":[],"__proto__":{"polluted":true}}`),
+      },
+    }),
+  ];
+
+  for (const session of leakCases) {
+    const result = validateFieldPilotInput(makePayload([session]));
+    assert.equal(result.ok, false);
+    assert.ok(!result.errors.join("\n").includes(sentinel));
+  }
+
+  const badCases = [
+    // Shape / type errors
+    makeSession({ followUp: { status: "replied", outcomes: ["ran-again"], reasons: null } }),
+    makeSession({ followUp: { status: "replied", outcomes: ["ran-again"], reasons: [] } }),
+    makeSession({ followUp: { status: "replied", outcomes: ["ran-again"], reasons: { continued: [] } } }),
+    makeSession({ followUp: { status: "replied", outcomes: ["ran-again"], reasons: { discontinued: [] } } }),
+    makeSession({ followUp: { status: "replied", outcomes: ["ran-again"], reasons: { continued: "found-real-issue", discontinued: [] } } }),
+    makeSession({ followUp: { status: "replied", outcomes: ["removed"], reasons: { continued: [], discontinued: "too-noisy" } } }),
+    // Duplicates
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: { continued: ["found-real-issue", "found-real-issue"], discontinued: [] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["removed"],
+        reasons: { continued: [], discontinued: ["too-noisy", "too-noisy"] },
+      },
+    }),
+    // Cross-category values
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again", "removed"],
+        reasons: { continued: ["too-noisy"], discontinued: [] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again", "removed"],
+        reasons: { continued: [], discontinued: ["found-real-issue"] },
+      },
+    }),
+    // Outcome/reason contradictions
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: { continued: [], discontinued: ["too-noisy"] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["active-in-ci"],
+        reasons: { continued: [], discontinued: ["not-needed"] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["left-unused"],
+        reasons: { continued: ["clear-output"], discontinued: [] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["removed"],
+        reasons: { continued: ["fits-workflow"], discontinued: [] },
+      },
+    }),
+    // Reasons recorded on non-replied / declined follow-up
+    makeSession({
+      followUp: {
+        status: "no-response",
+        outcomes: [],
+        reasons: { continued: ["low-friction"], discontinued: [] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "pending",
+        outcomes: [],
+        reasons: { continued: [], discontinued: ["setup-friction"] },
+      },
+    }),
+    makeSession({
+      consent: { followUp: false },
+      followUp: {
+        status: "declined",
+        outcomes: [],
+        reasons: { continued: [], discontinued: ["not-needed"] },
+      },
+    }),
+    makeSession({
+      consent: { followUp: false },
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: { continued: ["found-real-issue"], discontinued: [] },
+      },
+    }),
+  ];
+
+  for (const session of badCases) {
+    const result = validateFieldPilotInput(makePayload([session]));
+    assert.equal(result.ok, false, `Expected invalid followUp.reasons: ${JSON.stringify(session.followUp)}`);
+  }
+});
+
+test("excludes private sessions with follow-up reasons from public mode and isolates them to internal mode", () => {
+  const dir = mkdtempSync(join(tmpdir(), "luregate-field-pilot-reasons-"));
+  try {
+    const mixedPath = join(dir, "mixed.json");
+    const publicSession = makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: { continued: ["found-real-issue"], discontinued: [] },
+      },
+    });
+    const privateSession = makeSession({
+      consent: { publication: false },
+      followUp: {
+        status: "replied",
+        outcomes: ["removed"],
+        reasons: { continued: [], discontinued: ["too-noisy"] },
+      },
+    });
+    writeFileSync(mixedPath, JSON.stringify(makePayload([publicSession, privateSession])));
+
+    const publicResult = validateFieldPilotInput(makePayload([publicSession, privateSession]));
+    assert.equal(publicResult.ok, false);
+    assert.ok(publicResult.errors.some((e) => e.includes("sessions[1].consent.publication")));
+
+    const publicCli = spawnSync(process.execPath, [SCRIPT_PATH, "--input", mixedPath], { encoding: "utf8" });
+    assert.equal(publicCli.status, 2);
+    assert.equal(publicCli.stdout, "");
+    assert.match(publicCli.stderr, /consent\.publication/);
+
+    const internalCli = spawnSync(process.execPath, [SCRIPT_PATH, "--input", mixedPath, "--internal"], { encoding: "utf8" });
+    assert.equal(internalCli.status, 0);
+    const parsedInternal = JSON.parse(internalCli.stdout);
+    assert.equal(parsedInternal.scope, "internal");
+    assert.equal(parsedInternal.publishable, false);
+    assert.equal(parsedInternal.consentSummary.publicationConsented, 1);
+    assert.equal(parsedInternal.consentSummary.publicationDeclined, 1);
+    assert.equal(parsedInternal.cohorts.firstFive.followUp.reasons.continued.foundRealIssue, 1);
+    assert.equal(parsedInternal.cohorts.firstFive.followUp.reasons.discontinued.tooNoisy, 1);
+    assert.ok(parsedInternal.warnings.some((w) => w.includes("do not publish")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("omits small-bucket follow-up reason warning when counts meet threshold or are zero", () => {
+  const payload = makePayload([
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: { continued: ["found-real-issue"], discontinued: [] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["ran-again"],
+        reasons: { continued: ["found-real-issue"], discontinued: [] },
+      },
+    }),
+    makeSession({
+      followUp: {
+        status: "replied",
+        outcomes: ["active-in-ci"],
+        reasons: { continued: ["found-real-issue"], discontinued: [] },
+      },
+    }),
+  ]);
+
+  const summary = summarizeFieldPilot(payload);
+  assert.equal(summary.cohorts.firstFive.followUp.reasons.continued.foundRealIssue, 3);
+  assert.ok(!summary.warnings.some((w) => w.includes("follow-up reason bucket")));
 });
