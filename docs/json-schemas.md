@@ -2,7 +2,7 @@
 
 **Milestone 2 · Versioned contracts** · [Configuration](configuration.md) · [Agent JSON Contract](agent-json.md) · [Architecture](architecture.md)
 
-Luregate publishes local, versioned Draft 2020-12 JSON Schemas under [`schemas/`](../schemas/) for configuration files, Core check reports, and Decoy runtime alert events. All schemas are designed for strictly offline validation without remote `$id` resolution or runtime dependencies.
+Luregate publishes local, versioned Draft 2020-12 JSON Schemas under [`schemas/`](../schemas/) for configuration files, Core check reports, Decoy runtime alert events, and release evidence manifests. All schemas are designed for strictly offline validation without remote `$id` resolution or runtime dependencies.
 
 ## Published Files
 
@@ -13,6 +13,7 @@ Luregate publishes local, versioned Draft 2020-12 JSON Schemas under [`schemas/`
 | [`schemas/luregate.config.1.0.schema.json`](../schemas/luregate.config.1.0.schema.json) | `https://luregate.dev/schemas/luregate.config.1.0.schema.json` | 2020-12 | Progressive configuration files with `schemaVersion: "1.0"` (`luregate config schema --version 1.0`) |
 | [`schemas/luregate.check-report.0.1.0.schema.json`](../schemas/luregate.check-report.0.1.0.schema.json) | `https://luregate.dev/schemas/luregate.check-report.0.1.0.schema.json` | 2020-12 | Core `CheckReport` `0.1.0`, `StagedCheckReport` extensions, and successful CLI `check --json` / `hooks run --json` / `--json-out` outputs with Agent JSON Contract `1.0` headers |
 | [`schemas/luregate.decoy-alert.0.1.0.schema.json`](../schemas/luregate.decoy-alert.0.1.0.schema.json) | `https://luregate.dev/schemas/luregate.decoy-alert.0.1.0.schema.json` | 2020-12 | Runtime `DecoyAlertPayload` `0.1.0` events emitted by `@luregate/decoy` (`to_qualify`, `self_test`, `exercise`) |
+| [`schemas/luregate.release-evidence.0.1.0.schema.json`](../schemas/luregate.release-evidence.0.1.0.schema.json) | `https://luregate.dev/schemas/luregate.release-evidence.0.1.0.schema.json` | 2020-12 | Release Evidence Manifest `0.1.0` emitted by `buildReleaseEvidenceManifest` and `luregate release attest` (`--out` and `--json`) |
 
 The `$id` values are stable logical identifiers only. Consumers must load schema files from disk and never perform network lookups against `luregate.dev`.
 
@@ -29,6 +30,9 @@ Luregate artifacts carry distinct version fields with separate lifecycles. Do no
 | Decoy alert event | `schemaVersion` | `DecoyAlertPayload` event schema version | `"0.1.0"` |
 | Decoy alert event | `releaseVersion` | Deployed application/decoy release identifier (independent of `schemaVersion`) | Non-empty string (e.g. `"1.4.2"`) |
 | Decoy scenario template (separate) | `schemaVersion` | Scenario catalog template version (not an alert payload) | `"0.2.0"` |
+| Release evidence manifest | `schemaVersion` | Release Evidence Manifest domain schema version | `"0.1.0"` |
+| Release evidence manifest | `toolVersion` | Luregate release that emitted the manifest | Non-empty string (currently `"0.1.0"`) |
+| Release evidence manifest | `releaseVersion` | Target application release bound to the evidence | Non-empty string (e.g. `"1.4.2"`) |
 
 ## Offline Usage
 
@@ -67,6 +71,9 @@ const validateReport = strictAjv.compile(
 );
 const validateAlert = strictAjv.compile(
   JSON.parse(readFileSync("schemas/luregate.decoy-alert.0.1.0.schema.json", "utf8")),
+);
+const validateReleaseEvidence = strictAjv.compile(
+  JSON.parse(readFileSync("schemas/luregate.release-evidence.0.1.0.schema.json", "utf8")),
 );
 
 // Config schemas use Draft 2020-12 `then: { required: ["migrationsDir"] }` referencing
@@ -113,6 +120,13 @@ The compatibility suite (`scripts/json-schemas.test.mjs`) validates positive and
 - **Three alert statuses**: Explicitly supports `"to_qualify"` (operational), `"self_test"` (CI verification), and `"exercise"` (manual operational drill).
 - **Historical/minimal payloads**: Optional enrichment fields (`pack`, `engine`, `intentSignal`, `actorHint`, `artifactId`) may be omitted, and `actionChecklist` may be empty (`[]`).
 - **Webhook payloads**: Validates raw `DecoyAlertPayload` JSON (including `formatWebhookBody(..., "json")`). Slack Block Kit and Discord embed wrappers are transport-specific formats and do not conform to this schema.
+
+### ReleaseEvidenceManifest (`0.1.0`)
+
+- **Additive compatibility**: Root, coverage, decoy, and signature objects allow additive properties within `0.1.0` while strictly enforcing required fields, digest formats (`sha256:<64-lowercase-hex>`), commit SHA format, timestamps, enums, and `status: "verified"` requiring a non-null `checkedAt`.
+- **CLI outputs**: `luregate release attest --json` merges Agent JSON Contract `1.0` fields (`contractVersion: "1.0"`, `command: "release attest"`, `outcome`, `exitCode`, `diagnostics`) with the manifest root and validates against this schema. When `--out <path>` is explicitly provided, it writes the raw `ReleaseEvidenceManifest` JSON (without envelope fields) for direct verification with `luregate release verify --manifest <out>` (including local HMAC-SHA256 verification).
+- **Excluded CLI payloads**: `luregate release verify --json` verification results and CLI error envelopes (`AgentJsonErrorEnvelope`) are not manifests and are intentionally rejected by `luregate.release-evidence.0.1.0.schema.json`.
+- **Local HMAC-SHA256 trust boundary**: The optional `signature` object strictly requires `algorithm: "hmac-sha256"` and `scope: "local-shared-key"` to distinguish local shared-key integrity checks from asymmetric/keyless attestations such as Sigstore/Cosign. See [Release Verification](release-verification.md) for full details.
 
 ## Limitations
 

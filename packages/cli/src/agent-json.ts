@@ -24,7 +24,10 @@ export type AgentJsonCommand =
   | "config validate"
   | "config explain"
   | "config migrate"
-  | "check";
+  | "check"
+  | "release"
+  | "release attest"
+  | "release verify";
 
 export type AgentJsonOutcome =
   | "ok"
