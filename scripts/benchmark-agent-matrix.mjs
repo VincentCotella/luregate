@@ -426,6 +426,19 @@ export function validateBaselineReport(baselineReport) {
       }
     }
 
+    if (wf.samples !== undefined) {
+      if (!Array.isArray(wf.samples) || wf.samples.length === 0 ||
+          [wf.samplesCount, wf.passedSamples, wf.elapsedMs?.count, wf.outputBytes?.total?.count]
+            .some((count) => count !== undefined && count !== wf.samples.length)) {
+        throw new Error(`Invalid baseline report: workflow "${wf.id}" has inconsistent sample counts.`);
+      }
+      if (wf.samples.some((sample) => sample?.ok !== true ||
+          !isNonNegativeFiniteNumber(sample.elapsedMs) || !isNonNegativeInteger(sample.totalOutputBytes) ||
+          (sample.failures !== undefined && (!Array.isArray(sample.failures) || sample.failures.length)))) {
+        throw new Error(`Invalid baseline report: workflow "${wf.id}" has failed or invalid samples.`);
+      }
+    }
+
     if (!isPlainObject(wf.elapsedMs)) {
       throw new Error(`Invalid baseline report: workflow "${wf.id}" is missing elapsedMs measurements.`);
     }
@@ -1370,6 +1383,32 @@ export function buildWorkflowMatrix() {
       },
       verify(parsed, _res, failures) {
         if (parsed.overallStatus !== "pass") failures.push(`Expected overallStatus "pass", got ${JSON.stringify(parsed.overallStatus)}.`);
+      },
+    },
+    {
+      id: "check-stale-scanner-data",
+      group: "check",
+      description: "Block expired scanner metadata before invoking any external binary",
+      command: ["check", "--json", "--scanner-db-age", "trivy:86400000:db.json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-fresh",
+      contract: "agent-json-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "incomplete",
+      expectedCommand: "check",
+      zeroWrites: true,
+      prepare(cwd) {
+        writeFileSync(join(cwd, "luregate.config.json"), JSON.stringify({
+          schemaVersion: "0.1.0", projectName: "db-age", secrets: { enabled: false },
+          scanners: [{ tool: "trivy", required: true }],
+        }));
+        writeFileSync(join(cwd, "db.json"), JSON.stringify({ UpdatedAt: "2000-01-01T00:00:00Z" }));
+      },
+      verify(parsed, _res, failures) {
+        if (parsed.findings?.length !== 1 || parsed.findings[0].ruleId !== "EXT-TRIVY-DB-STALE" ||
+            parsed.summary?.passed !== 0 || !parsed.coverage?.some((c) => c.tool === "trivy" && c.status === "incomplete")) {
+          failures.push("Expected only the stale database diagnostic and incomplete scanner coverage.");
+        }
       },
     },
     {

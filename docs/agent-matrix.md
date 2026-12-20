@@ -19,7 +19,7 @@ Every measured invocation runs under strict non-interactive conditions:
 
 ## Covered Workflow Matrix
 
-The matrix covers **26** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning six local command families (`init`, `hooks`, `config`, `check`, `import`, `release`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`).
+The matrix covers **27** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning six local command families (`init`, `hooks`, `config`, `check`, `import`, `release`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`).
 
 > **Note on CLI subcommands:** Discovery is implemented through `luregate init --json` (dry-run); there is no separate `detect` subcommand. `luregate doctor` (text-only), `luregate config schema` (raw Draft 2020-12 JSON Schema without `--json`), `luregate ui` (interactive local server), and network/decoy commands (`self-test`, `exercise`, `catalog`, `canary`, `demo`) are outside the local JSON workflow matrix.
 
@@ -45,6 +45,7 @@ The matrix covers **26** local JSON workflows implemented in [`packages/cli/src/
 | `check` | `check-staged-clean` | `check --staged --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
 | `check` | `check-staged-finding` | `check --staged --json` | `nextjs-supabase` (staged secret) | `agent-json-1.0` | `1` | `finding` | yes |
 | `hooks` | `hooks-run-clean` | `hooks run --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
+| `check` | `check-stale-scanner-data` | `check --json --scanner-db-age trivy:86400000:db.json` | expired local metadata, no binary invocation | `agent-json-1.0` | `2` | `incomplete` | yes |
 | `check` | `check-offline-incomplete` | `check --offline --json` | `nextjs-supabase` (no config) | `agent-json-1.0` | `2` | `incomplete` | yes |
 | `error-handling` | `cli-error-envelope` | `init --table documents --json` | `nextjs-supabase` | `agent-json-1.0` | `2` | `error` | yes |
 | `import` | `import-gitleaks-clean` | `import --tool gitleaks --input gitleaks-clean.json --json` | synthetic report | `check-report-0.1.0` | `0` | `pass` | yes |

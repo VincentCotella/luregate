@@ -485,8 +485,12 @@ test("validateTrialsDocument and sanitizeComparisonReport protect private fields
   const serializedDup = JSON.stringify(dupDoc);
   assert.equal(serializedDup.includes(privateParticipant), false);
   assert.equal(serializedDup.includes(secretToken), false);
-  assert.match(serializedDup, /\[REDACTED_EMAIL\]/);
-  assert.match(serializedDup, /\[REDACTED_SECRET\]/);
+  assert.match(serializedDup, /duplicate trialId/);
+  const privateTask = validateTrialsDocument([makeDeveloperTrial({ taskId: privateParticipant })]);
+  assert.equal(privateTask.ok, false);
+  assert.equal(JSON.stringify(privateTask).includes(privateParticipant), false);
+  const special = validateTrialsDocument([makeDeveloperTrial({ taskId: "__proto__" })]);
+  assert.equal(special.comparison.cohorts.developer.luregate.taskCounts["__proto__"], 1);
 
   const extraDirty = sanitizeComparisonReport({
     url: "https://alice:s3cr3tpass@git.example.com/org/repo.git",

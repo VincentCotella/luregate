@@ -231,11 +231,9 @@ export function sanitizeComparisonReport(value, options = {}) {
     if (typeof node === "number" || typeof node === "boolean") return node;
     if (Array.isArray(node)) return node.map((item) => visit(item));
     if (typeof node === "object") {
-      const copy = {};
-      for (const [key, val] of Object.entries(node)) {
-        copy[key] = visit(val);
-      }
-      return copy;
+      return Object.fromEntries(Object.entries(node).map(([key, val]) => [
+        sanitizeString(key, roots), visit(val),
+      ]));
     }
     return sanitizeString(node, roots);
   };
@@ -258,15 +256,7 @@ function buildTaskCounts(trials) {
     counts.set(taskId, (counts.get(taskId) ?? 0) + 1);
   }
   const sortedIds = [...counts.keys()].sort();
-  const countsObject = {};
-  for (const taskId of sortedIds) {
-    Object.defineProperty(countsObject, taskId, {
-      value: counts.get(taskId),
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-  }
+  const countsObject = Object.fromEntries(sortedIds.map((id) => [id, counts.get(id)]));
   return {
     total: trials.length,
     map: counts,
@@ -401,6 +391,8 @@ export function validateTrialRecord(record, index = null) {
   }
   if (!isNonEmptyString(record.taskId)) {
     errors.push(`${prefix}taskId must be a non-empty string.`);
+  } else if (sanitizeComparisonReport(record.taskId) !== record.taskId) {
+    errors.push(`${prefix}taskId must be a public task label without private data.`);
   }
 
   const trialType = VALID_TRIAL_TYPES.includes(record.trialType) ? record.trialType : null;
@@ -722,7 +714,7 @@ export function validateTrialsDocument(document) {
     if (!res.ok) errors.push(...res.errors);
     if (res.ok && isNonEmptyString(rawTrials[i].trialId)) {
       if (seenIds.has(rawTrials[i].trialId)) {
-        errors.push(`trials[${i}]: duplicate trialId "${rawTrials[i].trialId}".`);
+        errors.push(`trials[${i}]: duplicate trialId.`);
       }
       seenIds.add(rawTrials[i].trialId);
     }

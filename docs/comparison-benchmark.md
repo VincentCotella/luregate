@@ -41,7 +41,7 @@ Each record in a JSON trial file (`{ "trials": [...] }` or bare array `[...]`) m
 | Field | Type | Applies to | Notes |
 | --- | --- | --- | --- |
 | `trialId` | non-empty string | all | Unique identifier across the file. |
-| `taskId` | non-empty string | all | Task identifier (e.g., `demo-invoices-secret-and-rls`). |
+| `taskId` | non-empty string | all | Public task label such as `demo-invoices-secret-and-rls`. Labels appear as report keys. Keep them free of private data. Recognized sensitive values are rejected. |
 | `trialType` | `"developer" \| "agent"` | all | Strictly separates human and agent cohorts. |
 | `workflow` | `"luregate" \| "direct-scanners"` | all | Workflow arm being evaluated. |
 | `completed` | boolean | all | Whether the task reached its completion state. |

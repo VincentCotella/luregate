@@ -217,6 +217,11 @@ test("validateBaselineReport rejects empty, incomplete, unusable, duplicate, and
   };
   assert.doesNotThrow(() => validateBaselineReport(validFull));
 
+  const sample = { ok: true, elapsedMs: 120, totalOutputBytes: 1024, failures: [] };
+  const fullWith = (samples) => ({ workflows: [{ ...validFull.workflows[0], samples }] });
+  assert.throws(() => validateBaselineReport(fullWith([sample])), /inconsistent sample counts/);
+  assert.throws(() => validateBaselineReport(fullWith([sample, sample, { ...sample, ok: false }])), /invalid samples/);
+
   const cases = [
     ["null root", null, /expected a JSON object/],
     ["array root", [], /expected a JSON object/],
