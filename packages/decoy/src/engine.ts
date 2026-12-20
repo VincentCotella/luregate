@@ -31,6 +31,7 @@ import type {
   ArchetypeEngineId,
   DecoyAlertPayload,
   DecoyConfig,
+  DecoyConfigSummary,
   DecoyReliabilitySnapshot,
   DecoyStage,
   DecoyStats,
@@ -792,7 +793,33 @@ export class DecoyEngine {
     return this.deliveryLog;
   }
 
-  public getConfigSummary(): DecoyConfig {
-    return { ...this.config };
+  /**
+   * Secret-free view of the runtime config: the test secret, both webhook URLs and the
+   * OTLP headers are reduced to presence flags so the result is safe to log or attach to evidence.
+   */
+  public getConfigSummary(): DecoyConfigSummary {
+    const { testSecret, operationalWebhookUrl, testWebhookUrl, observability, ...rest } =
+      this.config;
+    const summary: DecoyConfigSummary = {
+      ...rest,
+      hasTestSecret: Boolean(testSecret),
+      hasOperationalWebhook: Boolean(operationalWebhookUrl),
+      hasTestWebhook: Boolean(testWebhookUrl),
+    };
+    if (observability) {
+      const { otel, ...observabilityRest } = observability;
+      const observabilitySummary: NonNullable<DecoyConfigSummary["observability"]> = {
+        ...observabilityRest,
+      };
+      if (otel) {
+        const { headers, ...otelRest } = otel;
+        observabilitySummary.otel = {
+          ...otelRest,
+          hasHeaders: Object.keys(headers ?? {}).length > 0,
+        };
+      }
+      summary.observability = observabilitySummary;
+    }
+    return summary;
   }
 }

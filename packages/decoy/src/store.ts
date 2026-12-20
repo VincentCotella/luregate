@@ -33,6 +33,13 @@ export type DedupClaimResult = { claimed: true } | { claimed: false; existing: D
  * callers racing on the same dedup key can never double-emit an alert.
  */
 export interface DecoyStateStore {
+  /**
+   * `true` only when every replica shares the same backing state, so a dedup claim
+   * or journey written by one replica is immediately visible to the others.
+   * Absent or `false` means single-replica only; `validateDecoyScaleConfig` treats
+   * anything but an explicit `true` as unshared (fail-closed).
+   */
+  readonly shared?: boolean;
   setJourney(journey: StoredJourney): void;
   getJourney(tokenHash: string): StoredJourney | undefined;
   pruneJourneys(nowMs: number, retentionMaxDays: number): number;
@@ -53,6 +60,8 @@ export interface MemoryDecoyStateStoreOptions {
  * Suitable for single-instance deployments; multi-replica deployments require a shared store backend.
  */
 export class MemoryDecoyStateStore implements DecoyStateStore {
+  public readonly shared = false;
+
   private readonly journeysByHash = new Map<string, StoredJourney>();
   private readonly dedupByHash = new Map<string, DedupEntry>();
   private readonly rateBuckets = new Map<string, RateBucket>();
@@ -147,5 +156,41 @@ export class MemoryDecoyStateStore implements DecoyStateStore {
 
   public getDedupCount(): number {
     return this.dedupByHash.size;
+  }
+}
+
+export class DecoyScaleConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DecoyScaleConfigError";
+  }
+}
+
+/**
+ * Fail-closed scale guard for the decoy runtime ("default to one memory-backed replica").
+ *
+ * Accepts `replicas: 1` (the default) with any store, including the default
+ * `MemoryDecoyStateStore`. Throws `DecoyScaleConfigError` when `replicas` is not an
+ * integer >= 1, or when `replicas > 1` and the store does not explicitly declare
+ * `shared === true`: unshared replicas would each keep their own dedup claims and
+ * journeys, so the same trigger would alert once per replica.
+ * A missing `store` is treated as the default unshared in-memory store.
+ */
+export function validateDecoyScaleConfig(
+  options: { replicas?: number; store?: DecoyStateStore } = {},
+): void {
+  const replicas = options.replicas ?? 1;
+  if (typeof replicas !== "number" || !Number.isInteger(replicas) || replicas < 1) {
+    throw new DecoyScaleConfigError(
+      `Invalid decoy replicas: expected an integer >= 1, got ${String(replicas)}.`,
+    );
+  }
+  const store = options.store;
+  if (replicas > 1 && store?.shared !== true) {
+    throw new DecoyScaleConfigError(
+      `Decoy replicas=${replicas} requires a shared DecoyStateStore (shared === true); ` +
+        `${store ? `${store.constructor.name} is not declared shared` : "the default MemoryDecoyStateStore is not shared"}. ` +
+        "Scale-out refused: dedup claims and journeys would not be visible across replicas.",
+    );
   }
 }

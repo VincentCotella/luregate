@@ -172,6 +172,24 @@ export interface DecoyConfig {
   canaryHashRegistryFile?: string;
 }
 
+/**
+ * Secret-free view of `DecoyConfig` for logs, health output and evidence payloads.
+ * Credential-bearing fields (test secret, webhook URLs, OTLP headers) are replaced by
+ * presence flags; every other field is copied as-is.
+ */
+export interface DecoyConfigSummary
+  extends Omit<
+    DecoyConfig,
+    "testSecret" | "operationalWebhookUrl" | "testWebhookUrl" | "observability"
+  > {
+  hasTestSecret: boolean;
+  hasOperationalWebhook: boolean;
+  hasTestWebhook: boolean;
+  observability?: Omit<DecoyObservabilityConfig, "otel"> & {
+    otel?: Omit<DecoyOtelConfig, "headers"> & { hasHeaders: boolean };
+  };
+}
+
 export interface SyntheticArchive {
   id: string;
   title: string;
