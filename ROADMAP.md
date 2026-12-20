@@ -104,6 +104,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 Decoy is optional. Gate must remain usable without a running service or a hosted account.
 
 - [ ] For representative staging scenarios, document expected alerts and benign activity. Measure duplicate suppression, missed alerts and false alarms before adding scenarios.
+  - Expected alerts, benign activity, local-synthetic measurement protocol and known exposure/rate-limit gaps are documented in [`docs/decoy-staging-scenarios.md`](docs/decoy-staging-scenarios.md). Real staging measurements remain pending.
 
 - [x] Keep synthetic scenarios separate from state, expiry, delivery and the kill-switch.
 - [x] Test expiry with an injected clock. Exercise concurrent state transitions and recovery after storage failure.
@@ -125,7 +126,8 @@ Decoy is optional. Gate must remain usable without a running service or a hosted
 - [ ] Verify test notification receipt independently of event creation.
 - [ ] Publish timestamped coverage per domain. Test stale releases, missing scenarios and unavailable notification destinations.
   - Timestamped 6-domain coverage and unit tests for stale releases, missing scenarios, version mismatches and unavailable/unverified notification destinations live in [`packages/core/src/release-evidence.test.ts`](packages/core/src/release-evidence.test.ts). CI publication remains pending.
-- [ ] Document human review from a qualified event to a regression test.
+- [x] Document human review from a qualified event to a regression test.
+  - See [`docs/event-to-regression.md`](docs/event-to-regression.md) (six-step review flow, evidence taxonomy, verified test snippets, and PR/post-mortem checklists).
 
 ## 6 · Open the extension ecosystem
 
