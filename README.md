@@ -112,7 +112,7 @@ node packages/cli/dist/bin.js check "$app" --markdown \
   --markdown-out report.md --sarif-out luregate.sarif --json-out report.json
 ```
 
-Gate can also run Gitleaks, Betterleaks, Trivy, Opengrep, Semgrep and Nuclei. See the [GitHub Actions](kits/github-actions/README.md), [GitLab CI](kits/gitlab-ci/README.md) and [Git hooks](docs/hooks.md) guides.
+Gate can also run Gitleaks, Betterleaks, Trivy, Opengrep, Semgrep and Nuclei, import pre-generated scanner reports (`luregate import`), and build or verify release evidence manifests (`luregate release attest` / `luregate release verify`). See the [GitHub Actions](kits/github-actions/README.md), [GitLab CI](kits/gitlab-ci/README.md), [Bitbucket Pipelines](kits/bitbucket-pipelines/README.md), [OCI images](kits/oci/README.md) and [Git hooks](docs/hooks.md) guides.
 
 ## Optional staging alerts
 
@@ -121,3 +121,5 @@ Decoy runs separately from Gate. It uses synthetic credentials and decoy endpoin
 See the [staging deployment guide](kits/staging-docker/README.md) for setup, isolation and self-tests.
 
 [Architecture](docs/architecture.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
+
+Documentation: [CI ingestion](docs/ci-ingestion.md) · [Release verification](docs/release-verification.md) · [OCI images](docs/oci-images.md) · [Scanner DB age](docs/scanner-db-age.md) · [Agent matrix](docs/agent-matrix.md) · [Comparison benchmark](docs/comparison-benchmark.md) · [Decoy observability](docs/decoy-observability.md) · [Decoy outages](docs/decoy-outages.md) · [Decoy staging scenarios](docs/decoy-staging-scenarios.md) · [Event to regression](docs/event-to-regression.md) · [Adapter guide](docs/adapter-guide.md) · [Support levels](docs/support-levels.md) · [Governance](docs/governance.md) · [Local MCP](docs/local-mcp.md)
