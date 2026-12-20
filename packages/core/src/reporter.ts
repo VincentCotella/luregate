@@ -1,10 +1,11 @@
+import { formatGitLabSecurityReport } from "./ci-ingestion.js";
 import { formatMarkdownReport, formatTerminalReport } from "./report.js";
 import { formatSarifReport } from "./sarif.js";
 import type { CheckReport } from "./types.js";
 
 const REPORTER_SLUG_RE = /^[a-z][a-z0-9-]*$/;
 
-export type ReportFormat = "json" | "markdown" | "sarif" | "terminal";
+export type ReportFormat = "json" | "markdown" | "sarif" | "terminal" | "gitlab-sast";
 
 /**
  * Pure reporters never read or write the filesystem, touch the network,
@@ -198,11 +199,25 @@ export const terminalReporter: ReporterAdapter = defineReporterAdapter({
   },
 });
 
+export const gitlabSastReporter: ReporterAdapter = defineReporterAdapter({
+  id: "gitlab-sast",
+  version: "1.0.0",
+  apiVersion: 1,
+  kind: "reporter",
+  format: "gitlab-sast",
+  contentType: "application/json",
+  capabilities: PURE_REPORTER_CAPABILITIES,
+  render(report: Readonly<CheckReport>): string {
+    return formatGitLabSecurityReport(report as CheckReport);
+  },
+});
+
 export const BUILTIN_REPORTERS: readonly ReporterAdapter[] = Object.freeze([
   jsonReporter,
   markdownReporter,
   sarifReporter,
   terminalReporter,
+  gitlabSastReporter,
 ]);
 
 export const BUILTIN_REPORTER_REGISTRY: ReporterRegistry =

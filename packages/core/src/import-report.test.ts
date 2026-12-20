@@ -29,10 +29,22 @@ function deepFreeze<T>(value: T): T {
 const SYNTHETIC_SECRET = ["sk_live_", "importTestFakeSecretValue987654321"].join("");
 
 describe("Pure reporter contract and registry", () => {
-  test("BUILTIN_REPORTER_REGISTRY registers 4 unique pure adapters", () => {
-    assert.equal(BUILTIN_REPORTER_REGISTRY.size, 4);
-    assert.deepEqual(BUILTIN_REPORTER_REGISTRY.ids(), ["json", "markdown", "sarif", "terminal"]);
-    assert.deepEqual(BUILTIN_REPORTER_REGISTRY.formats(), ["json", "markdown", "sarif", "terminal"]);
+  test("BUILTIN_REPORTER_REGISTRY registers 5 unique pure adapters", () => {
+    assert.equal(BUILTIN_REPORTER_REGISTRY.size, 5);
+    assert.deepEqual(BUILTIN_REPORTER_REGISTRY.ids(), [
+      "json",
+      "markdown",
+      "sarif",
+      "terminal",
+      "gitlab-sast",
+    ]);
+    assert.deepEqual(BUILTIN_REPORTER_REGISTRY.formats(), [
+      "json",
+      "markdown",
+      "sarif",
+      "terminal",
+      "gitlab-sast",
+    ]);
 
     for (const adapter of BUILTIN_REPORTER_REGISTRY.list()) {
       assert.equal(adapter.apiVersion, 1);
