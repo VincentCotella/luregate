@@ -32,7 +32,21 @@ kubectl -n luregate-decoy rollout status deployment/luregate-decoy
 kubectl apply -f kits/kubernetes/ingress.yaml
 ```
 
-## 2. Verify
+## 2. Validate locally (no cluster access)
+
+Render and validate the Kustomize bundle offline without any kubeconfig, cluster access, or `apply`/`delete`:
+
+```bash
+kubectl version --client
+kubectl kustomize kits/kubernetes
+node --test kits/deploy-kits.test.mjs kits/render-deploy-kits.test.mjs
+# Fail instead of skipping if kubectl or helm is missing on PATH:
+LUREGATE_REQUIRE_K8S_TOOLS=1 node --test kits/render-deploy-kits.test.mjs
+```
+
+When `kubectl` or `helm` is absent from `PATH`, `kits/render-deploy-kits.test.mjs` marks those tests as skipped (never as passed).
+
+## 3. Verify in-cluster
 
 Private control plane (port-forward stays off public ingress):
 
@@ -68,9 +82,9 @@ curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/inbox
 - **Snippet annotations required:** `ingress-nginx` disables `server-snippet` and `configuration-snippet` by default unless `allow-snippet-annotations` is enabled. If snippets are disabled or ignored (or another controller is used), the `403` deny rules and header stripping will not take effect.
 - **Path normalization edge cases:** Nginx `location ~*` relies on default `merge_slashes on` to collapse duplicate slashes (such as `/decoy//metrics`). `@luregate/decoy` also refuses private routes when `X-Luregate-Public-Proxy: 1` is set as defense in depth.
 - **Private metrics scraping:** keep `/metrics` off public Ingress. The default [`networkpolicy.yaml`](./networkpolicy.yaml) only allows TCP `4040` from namespaces labeled `luregate.dev/ingress-allowed: "true"`; scrape over `port-forward` or an explicit internal scraper policy.
-- **Static verification only without `kubectl`:** `kits/deploy-kits.test.mjs` skips `kubectl kustomize` when `kubectl` is absent; run it and validate against your target controller before applying.
+- **Client-side render validation only:** `kubectl kustomize` does not validate against a live Kubernetes API server, admission webhooks (such as Pod Security Admission), CNI `NetworkPolicy` enforcement, or runtime `ingress-nginx` config parsing. When `kubectl` is absent from `PATH`, `kits/deploy-kits.test.mjs` and `kits/render-deploy-kits.test.mjs` skip CLI rendering checks rather than reporting a pass.
 
-## 3. Instant kill-switch
+## 4. Instant kill-switch
 
 Hot-disable via the writable `/run/luregate` `emptyDir` volume:
 
@@ -84,7 +98,7 @@ Re-enable by removing the file:
 kubectl -n luregate-decoy exec deploy/luregate-decoy -- rm -f /run/luregate/DISABLE
 ```
 
-## 4. Clean removal
+## 5. Clean removal
 
 ```bash
 kubectl delete -f kits/kubernetes/ingress.yaml --ignore-not-found

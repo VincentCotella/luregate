@@ -1,3 +1,6 @@
+{{- if or (kindIs "bool" .Values.replicaCount) (not (regexMatch "^[0-9]+$" (toString .Values.replicaCount))) -}}
+{{- fail "luregate-decoy replicaCount must be a non-negative integer (0 or 1); shared storage across multiple replicas is not validated yet." -}}
+{{- end -}}
 {{- if gt (int .Values.replicaCount) 1 -}}
 {{- fail "luregate-decoy only supports replicaCount: 1 (single memory-backed replica); shared storage across multiple replicas is not validated yet." -}}
 {{- end -}}
