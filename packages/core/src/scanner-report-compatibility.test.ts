@@ -60,13 +60,13 @@ function withTempDir(prefix: string, fn: (dir: string) => void): void {
   }
 }
 
-test("captured fixtures are sanitized and contain no local paths, timestamps leaks, or key prefixes", () => {
+test("captured fixtures use normalized timestamps and omit local paths and credential prefixes", () => {
   const files = listFilesRecursive(CAPTURED_FIXTURES_DIR);
   assert.equal(files.length, 14);
 
   const forbiddenPatterns: Array<{ label: string; regex: RegExp }> = [
-    { label: "temp capture path", regex: /\/tmp\/luregate-compat/ },
-    { label: "home directory path", regex: /\/home\// },
+    { label: "local path", regex: /\/(?:tmp|home|Users)\// },
+    { label: "original timestamp", regex: /\b(?!2026-01-01T00:00:00Z\b)\d{4}-\d{2}-\d{2}T\d{2}:/ },
     { label: "OpenAI-style prefix", regex: /\bsk-(?:proj|live)-/ },
     { label: "AWS access key prefix", regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
     { label: "GitHub token prefix", regex: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
@@ -74,7 +74,13 @@ test("captured fixtures are sanitized and contain no local paths, timestamps lea
   ];
 
   for (const filePath of files) {
-    const content = readFileSync(filePath, "utf8");
+    let content = readFileSync(filePath, "utf8");
+    if (filePath.endsWith(".jsonl")) {
+      for (const line of content.split("\n").filter(Boolean)) {
+        const encoded = JSON.parse(line)["template-encoded"];
+        if (typeof encoded === "string") content += "\n" + Buffer.from(encoded, "base64").toString("utf8");
+      }
+    }
     for (const { label, regex } of forbiddenPatterns) {
       assert.equal(
         regex.test(content),
