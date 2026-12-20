@@ -4,7 +4,12 @@ import { buildReport } from "../report.js";
 import type { CheckReport, Finding, LuregateConfig } from "../types.js";
 import { runApiAuthChecks, type FetchLike } from "./api-auth.js";
 import { runRlsChecks } from "./rls.js";
-import { runExternalScanners, type ScannerCommandRunner } from "./scanners.js";
+import {
+  BUILTIN_EXTERNAL_SCANNER_REGISTRY,
+  executeExternalScanners,
+  type ExternalScannerRegistry,
+  type ScannerCommandRunner,
+} from "./scanners.js";
 import { runSecretChecks } from "./secrets.js";
 
 const NATIVE_CHECK_ID_RE = /^[a-z][a-z0-9-]*$/;
@@ -369,16 +374,35 @@ function runSyncNativePhase(
   return { findings, selectedAsync };
 }
 
+function assertDisjointRegistries(
+  nativeRegistry: NativeCheckRegistry,
+  scannerRegistry: ExternalScannerRegistry,
+): void {
+  for (const id of scannerRegistry.ids()) {
+    if (nativeRegistry.has(id)) {
+      throw new Error(
+        `Duplicate check id "${id}" across native and external scanner registries.`,
+      );
+    }
+  }
+}
+
 function runExternalPhase(
   targetDir: string,
   config: LuregateConfig,
   options: CheckExecutionOptions,
+  scannerRegistry: ExternalScannerRegistry,
 ): Finding[] {
   if (config.scanners && config.scanners.length > 0) {
-    return runExternalScanners(targetDir, config.scanners, {
-      runCommand: options.scannerCommandRunner,
-      env: options.env,
-    });
+    return executeExternalScanners(
+      targetDir,
+      config.scanners,
+      {
+        runCommand: options.scannerCommandRunner,
+        env: options.env,
+      },
+      scannerRegistry,
+    );
   }
   return [];
 }
@@ -465,7 +489,9 @@ function ensureExecutedChecks(
 export function executeChecks(
   options: CheckExecutionOptions,
   registry: NativeCheckRegistry = BUILTIN_NATIVE_CHECK_REGISTRY,
+  scannerRegistry: ExternalScannerRegistry = BUILTIN_EXTERNAL_SCANNER_REGISTRY,
 ): CheckReport {
+  assertDisjointRegistries(registry, scannerRegistry);
   const targetDir = resolve(options.targetDir);
   const loaded = loadConfig(targetDir, options.configPath);
 
@@ -478,7 +504,7 @@ export function executeChecks(
     targetDir,
     loaded.config,
   );
-  const externalFindings = runExternalPhase(targetDir, loaded.config, options);
+  const externalFindings = runExternalPhase(targetDir, loaded.config, options, scannerRegistry);
   const findings = ensureExecutedChecks([...syncFindings, ...externalFindings], {
     unrunAsyncCheckIds: selectedAsync.map((item) => item.entry.id),
   });
@@ -494,7 +520,9 @@ export function executeChecks(
 export async function executeChecksAsync(
   options: CheckExecutionOptions,
   registry: NativeCheckRegistry = BUILTIN_NATIVE_CHECK_REGISTRY,
+  scannerRegistry: ExternalScannerRegistry = BUILTIN_EXTERNAL_SCANNER_REGISTRY,
 ): Promise<CheckReport> {
+  assertDisjointRegistries(registry, scannerRegistry);
   const targetDir = resolve(options.targetDir);
   const loaded = loadConfig(targetDir, options.configPath);
 
@@ -507,7 +535,7 @@ export async function executeChecksAsync(
     targetDir,
     loaded.config,
   );
-  const externalFindings = runExternalPhase(targetDir, loaded.config, options);
+  const externalFindings = runExternalPhase(targetDir, loaded.config, options, scannerRegistry);
   const asyncFindings: Finding[] = [];
 
   for (const { entry, selection } of selectedAsync) {

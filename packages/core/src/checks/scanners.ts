@@ -3,7 +3,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redactSecretText } from "../config-redact.js";
-import type { ExternalScannerConfig, ExternalScannerTool, Finding } from "../types.js";
+import type {
+  ExternalScannerConfig,
+  ExternalScannerTool,
+  Finding,
+  SeverityThreshold,
+} from "../types.js";
 import {
   buildInvalidScannerReportFinding,
   buildPartialScannerReportFinding,
@@ -48,6 +53,8 @@ export {
   type ScannerReportSpec,
 };
 
+const EXTERNAL_SCANNER_ID_RE = /^[a-z][a-z0-9-]*$/;
+const SAFE_BASENAME_RE = /^[a-zA-Z0-9._-]+$/;
 const PROBE_TIMEOUT_MS = 10_000;
 const DEFAULT_SECRET_SCANNER_TIMEOUT_MS = 120_000;
 const DEFAULT_SCANNER_TIMEOUT_MS = 180_000;
@@ -76,6 +83,490 @@ export interface ExternalScannerDeps {
   env?: Record<string, string | undefined>;
 }
 
+export interface ExternalScannerCapabilities {
+  readonly filesystem: "none" | "read";
+  readonly network: boolean;
+  readonly subprocess: true;
+  readonly env: boolean;
+}
+
+export type ExternalScannerPrepareContext<C extends ExternalScannerCapabilities> = Readonly<
+  (C["filesystem"] extends "read" ? { readonly targetDir: string } : Record<never, never>) &
+  (C["env"] extends true ? { readonly env: Readonly<Record<string, string | undefined>> } : Record<never, never>)
+>;
+
+export type ExternalScannerBuildArgsContext<
+  TPrepared,
+  C extends ExternalScannerCapabilities,
+> = Readonly<
+  {
+    readonly config: Readonly<ExternalScannerConfig>;
+    readonly prepared: TPrepared;
+    readonly outPath: string;
+  } &
+  (C["filesystem"] extends "read" ? { readonly targetDir: string } : Record<never, never>)
+>;
+
+export type ExternalScannerPrepareResult<TPrepared> =
+  | { readonly ok: true; readonly value: TPrepared }
+  | { readonly ok: false; readonly findings: Finding[] };
+
+export interface ExternalScannerParseContext<TPrepared = unknown> {
+  readonly minSeverity?: SeverityThreshold;
+  readonly prepared: TPrepared;
+}
+
+export type ExternalScannerMissingReportPolicy =
+  | "invalid-report"
+  | "execution-error-on-nonzero";
+
+export type ExternalScannerEmptyExitOnePolicy =
+  | "invalid-report"
+  | "execution-error";
+
+export interface ExternalScannerAdapterDefinition<
+  TPrepared = unknown,
+  TCaps extends ExternalScannerCapabilities = ExternalScannerCapabilities,
+> {
+  readonly id: string;
+  readonly kind: "external-scanner";
+  readonly mode: "sync";
+  readonly command?: string;
+  readonly capabilities: TCaps;
+  readonly defaultTimeoutMs: number;
+  readonly reportFileName: string;
+  readonly allowedExitCodes: readonly number[];
+  readonly usesMinSeverity: boolean;
+  readonly missingReportPolicy: ExternalScannerMissingReportPolicy;
+  readonly emptyExitOnePolicy?: ExternalScannerEmptyExitOnePolicy;
+  readonly emptyExitOneMessage?: string;
+  prepare?(
+    config: Readonly<ExternalScannerConfig>,
+    context: ExternalScannerPrepareContext<TCaps>,
+  ): ExternalScannerPrepareResult<TPrepared>;
+  buildArgs(
+    context: ExternalScannerBuildArgsContext<TPrepared, TCaps>,
+  ): string[];
+  parseReport(
+    rawReport: string,
+    context: ExternalScannerParseContext<TPrepared>,
+  ): Finding[];
+}
+
+// Type-erased collection element for heterogeneous registries.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyExternalScannerAdapterDefinition = ExternalScannerAdapterDefinition<any, any>;
+
+export interface ExternalScannerRegistry {
+  readonly size: number;
+  ids(): readonly string[];
+  list(): readonly AnyExternalScannerAdapterDefinition[];
+  get(id: string): AnyExternalScannerAdapterDefinition | undefined;
+  has(id: string): boolean;
+}
+
+export function defineExternalScannerAdapter<
+  const TCaps extends ExternalScannerCapabilities,
+  TPrepared = undefined,
+>(
+  definition: ExternalScannerAdapterDefinition<TPrepared, TCaps>,
+): ExternalScannerAdapterDefinition<TPrepared, TCaps> {
+  return definition;
+}
+
+function isSafeBasename(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value !== "." &&
+    value !== ".." &&
+    SAFE_BASENAME_RE.test(value)
+  );
+}
+
+function isThenable(value: unknown): boolean {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+function validateAndFreezeAdapter(
+  raw: AnyExternalScannerAdapterDefinition,
+): AnyExternalScannerAdapterDefinition {
+  if (!raw || typeof raw !== "object") {
+    throw new Error("External scanner adapter definition must be an object.");
+  }
+  const id = raw.id;
+  if (typeof id !== "string" || !EXTERNAL_SCANNER_ID_RE.test(id)) {
+    throw new Error(
+      `Invalid external scanner adapter id "${String(id)}": expected lowercase alphanumeric slug matching ${EXTERNAL_SCANNER_ID_RE.source}.`,
+    );
+  }
+  if (raw.kind !== "external-scanner") {
+    throw new Error(
+      `Invalid kind for external scanner adapter "${id}": expected "external-scanner".`,
+    );
+  }
+  if (raw.mode !== "sync") {
+    throw new Error(
+      `Invalid mode for external scanner adapter "${id}": expected "sync".`,
+    );
+  }
+  const command = raw.command ?? id;
+  if (!isSafeBasename(command)) {
+    throw new Error(
+      `Invalid command for external scanner adapter "${id}": expected a safe executable name.`,
+    );
+  }
+  if (!raw.capabilities || typeof raw.capabilities !== "object") {
+    throw new Error(`Missing capabilities for external scanner adapter "${id}".`);
+  }
+
+  const { filesystem, network, subprocess, env } = raw.capabilities as Record<string, unknown>;
+  if (filesystem !== "none" && filesystem !== "read") {
+    throw new Error(
+      `Invalid filesystem capability for external scanner adapter "${id}": expected "none" or "read".`,
+    );
+  }
+  if (typeof network !== "boolean") {
+    throw new Error(
+      `Invalid network capability for external scanner adapter "${id}": expected boolean.`,
+    );
+  }
+  if (subprocess !== true) {
+    throw new Error(
+      `External scanner adapter "${id}" must declare subprocess: true; native checks belong in createNativeCheckRegistry.`,
+    );
+  }
+  if (typeof env !== "boolean") {
+    throw new Error(
+      `Invalid env capability for external scanner adapter "${id}": expected boolean.`,
+    );
+  }
+  if (
+    typeof raw.defaultTimeoutMs !== "number" ||
+    !Number.isFinite(raw.defaultTimeoutMs) ||
+    raw.defaultTimeoutMs <= 0
+  ) {
+    throw new Error(
+      `Invalid defaultTimeoutMs for external scanner adapter "${id}": expected a positive finite number.`,
+    );
+  }
+  if (!isSafeBasename(raw.reportFileName)) {
+    throw new Error(
+      `Invalid reportFileName for external scanner adapter "${id}": expected a safe filename without path separators.`,
+    );
+  }
+  if (
+    !Array.isArray(raw.allowedExitCodes) ||
+    raw.allowedExitCodes.length === 0 ||
+    !raw.allowedExitCodes.every((code) => Number.isInteger(code))
+  ) {
+    throw new Error(
+      `Invalid allowedExitCodes for external scanner adapter "${id}": expected a non-empty array of integers.`,
+    );
+  }
+  if (typeof raw.usesMinSeverity !== "boolean") {
+    throw new Error(
+      `Invalid usesMinSeverity for external scanner adapter "${id}": expected boolean.`,
+    );
+  }
+  if (
+    raw.missingReportPolicy !== "invalid-report" &&
+    raw.missingReportPolicy !== "execution-error-on-nonzero"
+  ) {
+    throw new Error(
+      `Invalid missingReportPolicy for external scanner adapter "${id}": expected "invalid-report" or "execution-error-on-nonzero".`,
+    );
+  }
+  if (
+    raw.emptyExitOnePolicy !== undefined &&
+    raw.emptyExitOnePolicy !== "invalid-report" &&
+    raw.emptyExitOnePolicy !== "execution-error"
+  ) {
+    throw new Error(
+      `Invalid emptyExitOnePolicy for external scanner adapter "${id}": expected "invalid-report" or "execution-error".`,
+    );
+  }
+  if (raw.allowedExitCodes.includes(1) && raw.emptyExitOnePolicy === undefined) {
+    throw new Error(
+      `External scanner adapter "${id}" allows exit code 1 and must declare emptyExitOnePolicy.`,
+    );
+  }
+  if (
+    raw.emptyExitOneMessage !== undefined &&
+    (typeof raw.emptyExitOneMessage !== "string" || raw.emptyExitOneMessage.trim() === "")
+  ) {
+    throw new Error(
+      `Invalid emptyExitOneMessage for external scanner adapter "${id}": expected a non-empty string.`,
+    );
+  }
+  if (raw.prepare !== undefined && typeof raw.prepare !== "function") {
+    throw new Error(
+      `Invalid prepare hook for external scanner adapter "${id}": expected a function.`,
+    );
+  }
+  if (typeof raw.buildArgs !== "function") {
+    throw new Error(
+      `External scanner adapter "${id}" must provide a buildArgs(context) function.`,
+    );
+  }
+  if (typeof raw.parseReport !== "function") {
+    throw new Error(
+      `External scanner adapter "${id}" must provide a parseReport(rawReport, context) function.`,
+    );
+  }
+
+  const frozenCapabilities: ExternalScannerCapabilities = Object.freeze({
+    filesystem,
+    network,
+    subprocess: true as const,
+    env,
+  });
+  const frozenAllowedExitCodes = Object.freeze([...raw.allowedExitCodes]);
+
+  return Object.freeze({
+    id,
+    kind: "external-scanner" as const,
+    mode: "sync" as const,
+    command,
+    capabilities: frozenCapabilities,
+    defaultTimeoutMs: raw.defaultTimeoutMs,
+    reportFileName: raw.reportFileName,
+    allowedExitCodes: frozenAllowedExitCodes,
+    usesMinSeverity: raw.usesMinSeverity,
+    missingReportPolicy: raw.missingReportPolicy,
+    ...(raw.emptyExitOnePolicy !== undefined
+      ? { emptyExitOnePolicy: raw.emptyExitOnePolicy }
+      : {}),
+    ...(raw.emptyExitOneMessage !== undefined
+      ? { emptyExitOneMessage: raw.emptyExitOneMessage }
+      : {}),
+    ...(raw.prepare !== undefined ? { prepare: raw.prepare } : {}),
+    buildArgs: raw.buildArgs,
+    parseReport: raw.parseReport,
+  });
+}
+
+export function createExternalScannerRegistry(
+  definitions: readonly AnyExternalScannerAdapterDefinition[],
+): ExternalScannerRegistry {
+  if (!Array.isArray(definitions)) {
+    throw new Error("External scanner adapter definitions must be an array.");
+  }
+
+  const ordered: AnyExternalScannerAdapterDefinition[] = [];
+  const byId = new Map<string, AnyExternalScannerAdapterDefinition>();
+
+  for (const raw of definitions) {
+    const entry = validateAndFreezeAdapter(raw);
+    if (byId.has(entry.id)) {
+      throw new Error(`Duplicate external scanner adapter id: "${entry.id}".`);
+    }
+    byId.set(entry.id, entry);
+    ordered.push(entry);
+  }
+
+  const frozenEntries = Object.freeze(ordered);
+  const frozenIds = Object.freeze(ordered.map((entry) => entry.id));
+
+  return Object.freeze({
+    size: frozenEntries.length,
+    ids: () => frozenIds,
+    list: () => frozenEntries,
+    get: (id: string) => byId.get(id),
+    has: (id: string) => byId.has(id),
+  });
+}
+
+function createSecretScannerAdapter(tool: "gitleaks" | "betterleaks") {
+  return defineExternalScannerAdapter({
+    id: tool,
+    kind: "external-scanner",
+    mode: "sync",
+    capabilities: {
+      filesystem: "read",
+      network: false,
+      subprocess: true,
+      env: false,
+    },
+    defaultTimeoutMs: DEFAULT_SECRET_SCANNER_TIMEOUT_MS,
+    reportFileName: "report.json",
+    allowedExitCodes: [0, 1],
+    usesMinSeverity: false,
+    missingReportPolicy: "invalid-report",
+    emptyExitOnePolicy: "invalid-report",
+    emptyExitOneMessage: `${tool} exited with code 1 (leaks detected) but the report contained 0 findings.`,
+    buildArgs({ config, outPath, targetDir }) {
+      return [
+        "detect",
+        "--source",
+        targetDir,
+        "--no-git",
+        "--report-format",
+        "json",
+        "--report-path",
+        outPath,
+        ...(config.extraArgs ?? []),
+      ];
+    },
+    parseReport(rawReport) {
+      return parseScannerReport(tool, rawReport);
+    },
+  });
+}
+
+function createSastScannerAdapter(tool: "opengrep" | "semgrep") {
+  return defineExternalScannerAdapter({
+    id: tool,
+    kind: "external-scanner",
+    mode: "sync",
+    capabilities: {
+      filesystem: "read",
+      network: false,
+      subprocess: true,
+      env: false,
+    },
+    defaultTimeoutMs: DEFAULT_SCANNER_TIMEOUT_MS,
+    reportFileName: "sast.json",
+    allowedExitCodes: [0, 1],
+    usesMinSeverity: true,
+    missingReportPolicy: "execution-error-on-nonzero",
+    emptyExitOnePolicy: "execution-error",
+    emptyExitOneMessage: `${tool} exited with code 1 without any blocking findings.`,
+    buildArgs({ config, outPath, targetDir }) {
+      return [
+        "scan",
+        "--json",
+        "--output",
+        outPath,
+        ...(config.extraArgs ?? []),
+        targetDir,
+      ];
+    },
+    parseReport(rawReport, context) {
+      return parseScannerReport(tool, rawReport, { minSeverity: context.minSeverity });
+    },
+  });
+}
+
+export const gitleaksScannerAdapter = createSecretScannerAdapter("gitleaks");
+export const betterleaksScannerAdapter = createSecretScannerAdapter("betterleaks");
+
+export const trivyScannerAdapter = defineExternalScannerAdapter({
+  id: "trivy",
+  kind: "external-scanner",
+  mode: "sync",
+  capabilities: {
+    filesystem: "read",
+    network: false,
+    subprocess: true,
+    env: false,
+  },
+  defaultTimeoutMs: DEFAULT_SCANNER_TIMEOUT_MS,
+  reportFileName: "trivy.json",
+  allowedExitCodes: [0, 1],
+  usesMinSeverity: true,
+  missingReportPolicy: "execution-error-on-nonzero",
+  emptyExitOnePolicy: "execution-error",
+  emptyExitOneMessage: "trivy exited with code 1 without any blocking findings.",
+  buildArgs({ config, outPath, targetDir }) {
+    return [
+      "fs",
+      "--scanners",
+      "vuln,misconfig",
+      "--format",
+      "json",
+      "--output",
+      outPath,
+      ...(config.extraArgs ?? []),
+      targetDir,
+    ];
+  },
+  parseReport(rawReport, context) {
+    return parseScannerReport("trivy", rawReport, { minSeverity: context.minSeverity });
+  },
+});
+
+export const opengrepScannerAdapter = createSastScannerAdapter("opengrep");
+export const semgrepScannerAdapter = createSastScannerAdapter("semgrep");
+
+export const nucleiScannerAdapter = defineExternalScannerAdapter({
+  id: "nuclei",
+  kind: "external-scanner",
+  mode: "sync",
+  capabilities: {
+    filesystem: "none",
+    network: true,
+    subprocess: true,
+    env: true,
+  },
+  defaultTimeoutMs: DEFAULT_SCANNER_TIMEOUT_MS,
+  reportFileName: "nuclei.jsonl",
+  allowedExitCodes: [0],
+  usesMinSeverity: true,
+  missingReportPolicy: "invalid-report",
+  prepare(config, context) {
+    const required = config.required ?? true;
+    const rawUrl =
+      config.targetUrl ?? (config.targetUrlEnv ? context.env[config.targetUrlEnv] : undefined);
+    const targetUrl = rawUrl?.trim() ? rawUrl.trim() : undefined;
+    if (!targetUrl) {
+      return {
+        ok: false,
+        findings: [
+          {
+            ruleId: "EXT-NUCLEI-NOURL",
+            needsConfiguration: true,
+            category: "scanner",
+            status: required ? "incomplete" : "skipped",
+            severity: required ? "high" : "info",
+            sourceTool: "nuclei",
+            title: required
+              ? "Nuclei target staging URL not configured"
+              : 'Optional scanner "nuclei" skipped (staging URL not configured)',
+            summary: required
+              ? `Set "${config.targetUrlEnv ?? "targetUrl"}" to run Nuclei non-destructive checks against staging.`
+              : `Staging URL ("${config.targetUrlEnv ?? "targetUrl"}") is not configured for optional Nuclei scanner (skipped, not counted as passed).`,
+            evidence: "Missing staging URL for Nuclei adapter.",
+          },
+        ],
+      };
+    }
+    return { ok: true, value: { targetUrl } };
+  },
+  buildArgs({ config, prepared, outPath }) {
+    return [
+      "-u",
+      prepared.targetUrl,
+      "-jsonl",
+      "-o",
+      outPath,
+      "-rl",
+      "10",
+      "-etags",
+      "dos,fuzz,intrusive",
+      ...(config.extraArgs ?? []),
+    ];
+  },
+  parseReport(rawReport, context) {
+    return parseScannerReport("nuclei", rawReport, { minSeverity: context.minSeverity });
+  },
+});
+
+export const BUILTIN_EXTERNAL_SCANNER_ADAPTERS = Object.freeze([
+  gitleaksScannerAdapter,
+  betterleaksScannerAdapter,
+  trivyScannerAdapter,
+  opengrepScannerAdapter,
+  semgrepScannerAdapter,
+  nucleiScannerAdapter,
+] as const);
+
+export const BUILTIN_EXTERNAL_SCANNER_REGISTRY: ExternalScannerRegistry =
+  createExternalScannerRegistry(BUILTIN_EXTERNAL_SCANNER_ADAPTERS);
+
 const defaultScannerCommandRunner: ScannerCommandRunner = (command, args, options) => {
   const res = spawnSync(command, args, options);
   return {
@@ -101,6 +592,13 @@ class ScannerExecutionError extends Error {
   }
 }
 
+class ScannerAdapterContractError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ScannerAdapterContractError";
+  }
+}
+
 function isTimeoutResult(res: ScannerCommandResult): boolean {
   if (!res.error) return false;
   return res.error.code === "ETIMEDOUT" || /\bETIMEDOUT\b/i.test(res.error.message);
@@ -111,11 +609,65 @@ function formatExecutionDetail(stderr: string | undefined, fallback: string): st
   return redactSecretText(trimmed || fallback);
 }
 
+function buildInvalidReportFinding(tool: string, summary: string): Finding {
+  return buildInvalidScannerReportFinding(tool as ExternalScannerTool, summary);
+}
+
+function formatUnregisteredScannerFinding(rawTool: unknown): Finding {
+  const safeTool =
+    typeof rawTool === "string" && EXTERNAL_SCANNER_ID_RE.test(rawTool)
+      ? rawTool
+      : "unknown";
+  const displayTool =
+    typeof rawTool === "string" && rawTool.trim().length > 0
+      ? redactSecretText(rawTool.trim())
+      : "unknown";
+  return {
+    ruleId: `EXT-${safeTool.toUpperCase()}-ERR`,
+    category: "scanner",
+    status: "incomplete",
+    severity: "high",
+    sourceTool: safeTool,
+    title: `Scanner "${displayTool}" adapter is not registered`,
+    summary: `No external scanner adapter is registered for "${displayTool}".`,
+    evidence: "An unregistered scanner never counts as passing or skipped.",
+  };
+}
+
+function formatScannerErrorFinding(toolId: string, err: unknown): Finding {
+  const upperTool = toolId.toUpperCase();
+  if (err instanceof ScannerTimeoutError) {
+    return {
+      ruleId: `EXT-${upperTool}-TIMEOUT`,
+      category: "scanner",
+      status: "incomplete",
+      severity: "high",
+      sourceTool: toolId,
+      title: `Scanner "${toolId}" timed out`,
+      summary: err.message,
+      evidence: "A timed-out scanner execution never counts as passing.",
+    };
+  }
+  if (err instanceof ScannerInvalidReportError) {
+    return buildInvalidReportFinding(toolId, err.message);
+  }
+  return {
+    ruleId: `EXT-${upperTool}-ERR`,
+    category: "scanner",
+    status: "incomplete",
+    severity: "high",
+    sourceTool: toolId,
+    title: `Scanner "${toolId}" execution failed`,
+    summary: redactSecretText(err instanceof Error ? err.message : String(err)),
+    evidence: "A failed scanner execution never counts as passing.",
+  };
+}
+
 function probeScannerBinary(
-  tool: ExternalScannerTool,
+  command: string,
   runCommand: ScannerCommandRunner,
 ): { available: true } | { available: false; timedOut: boolean; detail: string } {
-  const probe = runCommand(tool, ["--version"], {
+  const probe = runCommand(command, ["--version"], {
     encoding: "utf8",
     timeout: PROBE_TIMEOUT_MS,
   });
@@ -126,13 +678,13 @@ function probeScannerBinary(
     return {
       available: false,
       timedOut: true,
-      detail: `Command "${tool} --version" timed out after ${PROBE_TIMEOUT_MS}ms.`,
+      detail: `Command "${command} --version" timed out after ${PROBE_TIMEOUT_MS}ms.`,
     };
   }
   return {
     available: false,
     timedOut: false,
-    detail: `Command "${tool} --version" unavailable on PATH.`,
+    detail: `Command "${command} --version" unavailable on PATH.`,
   };
 }
 
@@ -140,62 +692,148 @@ export function isScannerBinaryAvailable(
   tool: ExternalScannerTool,
   deps?: { runCommand?: ScannerCommandRunner },
 ): boolean {
+  const adapter = BUILTIN_EXTERNAL_SCANNER_REGISTRY.get(tool);
+  if (!adapter) {
+    return false;
+  }
   const runCommand = deps?.runCommand ?? defaultScannerCommandRunner;
-  return probeScannerBinary(tool, runCommand).available;
+  return probeScannerBinary(adapter.command ?? adapter.id, runCommand).available;
 }
 
 function assertNoProcessErrorOrTimeout(
-  tool: ExternalScannerTool,
+  toolId: string,
   res: ScannerCommandResult,
   timeoutMs: number,
 ): void {
   if (isTimeoutResult(res)) {
-    throw new ScannerTimeoutError(`Scanner "${tool}" timed out after ${timeoutMs}ms.`);
+    throw new ScannerTimeoutError(`Scanner "${toolId}" timed out after ${timeoutMs}ms.`);
   }
   if (res.error) {
     throw new ScannerExecutionError(
-      `Scanner "${tool}" failed to execute: ${redactSecretText(res.error.message)}`,
+      `Scanner "${toolId}" failed to execute: ${redactSecretText(res.error.message)}`,
     );
   }
   if (res.signal) {
-    throw new ScannerExecutionError(`Scanner "${tool}" terminated by signal ${res.signal}.`);
+    throw new ScannerExecutionError(`Scanner "${toolId}" terminated by signal ${res.signal}.`);
   }
 }
 
-function readRequiredReportFile(tool: ExternalScannerTool, outPath: string): string {
+function freezeScannerConfig(sc: ExternalScannerConfig): Readonly<ExternalScannerConfig> {
+  return Object.freeze({
+    ...sc,
+    ...(sc.extraArgs !== undefined
+      ? { extraArgs: Object.freeze([...sc.extraArgs]) as unknown as string[] }
+      : {}),
+  });
+}
+
+function buildPrepareContext(
+  capabilities: ExternalScannerCapabilities,
+  targetDir: string,
+  env?: Record<string, string | undefined>,
+): Readonly<{
+  targetDir?: string;
+  env?: Readonly<Record<string, string | undefined>>;
+}> {
+  const context: {
+    targetDir?: string;
+    env?: Readonly<Record<string, string | undefined>>;
+  } = {};
+  if (capabilities.filesystem === "read") {
+    context.targetDir = targetDir;
+  }
+  if (capabilities.env) {
+    context.env = Object.freeze({ ...(env ?? process.env) });
+  }
+  return Object.freeze(context);
+}
+
+function buildArgsContext(
+  capabilities: ExternalScannerCapabilities,
+  config: Readonly<ExternalScannerConfig>,
+  prepared: unknown,
+  outPath: string,
+  targetDir: string,
+): Readonly<{
+  config: Readonly<ExternalScannerConfig>;
+  prepared: unknown;
+  outPath: string;
+  targetDir?: string;
+}> {
+  const context: {
+    config: Readonly<ExternalScannerConfig>;
+    prepared: unknown;
+    outPath: string;
+    targetDir?: string;
+  } = {
+    config,
+    prepared,
+    outPath,
+  };
+  if (capabilities.filesystem === "read") {
+    context.targetDir = targetDir;
+  }
+  return Object.freeze(context);
+}
+
+function readReportOutput(
+  adapter: AnyExternalScannerAdapterDefinition,
+  res: ScannerCommandResult,
+  outPath: string,
+): string {
+  const toolId = adapter.id;
   if (!existsSync(outPath)) {
+    if (adapter.missingReportPolicy === "execution-error-on-nonzero") {
+      if (res.status !== 0) {
+        throw new ScannerExecutionError(
+          formatExecutionDetail(res.stderr, `${toolId} exited with code ${res.status}`),
+        );
+      }
+      throw new ScannerInvalidReportError(
+        `Scanner "${toolId}" exited with code 0 but did not produce the expected report file.`,
+      );
+    }
     throw new ScannerInvalidReportError(
-      `Scanner "${tool}" did not produce the expected report file.`,
-      tool,
+      `Scanner "${toolId}" did not produce the expected report file.`,
     );
   }
   return readFileSync(outPath, "utf8");
 }
 
 /**
- * Runs configured external OSS scanners with strict fail-safe semantics:
- * - Missing optional binary (or missing optional Nuclei URL) -> "skipped" (never "pass").
- * - Missing required binary (or missing required Nuclei URL) -> "incomplete".
- * - Timeouts, signals, non-zero errors, missing report files, or malformed reports -> "incomplete".
- * - Partial reports (non-benign Opengrep/Semgrep `errors[]`, non-empty Trivy `Results[].Secrets`)
- *   preserve valid findings and emit explicit `EXT-<TOOL>-PARTIAL-REPORT` ("incomplete") diagnostics.
+ * Executes configured external OSS scanner adapters from an internal typed registry,
+ * preserving the caller's exact configured order and strict fail-safe semantics:
+ * - Missing optional binary (or unsatisfied optional prepare check) -> "skipped" (never "pass").
+ * - Missing required binary (or unsatisfied required prepare check) -> "incomplete".
+ * - Unregistered scanner IDs -> "incomplete" (never "pass" or "skipped").
+ * - Timeouts, signals, non-allowed exit codes, missing report files, or malformed reports -> "incomplete".
+ * - Partial reports preserve valid findings and emit explicit `EXT-<TOOL>-PARTIAL-REPORT` ("incomplete") diagnostics.
  * - Only a clean run with a valid, complete parsed report and zero blocking findings emits "pass".
  */
-export function runExternalScanners(
+export function executeExternalScanners(
   targetDir: string,
   scanners: ExternalScannerConfig[],
   deps?: ExternalScannerDeps,
+  registry: ExternalScannerRegistry = BUILTIN_EXTERNAL_SCANNER_REGISTRY,
 ): Finding[] {
   const runCommand = deps?.runCommand ?? defaultScannerCommandRunner;
-  const env = deps?.env ?? process.env;
   const findings: Finding[] = [];
 
   for (const sc of scanners) {
-    const minSeverity = sc.minSeverity ?? "high";
-    const required = sc.required ?? true;
-    const upperTool = sc.tool.toUpperCase();
+    const adapter = registry.get(sc.tool);
+    if (!adapter) {
+      findings.push(formatUnregisteredScannerFinding(sc.tool));
+      continue;
+    }
 
-    const probe = probeScannerBinary(sc.tool, runCommand);
+    const frozenConfig = freezeScannerConfig(sc);
+    const minSeverity = frozenConfig.minSeverity ?? "high";
+    const required = frozenConfig.required ?? true;
+    const toolId = adapter.id;
+    const command = adapter.command ?? adapter.id;
+    const upperTool = toolId.toUpperCase();
+
+    const probe = probeScannerBinary(command, runCommand);
     if (!probe.available) {
       if (probe.timedOut) {
         findings.push({
@@ -203,8 +841,8 @@ export function runExternalScanners(
           category: "scanner",
           status: "incomplete",
           severity: "high",
-          sourceTool: sc.tool,
-          title: `Scanner "${sc.tool}" availability check timed out`,
+          sourceTool: toolId,
+          title: `Scanner "${toolId}" availability check timed out`,
           summary: probe.detail,
           evidence: "A timed-out scanner check never counts as passing or skipped.",
         });
@@ -214,185 +852,119 @@ export function runExternalScanners(
           category: "scanner",
           status: required ? "incomplete" : "skipped",
           severity: required ? "high" : "info",
-          sourceTool: sc.tool,
+          sourceTool: toolId,
           title: required
-            ? `Required scanner "${sc.tool}" is not installed`
-            : `Optional scanner "${sc.tool}" skipped (not installed)`,
+            ? `Required scanner "${toolId}" is not installed`
+            : `Optional scanner "${toolId}" skipped (not installed)`,
           summary: required
-            ? `Scanner "${sc.tool}" is configured as required in luregate.config.json, so the check cannot pass without it.`
-            : `Scanner "${sc.tool}" is not available on PATH and is marked optional (skipped, not counted as passed).`,
+            ? `Scanner "${toolId}" is configured as required in luregate.config.json, so the check cannot pass without it.`
+            : `Scanner "${toolId}" is not available on PATH and is marked optional (skipped, not counted as passed).`,
           evidence: probe.detail,
           assistantPrompt: required
-            ? `Install "${sc.tool}" in your local environment / CI runner, or set "required": false in luregate.config.json if optional.`
+            ? `Install "${toolId}" in your local environment / CI runner, or set "required": false in luregate.config.json if optional.`
             : undefined,
         });
       }
       continue;
     }
 
-    let nucleiTargetUrl: string | undefined;
-    if (sc.tool === "nuclei") {
-      const rawUrl =
-        sc.targetUrl ?? (sc.targetUrlEnv ? env[sc.targetUrlEnv] : undefined);
-      nucleiTargetUrl = rawUrl?.trim() ? rawUrl.trim() : undefined;
-      if (!nucleiTargetUrl) {
-        findings.push({
-          ruleId: "EXT-NUCLEI-NOURL",
-          needsConfiguration: true,
-          category: "scanner",
-          status: required ? "incomplete" : "skipped",
-          severity: required ? "high" : "info",
-          sourceTool: "nuclei",
-          title: required
-            ? "Nuclei target staging URL not configured"
-            : "Optional scanner \"nuclei\" skipped (staging URL not configured)",
-          summary: required
-            ? `Set "${sc.targetUrlEnv ?? "targetUrl"}" to run Nuclei non-destructive checks against staging.`
-            : `Staging URL ("${sc.targetUrlEnv ?? "targetUrl"}") is not configured for optional Nuclei scanner (skipped, not counted as passed).`,
-          evidence: "Missing staging URL for Nuclei adapter.",
-        });
+    let prepared: unknown = undefined;
+    if (adapter.prepare) {
+      const prepareContext = buildPrepareContext(adapter.capabilities, targetDir, deps?.env);
+      let prepareResult: ExternalScannerPrepareResult<unknown>;
+      try {
+        prepareResult = adapter.prepare(frozenConfig, prepareContext);
+      } catch (err) {
+        findings.push(formatScannerErrorFinding(toolId, err));
         continue;
       }
+      if (isThenable(prepareResult)) {
+        throw new ScannerAdapterContractError(
+          `External scanner adapter "${toolId}" prepare() returned a Promise; scanner adapters must be synchronous.`,
+        );
+      }
+      if (
+        !prepareResult ||
+        typeof prepareResult !== "object" ||
+        typeof prepareResult.ok !== "boolean"
+      ) {
+        throw new ScannerAdapterContractError(
+          `External scanner adapter "${toolId}" prepare() must return { ok: true, value } or { ok: false, findings }.`,
+        );
+      }
+      if (!prepareResult.ok) {
+        if (!Array.isArray(prepareResult.findings) || prepareResult.findings.length === 0) {
+          throw new ScannerAdapterContractError(
+            `External scanner adapter "${toolId}" prepare() failure must return a non-empty findings array.`,
+          );
+        }
+        findings.push(...prepareResult.findings);
+        continue;
+      }
+      prepared = prepareResult.value;
     }
 
-    const tmp = mkdtempSync(join(tmpdir(), `luregate-${sc.tool}-`));
+    const tmp = mkdtempSync(join(tmpdir(), `luregate-${toolId}-`));
     try {
-      let parsed: Finding[] = [];
+      const timeoutMs = frozenConfig.timeoutMs ?? adapter.defaultTimeoutMs;
+      const outPath = join(tmp, adapter.reportFileName);
+      const argsContext = buildArgsContext(
+        adapter.capabilities,
+        frozenConfig,
+        prepared,
+        outPath,
+        targetDir,
+      );
+      const args = adapter.buildArgs(argsContext);
+      if (isThenable(args)) {
+        throw new ScannerAdapterContractError(
+          `External scanner adapter "${toolId}" buildArgs() returned a Promise; scanner adapters must be synchronous.`,
+        );
+      }
+      if (!Array.isArray(args) || !args.every((arg) => typeof arg === "string")) {
+        throw new ScannerAdapterContractError(
+          `External scanner adapter "${toolId}" buildArgs() must return an array of strings.`,
+        );
+      }
 
-      if (sc.tool === "gitleaks" || sc.tool === "betterleaks") {
-        const timeoutMs = sc.timeoutMs ?? DEFAULT_SECRET_SCANNER_TIMEOUT_MS;
-        const outPath = join(tmp, "report.json");
-        const args = [
-          "detect",
-          "--source",
-          targetDir,
-          "--no-git",
-          "--report-format",
-          "json",
-          "--report-path",
-          outPath,
-          ...(sc.extraArgs ?? []),
-        ];
-        const res = runCommand(sc.tool, args, { encoding: "utf8", timeout: timeoutMs });
-        assertNoProcessErrorOrTimeout(sc.tool, res, timeoutMs);
-        if (res.status !== 0 && res.status !== 1) {
-          throw new ScannerExecutionError(
-            formatExecutionDetail(res.stderr, `${sc.tool} exited with code ${res.status}`),
-          );
-        }
-        const raw = readRequiredReportFile(sc.tool, outPath);
-        parsed = parseScannerReport(sc.tool, raw);
-        if (res.status === 1 && parsed.length === 0) {
-          throw new ScannerInvalidReportError(
-            `${sc.tool} exited with code 1 (leaks detected) but the report contained 0 findings.`,
-            sc.tool,
-          );
-        }
-      } else if (sc.tool === "trivy") {
-        const timeoutMs = sc.timeoutMs ?? DEFAULT_SCANNER_TIMEOUT_MS;
-        const outPath = join(tmp, "trivy.json");
-        const res = runCommand(
-          "trivy",
-          [
-            "fs",
-            "--scanners",
-            "vuln,misconfig",
-            "--format",
-            "json",
-            "--output",
-            outPath,
-            ...(sc.extraArgs ?? []),
-            targetDir,
-          ],
-          { encoding: "utf8", timeout: timeoutMs },
+      const res = runCommand(command, [...args], { encoding: "utf8", timeout: timeoutMs });
+      assertNoProcessErrorOrTimeout(toolId, res, timeoutMs);
+      if (res.status === null || !adapter.allowedExitCodes.includes(res.status)) {
+        throw new ScannerExecutionError(
+          formatExecutionDetail(res.stderr, `${toolId} exited with code ${res.status}`),
         );
-        assertNoProcessErrorOrTimeout("trivy", res, timeoutMs);
-        if (res.status !== 0 && res.status !== 1) {
-          throw new ScannerExecutionError(
-            formatExecutionDetail(res.stderr, `trivy exited with code ${res.status}`),
-          );
-        }
-        if (!existsSync(outPath)) {
-          if (res.status !== 0) {
-            throw new ScannerExecutionError(
-              formatExecutionDetail(res.stderr, `trivy exited with code ${res.status}`),
-            );
-          }
-          throw new ScannerInvalidReportError(
-            'Scanner "trivy" exited with code 0 but did not produce the expected report file.',
-            "trivy",
-          );
-        }
-        parsed = parseScannerReport("trivy", readFileSync(outPath, "utf8"), { minSeverity });
-        if (res.status === 1 && parsed.length === 0) {
-          throw new ScannerExecutionError(
-            formatExecutionDetail(
-              res.stderr,
-              "trivy exited with code 1 without any blocking findings.",
-            ),
-          );
-        }
-      } else if (sc.tool === "opengrep" || sc.tool === "semgrep") {
-        const timeoutMs = sc.timeoutMs ?? DEFAULT_SCANNER_TIMEOUT_MS;
-        const outPath = join(tmp, "sast.json");
-        const res = runCommand(
-          sc.tool,
-          ["scan", "--json", "--output", outPath, ...(sc.extraArgs ?? []), targetDir],
-          { encoding: "utf8", timeout: timeoutMs },
+      }
+
+      const rawReport = readReportOutput(adapter, res, outPath);
+      const parseContext: Readonly<ExternalScannerParseContext<unknown>> = Object.freeze(
+        adapter.usesMinSeverity ? { minSeverity, prepared } : { prepared },
+      );
+      const parsed = adapter.parseReport(rawReport, parseContext);
+      if (isThenable(parsed)) {
+        throw new ScannerAdapterContractError(
+          `External scanner adapter "${toolId}" parseReport() returned a Promise; scanner adapters must be synchronous.`,
         );
-        assertNoProcessErrorOrTimeout(sc.tool, res, timeoutMs);
-        if (res.status !== 0 && res.status !== 1) {
-          throw new ScannerExecutionError(
-            formatExecutionDetail(res.stderr, `${sc.tool} exited with code ${res.status}`),
-          );
-        }
-        if (!existsSync(outPath)) {
-          if (res.status !== 0) {
-            throw new ScannerExecutionError(
-              formatExecutionDetail(res.stderr, `${sc.tool} exited with code ${res.status}`),
-            );
-          }
-          throw new ScannerInvalidReportError(
-            `Scanner "${sc.tool}" exited with code 0 but did not produce the expected report file.`,
-            sc.tool,
-          );
-        }
-        parsed = parseScannerReport(sc.tool, readFileSync(outPath, "utf8"), { minSeverity });
-        if (res.status === 1 && parsed.length === 0) {
-          throw new ScannerExecutionError(
-            formatExecutionDetail(
-              res.stderr,
-              `${sc.tool} exited with code 1 without any blocking findings.`,
-            ),
-          );
-        }
-      } else if (sc.tool === "nuclei") {
-        const timeoutMs = sc.timeoutMs ?? DEFAULT_SCANNER_TIMEOUT_MS;
-        const outPath = join(tmp, "nuclei.jsonl");
-        const res = runCommand(
-          "nuclei",
-          [
-            "-u",
-            nucleiTargetUrl!,
-            "-jsonl",
-            "-o",
-            outPath,
-            "-rl",
-            "10",
-            "-etags",
-            "dos,fuzz,intrusive",
-            ...(sc.extraArgs ?? []),
-          ],
-          { encoding: "utf8", timeout: timeoutMs },
+      }
+      if (!Array.isArray(parsed)) {
+        throw new ScannerAdapterContractError(
+          `External scanner adapter "${toolId}" parseReport() must return an array of findings.`,
         );
-        assertNoProcessErrorOrTimeout("nuclei", res, timeoutMs);
-        if (res.status !== 0) {
-          throw new ScannerExecutionError(
-            formatExecutionDetail(res.stderr, `nuclei exited with code ${res.status}`),
+      }
+
+      if (res.status === 1 && parsed.length === 0 && adapter.emptyExitOnePolicy) {
+        if (adapter.emptyExitOnePolicy === "invalid-report") {
+          throw new ScannerInvalidReportError(
+            adapter.emptyExitOneMessage ??
+              `${toolId} exited with code 1 but the report contained 0 findings.`,
           );
         }
-        const raw = readRequiredReportFile("nuclei", outPath);
-        parsed = parseScannerReport("nuclei", raw, { minSeverity });
+        throw new ScannerExecutionError(
+          formatExecutionDetail(
+            res.stderr,
+            adapter.emptyExitOneMessage ??
+              `${toolId} exited with code 1 without any blocking findings.`,
+          ),
+        );
       }
 
       if (parsed.length === 0) {
@@ -401,44 +973,35 @@ export function runExternalScanners(
           category: "scanner",
           status: "pass",
           severity: "info",
-          sourceTool: sc.tool,
-          title: `${sc.tool}: no blocking findings`,
-          summary: `External scanner "${sc.tool}" completed with 0 findings at or above "${minSeverity}".`,
-          evidence: `Executed "${sc.tool}" against target and verified its report output.`,
+          sourceTool: toolId,
+          title: `${toolId}: no blocking findings`,
+          summary: `External scanner "${toolId}" completed with 0 findings at or above "${minSeverity}".`,
+          evidence: `Executed "${toolId}" against target and verified its report output.`,
         });
       } else {
         findings.push(...parsed);
       }
     } catch (err) {
-      if (err instanceof ScannerTimeoutError) {
-        findings.push({
-          ruleId: `EXT-${upperTool}-TIMEOUT`,
-          category: "scanner",
-          status: "incomplete",
-          severity: "high",
-          sourceTool: sc.tool,
-          title: `Scanner "${sc.tool}" timed out`,
-          summary: err.message,
-          evidence: "A timed-out scanner execution never counts as passing.",
-        });
-      } else if (err instanceof ScannerInvalidReportError) {
-        findings.push(buildInvalidScannerReportFinding(sc.tool, err.message));
-      } else {
-        findings.push({
-          ruleId: `EXT-${upperTool}-ERR`,
-          category: "scanner",
-          status: "incomplete",
-          severity: "high",
-          sourceTool: sc.tool,
-          title: `Scanner "${sc.tool}" execution failed`,
-          summary: redactSecretText(err instanceof Error ? err.message : String(err)),
-          evidence: "A failed scanner execution never counts as passing.",
-        });
+      if (err instanceof ScannerAdapterContractError) {
+        throw err;
       }
+      findings.push(formatScannerErrorFinding(toolId, err));
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
   }
 
   return findings;
+}
+
+/**
+ * Runs configured external OSS scanners using the built-in internal external scanner registry.
+ * Public API wrapper preserving the existing signature and strict fail-safe semantics.
+ */
+export function runExternalScanners(
+  targetDir: string,
+  scanners: ExternalScannerConfig[],
+  deps?: ExternalScannerDeps,
+): Finding[] {
+  return executeExternalScanners(targetDir, scanners, deps, BUILTIN_EXTERNAL_SCANNER_REGISTRY);
 }
