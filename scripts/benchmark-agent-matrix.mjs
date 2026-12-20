@@ -54,8 +54,56 @@ const SYNTHETIC_SECRETS = Object.freeze({
 // Keep keys in canonical order so the expected digest is independent of the CLI.
 const RELEASE_POLICY = JSON.stringify({ projectName: "agent-matrix", schemaVersion: "0.1.0", secrets: { enabled: true } });
 const POLICY_DIGEST = "sha256:" + createHash("sha256").update(RELEASE_POLICY).digest("hex");
-const ATTEST_ARGS = ["release", "attest", "--report", "report.json", "--release", "1.0.0", "--json"];
-const VERIFY_ARGS = ["release", "verify", "--manifest", "manifest.json", "--expect-release", "1.0.0", "--json"];
+const DECOY_RELEASE_VERSION = "1.0.0";
+const DECOY_MISMATCH_VERSION = "0.9.9";
+const DECOY_PRESENT_SCENARIO = "archived-export";
+const DECOY_MISSING_SCENARIO = "mcp-ghost-tool";
+const DECOY_REQUIRED_SCENARIOS = Object.freeze([DECOY_PRESENT_SCENARIO, DECOY_MISSING_SCENARIO]);
+const DECOY_DESTINATION_LABEL = "synthetic-ops-sink";
+const ATTEST_ARGS = ["release", "attest", "--report", "report.json", "--release", DECOY_RELEASE_VERSION, "--json"];
+const VERIFY_ARGS = ["release", "verify", "--manifest", "manifest.json", "--expect-release", DECOY_RELEASE_VERSION, "--json"];
+const DECOY_ATTEST_ARGS = [...ATTEST_ARGS, "--decoy-file", "decoy.json"];
+const DECOY_VERIFY_ARGS = [
+  ...VERIFY_ARGS,
+  "--expect-policy-digest",
+  POLICY_DIGEST,
+  "--require-decoy",
+  "--expect-decoy-scenario",
+  DECOY_REQUIRED_SCENARIOS[0],
+  "--expect-decoy-scenario",
+  DECOY_REQUIRED_SCENARIOS[1],
+];
+
+function makeSyntheticDecoy(overrides = {}) {
+  return {
+    enabled: true,
+    environment: "synthetic-local",
+    deployedReleaseVersion: DECOY_RELEASE_VERSION,
+    deployedScenarios: [...DECOY_REQUIRED_SCENARIOS],
+    requiredScenarios: [DECOY_PRESENT_SCENARIO],
+    notificationChannelVerified: true,
+    notificationDestinationReachable: true,
+    notificationChannelType: "operational",
+    selfTestExecuted: true,
+    notificationDestinationLabel: DECOY_DESTINATION_LABEL,
+    verifiedAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+const DECOY_MANIFEST_TEMPLATES = Object.freeze({
+  "release-decoy-valid": {},
+  "release-decoy-version-mismatch": { deployedReleaseVersion: DECOY_MISMATCH_VERSION },
+  "release-decoy-scenario-missing": {
+    deployedScenarios: [DECOY_PRESENT_SCENARIO],
+    requiredScenarios: [DECOY_PRESENT_SCENARIO],
+  },
+  "release-decoy-channel-unverified": {
+    notificationChannelVerified: false,
+    notificationDestinationReachable: true,
+    notificationChannelType: "operational",
+  },
+});
 
 export const USAGE = `Usage: node scripts/benchmark-agent-matrix.mjs [options]
 
@@ -958,6 +1006,57 @@ function assertSecretRedacted(runResult, secretValue, failures) {
   }
 }
 
+function assertDecoyVerifyResult(parsed, res, expected, failures) {
+  if (res.stderr.trim() !== "") {
+    failures.push(`Expected empty stderr for JSON release verify output, got ${res.stderrBytes} bytes.`);
+  }
+  if (parsed.verdict !== expected.verdict) {
+    failures.push(`Expected verdict ${JSON.stringify(expected.verdict)}, got ${JSON.stringify(parsed.verdict)}.`);
+  }
+  if (parsed.verified !== expected.verified) {
+    failures.push(`Expected verified ${JSON.stringify(expected.verified)}, got ${JSON.stringify(parsed.verified)}.`);
+  }
+  if (parsed.releaseVersion !== DECOY_RELEASE_VERSION) {
+    failures.push(
+      `Expected releaseVersion ${JSON.stringify(DECOY_RELEASE_VERSION)}, got ${JSON.stringify(parsed.releaseVersion)}.`,
+    );
+  }
+  const expectedChecks = {
+    schemaValid: true,
+    releaseMatches: true,
+    policyDigestMatches: true,
+    freshnessValid: true,
+    decoyValid: expected.decoyValid,
+  };
+  for (const [key, value] of Object.entries(expectedChecks)) {
+    if (parsed.checks?.[key] !== value) {
+      failures.push(`Expected checks.${key}=${JSON.stringify(value)}, got ${JSON.stringify(parsed.checks?.[key])}.`);
+    }
+  }
+  const actualDiagnostics = Array.isArray(parsed.diagnostics) ? parsed.diagnostics : [];
+  if (actualDiagnostics.length !== expected.diagnostics.length) {
+    failures.push(
+      `Expected ${expected.diagnostics.length} diagnostic(s) [${expected.diagnostics.map((d) => d.code).join(", ")}], got ${actualDiagnostics.length} [${actualDiagnostics.map((d) => d.code).join(", ")}].`,
+    );
+    return;
+  }
+  for (const spec of expected.diagnostics) {
+    const match = actualDiagnostics.find((d) => d.code === spec.code);
+    if (!match) {
+      failures.push(`Missing expected diagnostic code ${JSON.stringify(spec.code)}.`);
+      continue;
+    }
+    if (match.kind !== spec.kind || match.severity !== spec.severity || match.path !== spec.path) {
+      failures.push(
+        `Unexpected metadata for ${spec.code}: got kind=${JSON.stringify(match.kind)} severity=${JSON.stringify(match.severity)} path=${JSON.stringify(match.path)}.`,
+      );
+    }
+    if (spec.messagePattern && !spec.messagePattern.test(String(match.message ?? ""))) {
+      failures.push(`Unexpected message for ${spec.code}: ${JSON.stringify(match.message)}.`);
+    }
+  }
+}
+
 /**
  * Returns the full ordered matrix of local CLI workflows verified with closed stdin.
  */
@@ -1317,6 +1416,185 @@ export function buildWorkflowMatrix() {
       },
     },
     {
+      id: "release-attest-decoy",
+      group: "release",
+      description: "Preview an unsigned release manifest binding synthetic Decoy evidence without writing files",
+      command: DECOY_ATTEST_ARGS,
+      fixture: "nextjs-supabase",
+      template: "release-report",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "release attest",
+      zeroWrites: true,
+      prepare(cwd) {
+        writeFileSync(join(cwd, "decoy.json"), `${JSON.stringify(makeSyntheticDecoy(), null, 2)}\n`, "utf8");
+      },
+      verify(parsed, res, failures) {
+        if (res.stderr.trim() !== "") {
+          failures.push(`Expected empty stderr for JSON release attest output, got ${res.stderrBytes} bytes.`);
+        }
+        if (parsed.policyDigest !== POLICY_DIGEST || parsed.releaseVersion !== DECOY_RELEASE_VERSION ||
+            parsed.overallStatus !== "pass" || parsed.signature !== undefined) {
+          failures.push("Unexpected unsigned release manifest or policy digest.");
+        }
+        const decoy = parsed.decoy;
+        const expectedDeployed = JSON.stringify([...DECOY_REQUIRED_SCENARIOS].sort());
+        const expectedRequired = JSON.stringify([DECOY_PRESENT_SCENARIO]);
+        if (
+          decoy?.enabled !== true ||
+          decoy?.environment !== "synthetic-local" ||
+          decoy?.deployedReleaseVersion !== DECOY_RELEASE_VERSION ||
+          JSON.stringify(decoy?.deployedScenarios) !== expectedDeployed ||
+          JSON.stringify(decoy?.requiredScenarios) !== expectedRequired ||
+          decoy?.notificationChannelType !== "operational" ||
+          decoy?.notificationChannelVerified !== true ||
+          decoy?.notificationDestinationReachable !== true ||
+          decoy?.selfTestExecuted !== true ||
+          decoy?.notificationDestinationLabel !== DECOY_DESTINATION_LABEL
+        ) {
+          failures.push("Bound synthetic Decoy evidence did not match expected fields.");
+        }
+        const decoyCoverage = parsed.coverage?.find((entry) => entry.domain === "decoy-runtime");
+        if (decoyCoverage?.status !== "verified") {
+          failures.push(
+            `Expected decoy-runtime coverage status "verified", got ${JSON.stringify(decoyCoverage?.status)}.`,
+          );
+        }
+        if (parsed.diagnostics.length !== 0) {
+          failures.push(`Expected 0 diagnostics, got ${parsed.diagnostics.length}.`);
+        }
+      },
+    },
+    {
+      id: "release-verify-decoy-ok",
+      group: "release",
+      description: "Verify release manifest when required synthetic Decoy scenarios and operational channel pass",
+      command: DECOY_VERIFY_ARGS,
+      fixture: "nextjs-supabase",
+      template: "release-decoy-valid",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "release verify",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertDecoyVerifyResult(
+          parsed,
+          res,
+          {
+            verdict: "verified",
+            verified: true,
+            decoyValid: true,
+            diagnostics: [],
+          },
+          failures,
+        );
+      },
+    },
+    {
+      id: "release-verify-decoy-version-mismatch",
+      group: "release",
+      description: "Reject release manifest when deployed Decoy version differs from expected release",
+      command: DECOY_VERIFY_ARGS,
+      fixture: "nextjs-supabase",
+      template: "release-decoy-version-mismatch",
+      contract: "agent-json-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "finding",
+      expectedCommand: "release verify",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertDecoyVerifyResult(
+          parsed,
+          res,
+          {
+            verdict: "failed",
+            verified: false,
+            decoyValid: false,
+            diagnostics: [
+              {
+                code: "DECOY_RELEASE_MISMATCH",
+                kind: "finding",
+                severity: "error",
+                path: "decoy.deployedReleaseVersion",
+                messagePattern: new RegExp(`${DECOY_MISMATCH_VERSION}.*${DECOY_RELEASE_VERSION}`),
+              },
+            ],
+          },
+          failures,
+        );
+      },
+    },
+    {
+      id: "release-verify-decoy-scenario-missing",
+      group: "release",
+      description: "Reject release manifest when a required Decoy scenario is absent from deployment",
+      command: DECOY_VERIFY_ARGS,
+      fixture: "nextjs-supabase",
+      template: "release-decoy-scenario-missing",
+      contract: "agent-json-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "finding",
+      expectedCommand: "release verify",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertDecoyVerifyResult(
+          parsed,
+          res,
+          {
+            verdict: "failed",
+            verified: false,
+            decoyValid: false,
+            diagnostics: [
+              {
+                code: "DECOY_SCENARIO_MISSING",
+                kind: "finding",
+                severity: "error",
+                path: "decoy.deployedScenarios",
+                messagePattern: new RegExp(DECOY_MISSING_SCENARIO),
+              },
+            ],
+          },
+          failures,
+        );
+      },
+    },
+    {
+      id: "release-verify-decoy-channel-unverified",
+      group: "release",
+      description: "Mark release verification incomplete when operational Decoy notification receipt is unverified",
+      command: DECOY_VERIFY_ARGS,
+      fixture: "nextjs-supabase",
+      template: "release-decoy-channel-unverified",
+      contract: "agent-json-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "incomplete",
+      expectedCommand: "release verify",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertDecoyVerifyResult(
+          parsed,
+          res,
+          {
+            verdict: "incomplete",
+            verified: false,
+            decoyValid: false,
+            diagnostics: [
+              {
+                code: "DECOY_NOTIFICATION_UNVERIFIED",
+                kind: "incomplete",
+                severity: "error",
+                path: "decoy.notificationChannelVerified",
+                messagePattern: /not confirmed independently/i,
+              },
+            ],
+          },
+          failures,
+        );
+      },
+    },
+    {
       id: "check-staged-clean",
       group: "check",
       description: "Run offline staged Git index check on clean staged change",
@@ -1551,7 +1829,10 @@ function prepareTemplates(workDir, fixturesDir, cliPath, env, neededTemplates) {
   mkdirSync(templatesDir, { recursive: true });
   const paths = {};
 
-  const needRelease = neededTemplates.has("release-report") || neededTemplates.has("release-manifest");
+  const needDecoyTemplates = Object.keys(DECOY_MANIFEST_TEMPLATES).filter((name) => neededTemplates.has(name));
+  const needRelease = neededTemplates.has("release-report") ||
+    neededTemplates.has("release-manifest") ||
+    needDecoyTemplates.length > 0;
   const needNextjsFresh = needRelease ||
     neededTemplates.has("nextjs-fresh") ||
     neededTemplates.has("nextjs-inited") ||
@@ -1583,6 +1864,22 @@ function prepareTemplates(workDir, fixturesDir, cliPath, env, neededTemplates) {
       const result = runCli(cliPath, [...ATTEST_ARGS, "--out", "manifest.json"], { ...setup, cwd: manifestDir });
       if (result.status !== 0) throw new Error("Release fixture attestation failed.");
       paths["release-manifest"] = manifestDir;
+    }
+    for (const templateName of needDecoyTemplates) {
+      const decoyDir = join(templatesDir, templateName);
+      cpSync(dir, decoyDir, { recursive: true });
+      writeFileSync(
+        join(decoyDir, "decoy.json"),
+        `${JSON.stringify(makeSyntheticDecoy(DECOY_MANIFEST_TEMPLATES[templateName]), null, 2)}\n`,
+        "utf8",
+      );
+      const result = runCli(cliPath, [...DECOY_ATTEST_ARGS, "--out", "manifest.json"], { ...setup, cwd: decoyDir });
+      if (result.status !== 0) {
+        throw new Error(
+          `Release Decoy fixture attestation "${templateName}" failed (exit ${result.status}): ${result.stderr || result.stdout}`,
+        );
+      }
+      paths[templateName] = decoyDir;
     }
   }
 

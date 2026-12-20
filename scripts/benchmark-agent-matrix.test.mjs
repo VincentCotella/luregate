@@ -610,6 +610,50 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
   assert.equal(report.budgets.ok, true);
   assert.equal(report.baselineComparison, null);
 
+  // Confirm all Decoy-required release workflows are present with expected codes and outcomes.
+  const decoyReleaseExpected = [
+    ["release-attest-decoy", 0, "ok"],
+    ["release-verify-decoy-ok", 0, "ok"],
+    ["release-verify-decoy-version-mismatch", 1, "finding"],
+    ["release-verify-decoy-scenario-missing", 1, "finding"],
+    ["release-verify-decoy-channel-unverified", 1, "incomplete"],
+  ];
+  for (const [id, exitCode, outcome] of decoyReleaseExpected) {
+    const wf = report.workflows.find((entry) => entry.id === id);
+    assert.ok(wf, `Expected workflow ${id} in matrix report`);
+    assert.equal(wf.ok, true, `${id}: ${wf.failures.join("; ")}`);
+    assert.equal(wf.expected.exitCode, exitCode);
+    assert.equal(wf.expected.outcome, outcome);
+    assert.equal(wf.samples[0].exitCode, exitCode);
+    assert.equal(wf.samples[0].outcome, outcome);
+    assert.equal(wf.samples[0].stderrBytes, 0);
+  }
+
+  // Older baselines without Decoy release workflows remain comparable without failing.
+  const decoyIds = decoyReleaseExpected.map(([id]) => id);
+  const legacyBaseline = {
+    schemaVersion: "1.0",
+    generatedAt: "2026-12-01T00:00:00.000Z",
+    ok: true,
+    exitCode: 0,
+    versions: { cli: "0.1.0" },
+    workflows: report.workflows
+      .filter((wf) => !decoyIds.includes(wf.id))
+      .map((wf) => ({
+        id: wf.id,
+        ok: true,
+        samplesCount: wf.samplesCount,
+        passedSamples: wf.passedSamples,
+        elapsedMs: wf.elapsedMs,
+        outputBytes: wf.outputBytes,
+        failures: [],
+      })),
+  };
+  const legacyCmp = compareBaseline(report.workflows, legacyBaseline);
+  assert.equal(legacyCmp.ok, true);
+  assert.deepEqual(legacyCmp.missingWorkflows, []);
+  assert.deepEqual(legacyCmp.addedWorkflows, decoyIds);
+
   for (const wf of report.workflows) {
     assert.equal(wf.ok, true, `${wf.id}: ${wf.failures.join("; ")}`);
     assert.equal(wf.samplesCount, 1);

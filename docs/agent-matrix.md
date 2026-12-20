@@ -19,7 +19,7 @@ Every measured invocation runs under strict non-interactive conditions:
 
 ## Covered Workflow Matrix
 
-The matrix covers **27** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning six local command families (`init`, `hooks`, `config`, `check`, `import`, `release`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`).
+The matrix covers **32** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning six local command families (`init`, `hooks`, `config`, `check`, `import`, `release`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`).
 
 > **Note on CLI subcommands:** Discovery is implemented through `luregate init --json` (dry-run); there is no separate `detect` subcommand. `luregate doctor` (text-only), `luregate config schema` (raw Draft 2020-12 JSON Schema without `--json`), `luregate ui` (interactive local server), and network/decoy commands (`self-test`, `exercise`, `catalog`, `canary`, `demo`) are outside the local JSON workflow matrix.
 
@@ -42,6 +42,11 @@ The matrix covers **27** local JSON workflows implemented in [`packages/cli/src/
 | `release` | `release-attest` | `release attest --report report.json --release 1.0.0 --json` | passing offline report | `agent-json-1.0` | `0` | `ok` | yes |
 | `release` | `release-verify` | `release verify --manifest manifest.json --expect-release 1.0.0 --expect-policy-digest <digest> --json` | unsigned fixture manifest, independent policy digest | `agent-json-1.0` | `0` | `ok` | yes |
 | `release` | `release-verify-missing-policy` | `release verify --manifest manifest.json --expect-release 1.0.0 --json` | same manifest, missing expected digest | `agent-json-1.0` | `1` | `finding` | yes |
+| `release` | `release-attest-decoy` | `release attest --report report.json --release 1.0.0 --decoy-file decoy.json --json` | passing report + synthetic Decoy evidence | `agent-json-1.0` | `0` | `ok` | yes |
+| `release` | `release-verify-decoy-ok` | `release verify --manifest manifest.json --expect-release 1.0.0 --expect-policy-digest <digest> --require-decoy --expect-decoy-scenario archived-export --expect-decoy-scenario mcp-ghost-tool --json` | valid synthetic Decoy manifest | `agent-json-1.0` | `0` | `ok` | yes |
+| `release` | `release-verify-decoy-version-mismatch` | `release verify --manifest manifest.json --expect-release 1.0.0 --expect-policy-digest <digest> --require-decoy --expect-decoy-scenario archived-export --expect-decoy-scenario mcp-ghost-tool --json` | deployed Decoy version `0.9.9` (`DECOY_RELEASE_MISMATCH`) | `agent-json-1.0` | `1` | `finding` | yes |
+| `release` | `release-verify-decoy-scenario-missing` | `release verify --manifest manifest.json --expect-release 1.0.0 --expect-policy-digest <digest> --require-decoy --expect-decoy-scenario archived-export --expect-decoy-scenario mcp-ghost-tool --json` | missing `mcp-ghost-tool` (`DECOY_SCENARIO_MISSING`) | `agent-json-1.0` | `1` | `finding` | yes |
+| `release` | `release-verify-decoy-channel-unverified` | `release verify --manifest manifest.json --expect-release 1.0.0 --expect-policy-digest <digest> --require-decoy --expect-decoy-scenario archived-export --expect-decoy-scenario mcp-ghost-tool --json` | reachable operational channel, unverified receipt (`DECOY_NOTIFICATION_UNVERIFIED`) | `agent-json-1.0` | `1` | `incomplete` | yes |
 | `check` | `check-staged-clean` | `check --staged --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
 | `check` | `check-staged-finding` | `check --staged --json` | `nextjs-supabase` (staged secret) | `agent-json-1.0` | `1` | `finding` | yes |
 | `hooks` | `hooks-run-clean` | `hooks run --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
@@ -52,6 +57,17 @@ The matrix covers **27** local JSON workflows implemented in [`packages/cli/src/
 | `import` | `import-gitleaks-finding` | `import --tool gitleaks --input gitleaks-finding.json --json` | synthetic report | `check-report-0.1.0` | `1` | `fail` | yes |
 | `removal` | `hooks-uninstall-dry-run` | `hooks uninstall --all --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
 | `removal` | `hooks-uninstall-apply` | `hooks uninstall --all --apply --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | no |
+
+### Local Synthetic Decoy Checks vs. Real Delivery Proof
+
+The five `release-*-decoy*` workflows exercise the real compiled CLI (`release attest --decoy-file` and `release verify --require-decoy --expect-decoy-scenario`) under closed stdin using temporary synthetic JSON fixtures and independent expectations for `verdict`, `verified`, `checks`, and exact diagnostic codes/metadata (`kind`, `severity`, `path`, and message). Fixtures use neutral labels (`synthetic-local`, `synthetic-ops-sink`) with no URLs, tokens, or secrets; no notifications are sent, and newly added workflow IDs appear under `baselineComparison.addedWorkflows` when compared against older baselines without failing regression checks.
+
+These local runs verify **CLI contract and fail-closed policy enforcement only**. They are **not** proof of real production delivery:
+
+- No live Decoy deployment is queried, and `deployedReleaseVersion` / `deployedScenarios` come from temporary synthetic JSON generated during the run rather than a deployed runtime.
+- No real alert notification is triggered, routed, or confirmed by an external operational channel (Slack, Discord, PagerDuty, email, or webhook receiver); `notificationChannelVerified: true` in `release-verify-decoy-ok` is a synthetic fixture input, not an external receipt.
+- Manifests are unsigned fixtures without Sigstore/Cosign attestations, HSM-backed keys, or verified CI provenance.
+- `DECOY_SELF_TEST_ONLY` and `DECOY_NOTIFICATION_UNREACHABLE` remain covered by the unit and CLI test suites (`packages/core/src/release-evidence.test.ts` and `packages/cli/src/release.test.ts`) rather than duplicated in this matrix.
 
 ## Recommended Initial Budgets
 
