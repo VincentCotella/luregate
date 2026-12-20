@@ -1,0 +1,1603 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { arch, cpus, homedir, platform, release, tmpdir, totalmem } from "node:os";
+import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+export const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "..");
+export const DEFAULT_CLI_PATH = join(REPO_ROOT, "packages", "cli", "dist", "bin.js");
+export const DEFAULT_FIXTURES_DIR = join(REPO_ROOT, "fixtures");
+
+export const DEFAULT_BUDGETS = Object.freeze({
+  budgetMs: 3_000,
+  budgetBytes: 32_768,
+});
+
+export const DEFAULT_REGRESSION_MARGINS = Object.freeze({
+  maxTimeRegressionPct: 25,
+  maxTimeRegressionMs: 50,
+  maxBytesRegressionPct: 15,
+  maxBytesRegressionBytes: 128,
+});
+
+const SETUP_TIMEOUT_MS = 30_000;
+const GIT_ENV = Object.freeze({
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "Luregate Agent Matrix",
+  GIT_AUTHOR_EMAIL: "agent-matrix@example.invalid",
+  GIT_COMMITTER_NAME: "Luregate Agent Matrix",
+  GIT_COMMITTER_EMAIL: "agent-matrix@example.invalid",
+});
+
+// Constructed at runtime so raw secret-like literals never appear in repository source.
+const SYNTHETIC_SECRETS = Object.freeze({
+  supabaseBrowserLeak: ["sb_secret_", "agentMatrixBrowserLeak012345"].join(""),
+  stagedHardcodedSecret: ["sk_live_", "agentMatrixStagedSecret012345"].join(""),
+  importedGitleaksSecret: ["ghp_", "agentMatrixImportToken0123456789abcd"].join(""),
+});
+
+export const USAGE = `Usage: node scripts/benchmark-agent-matrix.mjs [options]
+
+Options:
+  --samples <n>                     Measured samples per workflow (default: 3)
+  --timeout-ms <ms>                 Strict timeout per CLI invocation in ms (default: 15000)
+  --budget-ms <ms>                  Max allowed p95 elapsed time per workflow in ms (default: 3000)
+  --budget-bytes <bytes>            Max allowed total output bytes (stdout + stderr) per workflow (default: 32768)
+  --baseline <path>                 Pinned baseline JSON report to compare against
+  --max-time-regression-pct <n>     Max relative timing increase vs baseline in % (default: 25)
+  --max-time-regression-ms <ms>     Minimum absolute timing noise floor vs baseline in ms (default: 50)
+  --max-bytes-regression-pct <n>    Max relative output-size increase vs baseline in % (default: 15)
+  --max-bytes-regression-bytes <n>  Minimum absolute output-size floor vs baseline in bytes (default: 128)
+  --out <path>                      Write sanitized JSON report to file
+  --only <id,id>                    Run only the listed workflow IDs
+  --cli <path>                      Path to compiled CLI entrypoint (default: packages/cli/dist/bin.js)
+  --fixtures-dir <dir>              Path to fixtures directory (default: fixtures)
+  --work-dir <dir>                  Parent directory for disposable temp workspaces (default: os.tmpdir())
+  --keep                            Keep disposable temp workspace after run
+  --json                            Print sanitized JSON report to stdout
+  --help, -h                        Show this help text`;
+
+// ---------------------------------------------------------------------------
+// Pure helpers (exported for unit tests)
+// ---------------------------------------------------------------------------
+
+export function roundNumber(value, decimals = 1) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+/**
+ * Computes a percentile over numeric samples using R-7 linear interpolation:
+ *   rank = (percentile / 100) * (n - 1)
+ *   value = sorted[floor(rank)] + (sorted[ceil(rank)] - sorted[floor(rank)]) * (rank - floor(rank))
+ * At percentile = 50 this equals the exact standard median for both odd and even sample counts.
+ */
+export function computePercentile(values, percentile) {
+  if (typeof percentile !== "number" || !Number.isFinite(percentile) || percentile < 0 || percentile > 100) {
+    throw new Error(`Percentile must be a finite number in [0, 100], got: ${percentile}`);
+  }
+  const sorted = values
+    .filter((v) => typeof v === "number" && Number.isFinite(v))
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  if (sorted.length === 1) return sorted[0];
+
+  const rank = (percentile / 100) * (sorted.length - 1);
+  const lowerIndex = Math.floor(rank);
+  const upperIndex = Math.ceil(rank);
+  if (lowerIndex === upperIndex) return sorted[lowerIndex];
+  const weight = rank - lowerIndex;
+  return sorted[lowerIndex] + (sorted[upperIndex] - sorted[lowerIndex]) * weight;
+}
+
+export function computeMedian(values) {
+  return computePercentile(values, 50);
+}
+
+export function computeP95(values) {
+  return computePercentile(values, 95);
+}
+
+export function computeStats(values, { decimals = 1 } = {}) {
+  const sorted = values
+    .filter((v) => typeof v === "number" && Number.isFinite(v))
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+
+  const sum = sorted.reduce((acc, v) => acc + v, 0);
+  return {
+    count: sorted.length,
+    min: roundNumber(sorted[0], decimals),
+    median: roundNumber(computePercentile(sorted, 50), decimals),
+    p95: roundNumber(computePercentile(sorted, 95), decimals),
+    max: roundNumber(sorted[sorted.length - 1], decimals),
+    mean: roundNumber(sum / sorted.length, decimals),
+  };
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizePathVariants(rawPath) {
+  if (!rawPath || typeof rawPath !== "string") return [];
+  const trimmed = rawPath.replace(/[\\/]+$/, "");
+  if (!trimmed || trimmed === "/") return [];
+  const variants = new Set([trimmed]);
+  if (trimmed.includes("\\")) {
+    variants.add(trimmed.replace(/\\/g, "/"));
+  }
+  return [...variants];
+}
+
+/**
+ * Redacts raw absolute user, temp, workspace, and OS paths from strings or nested JSON structures.
+ */
+export function sanitizePaths(value, { extraRoots = [], repoRoot = REPO_ROOT, homeDir = homedir(), tmpDir = tmpdir() } = {}) {
+  const rootReplacements = [];
+  const register = (rawPath, token) => {
+    for (const variant of normalizePathVariants(rawPath)) {
+      rootReplacements.push({ prefix: variant, token });
+    }
+  };
+
+  for (const extra of extraRoots) {
+    if (typeof extra === "string") {
+      register(extra, "<work>");
+    } else if (extra && typeof extra.path === "string" && typeof extra.token === "string") {
+      register(extra.path, extra.token);
+    }
+  }
+  register(repoRoot, "<repo>");
+  register(homeDir, "<home>");
+  register(tmpDir, "<tmp>");
+
+  // Longest prefixes first so specific paths match before shorter parent directories.
+  rootReplacements.sort((a, b) => b.prefix.length - a.prefix.length);
+
+  const rootPatterns = rootReplacements.map(({ prefix, token }) => ({
+    regex: new RegExp(`${escapeRegExp(prefix)}(?=$|[\\s"'\\),:;\\]}\\/\\\\])`, "g"),
+    token,
+  }));
+
+  // Catch any remaining absolute POSIX home/temp/root paths or Windows drive paths.
+  const genericPatterns = [
+    { regex: /(?<![A-Za-z0-9_:])\/(?:Users|home|root|private\/var\/folders|var\/folders|var\/tmp|tmp)\/[^\s"'`,;)}\]]+/g, token: "<redacted-path>" },
+    { regex: /(?<![A-Za-z0-9_:])[A-Za-z]:[\\/][^\s"'`,;)}\]]+/g, token: "<redacted-path>" },
+  ];
+
+  const sanitizeString = (input) => {
+    let out = input;
+    for (const { regex, token } of rootPatterns) {
+      out = out.replace(regex, token);
+    }
+    for (const { regex, token } of genericPatterns) {
+      out = out.replace(regex, token);
+    }
+    return out;
+  };
+
+  const walk = (node) => {
+    if (typeof node === "string") return sanitizeString(node);
+    if (Array.isArray(node)) return node.map(walk);
+    if (node && typeof node === "object") {
+      const result = {};
+      for (const [key, val] of Object.entries(node)) {
+        result[key] = walk(val);
+      }
+      return result;
+    }
+    return node;
+  };
+
+  return walk(value);
+}
+
+/**
+ * Evaluates absolute elapsed-time (p95 ms) and total output-size (max bytes) budgets per workflow.
+ */
+export function evaluateBudgets(workflows, { budgetMs = DEFAULT_BUDGETS.budgetMs, budgetBytes = DEFAULT_BUDGETS.budgetBytes } = {}) {
+  const violations = [];
+  for (const wf of workflows) {
+    const p95Ms = wf.elapsedMs?.p95;
+    if (typeof p95Ms === "number" && p95Ms > budgetMs) {
+      violations.push({
+        workflowId: wf.id,
+        metric: "elapsedMs.p95",
+        actual: p95Ms,
+        budget: budgetMs,
+        reason: `p95 elapsed time ${p95Ms} ms exceeds budget ${budgetMs} ms`,
+      });
+    }
+
+    const maxBytes = wf.outputBytes?.total?.max;
+    if (typeof maxBytes === "number" && maxBytes > budgetBytes) {
+      violations.push({
+        workflowId: wf.id,
+        metric: "outputBytes.total.max",
+        actual: maxBytes,
+        budget: budgetBytes,
+        reason: `max output size ${maxBytes} bytes exceeds budget ${budgetBytes} bytes`,
+      });
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    budgetMs,
+    budgetBytes,
+    violations,
+  };
+}
+
+/**
+ * Compares current workflow measurements against a pinned baseline JSON report.
+ */
+export function compareBaseline(
+  currentWorkflows,
+  baselineReport,
+  {
+    maxTimeRegressionPct = DEFAULT_REGRESSION_MARGINS.maxTimeRegressionPct,
+    maxTimeRegressionMs = DEFAULT_REGRESSION_MARGINS.maxTimeRegressionMs,
+    maxBytesRegressionPct = DEFAULT_REGRESSION_MARGINS.maxBytesRegressionPct,
+    maxBytesRegressionBytes = DEFAULT_REGRESSION_MARGINS.maxBytesRegressionBytes,
+    onlyFilter = null,
+  } = {},
+) {
+  if (!baselineReport || !Array.isArray(baselineReport.workflows)) {
+    throw new Error("Invalid baseline report: expected an object with a workflows array.");
+  }
+
+  const currentById = new Map(currentWorkflows.map((wf) => [wf.id, wf]));
+  const baselineById = new Map(baselineReport.workflows.map((wf) => [wf.id, wf]));
+
+  const missingWorkflows = [];
+  const addedWorkflows = [];
+  const regressions = [];
+  const deltas = [];
+
+  for (const base of baselineReport.workflows) {
+    if (onlyFilter && !onlyFilter.includes(base.id)) continue;
+    if (!currentById.has(base.id)) {
+      missingWorkflows.push(base.id);
+      regressions.push({
+        workflowId: base.id,
+        metric: "coverage",
+        baseline: "present",
+        actual: "missing",
+        reason: `Workflow "${base.id}" present in baseline is missing from current run.`,
+      });
+    }
+  }
+
+  for (const curr of currentWorkflows) {
+    const base = baselineById.get(curr.id);
+    if (!base) {
+      addedWorkflows.push(curr.id);
+      continue;
+    }
+
+    const baseMedian = base.elapsedMs?.median ?? null;
+    const currMedian = curr.elapsedMs?.median ?? null;
+    const baseP95 = base.elapsedMs?.p95 ?? null;
+    const currP95 = curr.elapsedMs?.p95 ?? null;
+    const baseBytes = base.outputBytes?.total?.max ?? null;
+    const currBytes = curr.outputBytes?.total?.max ?? null;
+
+    deltas.push({
+      workflowId: curr.id,
+      medianMsDelta: baseMedian !== null && currMedian !== null ? roundNumber(currMedian - baseMedian, 1) : null,
+      p95MsDelta: baseP95 !== null && currP95 !== null ? roundNumber(currP95 - baseP95, 1) : null,
+      outputBytesDelta: baseBytes !== null && currBytes !== null ? currBytes - baseBytes : null,
+    });
+
+    if (base.ok && !curr.ok) {
+      regressions.push({
+        workflowId: curr.id,
+        metric: "status",
+        baseline: "pass",
+        actual: "fail",
+        reason: `Workflow "${curr.id}" passed in baseline but failed in current run.`,
+      });
+    }
+
+    if (typeof baseMedian === "number" && typeof currMedian === "number") {
+      const allowedMedian = Math.max(
+        baseMedian * (1 + maxTimeRegressionPct / 100),
+        baseMedian + maxTimeRegressionMs,
+      );
+      if (currMedian > allowedMedian) {
+        regressions.push({
+          workflowId: curr.id,
+          metric: "elapsedMs.median",
+          baseline: baseMedian,
+          actual: currMedian,
+          threshold: roundNumber(allowedMedian, 1),
+          reason: `median elapsed time ${currMedian} ms exceeded baseline ${baseMedian} ms (allowed <= ${roundNumber(allowedMedian, 1)} ms)`,
+        });
+      }
+    }
+
+    if (typeof baseP95 === "number" && typeof currP95 === "number") {
+      const allowedP95 = Math.max(
+        baseP95 * (1 + maxTimeRegressionPct / 100),
+        baseP95 + maxTimeRegressionMs,
+      );
+      if (currP95 > allowedP95) {
+        regressions.push({
+          workflowId: curr.id,
+          metric: "elapsedMs.p95",
+          baseline: baseP95,
+          actual: currP95,
+          threshold: roundNumber(allowedP95, 1),
+          reason: `p95 elapsed time ${currP95} ms exceeded baseline ${baseP95} ms (allowed <= ${roundNumber(allowedP95, 1)} ms)`,
+        });
+      }
+    }
+
+    if (typeof baseBytes === "number" && typeof currBytes === "number") {
+      const allowedBytes = Math.max(
+        Math.ceil(baseBytes * (1 + maxBytesRegressionPct / 100)),
+        baseBytes + maxBytesRegressionBytes,
+      );
+      if (currBytes > allowedBytes) {
+        regressions.push({
+          workflowId: curr.id,
+          metric: "outputBytes.total.max",
+          baseline: baseBytes,
+          actual: currBytes,
+          threshold: allowedBytes,
+          reason: `max output size ${currBytes} bytes exceeded baseline ${baseBytes} bytes (allowed <= ${allowedBytes} bytes)`,
+        });
+      }
+    }
+  }
+
+  return {
+    ok: regressions.length === 0,
+    baselineGeneratedAt: baselineReport.generatedAt ?? null,
+    baselineCliVersion: baselineReport.versions?.cli ?? null,
+    comparedWorkflows: deltas.length,
+    missingWorkflows,
+    addedWorkflows,
+    regressions,
+    deltas,
+  };
+}
+
+export function parseArgs(argv) {
+  const options = {
+    samples: 3,
+    timeoutMs: 15_000,
+    budgetMs: DEFAULT_BUDGETS.budgetMs,
+    budgetBytes: DEFAULT_BUDGETS.budgetBytes,
+    baseline: null,
+    maxTimeRegressionPct: DEFAULT_REGRESSION_MARGINS.maxTimeRegressionPct,
+    maxTimeRegressionMs: DEFAULT_REGRESSION_MARGINS.maxTimeRegressionMs,
+    maxBytesRegressionPct: DEFAULT_REGRESSION_MARGINS.maxBytesRegressionPct,
+    maxBytesRegressionBytes: DEFAULT_REGRESSION_MARGINS.maxBytesRegressionBytes,
+    out: null,
+    only: null,
+    cliPath: DEFAULT_CLI_PATH,
+    fixturesDir: DEFAULT_FIXTURES_DIR,
+    workDir: tmpdir(),
+    keep: false,
+    json: false,
+    help: false,
+  };
+
+  let i = 0;
+  const readValue = (flag) => {
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith("--")) {
+      throw new Error(`Missing value after ${flag}.`);
+    }
+    i += 1;
+    return value;
+  };
+
+  for (; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      options.help = true;
+    } else if (arg === "--samples") {
+      const val = Number(readValue(arg));
+      if (!Number.isInteger(val) || val < 1) throw new Error("--samples must be a positive integer.");
+      options.samples = val;
+    } else if (arg === "--timeout-ms") {
+      const val = Number(readValue(arg));
+      if (!Number.isInteger(val) || val < 1) throw new Error("--timeout-ms must be a positive integer.");
+      options.timeoutMs = val;
+    } else if (arg === "--budget-ms") {
+      const val = Number(readValue(arg));
+      if (!Number.isFinite(val) || val <= 0) throw new Error("--budget-ms must be a positive number.");
+      options.budgetMs = val;
+    } else if (arg === "--budget-bytes") {
+      const val = Number(readValue(arg));
+      if (!Number.isInteger(val) || val < 1) throw new Error("--budget-bytes must be a positive integer.");
+      options.budgetBytes = val;
+    } else if (arg === "--baseline") {
+      options.baseline = resolve(readValue(arg));
+    } else if (arg === "--max-time-regression-pct") {
+      const val = Number(readValue(arg));
+      if (!Number.isFinite(val) || val < 0) throw new Error("--max-time-regression-pct must be a non-negative number.");
+      options.maxTimeRegressionPct = val;
+    } else if (arg === "--max-time-regression-ms") {
+      const val = Number(readValue(arg));
+      if (!Number.isFinite(val) || val < 0) throw new Error("--max-time-regression-ms must be a non-negative number.");
+      options.maxTimeRegressionMs = val;
+    } else if (arg === "--max-bytes-regression-pct") {
+      const val = Number(readValue(arg));
+      if (!Number.isFinite(val) || val < 0) throw new Error("--max-bytes-regression-pct must be a non-negative number.");
+      options.maxBytesRegressionPct = val;
+    } else if (arg === "--max-bytes-regression-bytes") {
+      const val = Number(readValue(arg));
+      if (!Number.isInteger(val) || val < 0) throw new Error("--max-bytes-regression-bytes must be a non-negative integer.");
+      options.maxBytesRegressionBytes = val;
+    } else if (arg === "--out") {
+      options.out = resolve(readValue(arg));
+    } else if (arg === "--only") {
+      const ids = readValue(arg)
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean);
+      if (ids.length === 0) throw new Error("--only needs at least one workflow ID.");
+      options.only = [...new Set(ids)];
+    } else if (arg === "--cli") {
+      options.cliPath = resolve(readValue(arg));
+    } else if (arg === "--fixtures-dir") {
+      options.fixturesDir = resolve(readValue(arg));
+    } else if (arg === "--work-dir") {
+      options.workDir = resolve(readValue(arg));
+    } else if (arg === "--keep") {
+      options.keep = true;
+    } else if (arg === "--json") {
+      options.json = true;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+
+  return options;
+}
+
+// ---------------------------------------------------------------------------
+// Process, Git, and filesystem helpers
+// ---------------------------------------------------------------------------
+
+function findOnPath(name, pathValue = process.env.PATH ?? "") {
+  for (const dir of pathValue.split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, name);
+    if (!existsSync(candidate)) continue;
+    try {
+      if (lstatSync(candidate).mode & 0o111) return candidate;
+    } catch {
+      // Ignore unreadable entries.
+    }
+  }
+  return null;
+}
+
+function buildControlledEnv(homeDir) {
+  const pathDirs = [dirname(process.execPath)];
+  const gitBin = findOnPath("git");
+  if (gitBin) {
+    const gitDir = dirname(gitBin);
+    if (!pathDirs.includes(gitDir)) pathDirs.push(gitDir);
+  }
+  const emptyGitConfig = join(homeDir, ".gitconfig");
+  if (!existsSync(emptyGitConfig)) writeFileSync(emptyGitConfig, "", "utf8");
+
+  return {
+    PATH: pathDirs.join(delimiter),
+    HOME: homeDir,
+    CI: "1",
+    NO_COLOR: "1",
+    LANG: "C.UTF-8",
+    HTTP_PROXY: "http://127.0.0.1:1",
+    HTTPS_PROXY: "http://127.0.0.1:1",
+    ALL_PROXY: "http://127.0.0.1:1",
+    NO_PROXY: "",
+    ...GIT_ENV,
+    GIT_CONFIG_GLOBAL: emptyGitConfig,
+  };
+}
+
+export function runCli(cliPath, args, { cwd, env, timeoutMs }) {
+  const started = process.hrtime.bigint();
+  const res = spawnSync(process.execPath, [cliPath, ...args], {
+    cwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  const stdout = res.stdout ?? "";
+  const stderr = res.stderr ?? "";
+  const stdoutBytes = Buffer.byteLength(stdout, "utf8");
+  const stderrBytes = Buffer.byteLength(stderr, "utf8");
+
+  return {
+    elapsedMs: roundNumber(elapsedMs, 1),
+    status: res.status,
+    signal: res.signal,
+    stdout,
+    stderr,
+    stdoutBytes,
+    stderrBytes,
+    totalOutputBytes: stdoutBytes + stderrBytes,
+    timedOut: res.error?.code === "ETIMEDOUT",
+    spawnError: res.error && res.error.code !== "ETIMEDOUT" ? res.error.message : null,
+  };
+}
+
+function runGit(args, cwd, env) {
+  const res = spawnSync("git", args, {
+    cwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    timeout: SETUP_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+  });
+  if (res.status !== 0) {
+    const detail = (res.stderr || res.stdout || "").trim();
+    throw new Error(`git ${args.join(" ")} failed (exit ${res.status}): ${detail}`);
+  }
+  return res.stdout.trim();
+}
+
+function snapshotTree(root) {
+  const files = new Map();
+  const walk = (dir, rel) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name === ".git") continue;
+      const abs = join(dir, entry.name);
+      const relPath = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(abs, relPath);
+      } else if (entry.isFile()) {
+        const content = readFileSync(abs);
+        files.set(relPath, createHash("sha256").update(content).digest("hex"));
+      }
+    }
+  };
+  if (existsSync(root)) walk(root, "");
+  return files;
+}
+
+function diffTrees(before, after) {
+  const added = [...after.keys()].filter((rel) => !before.has(rel));
+  const removed = [...before.keys()].filter((rel) => !after.has(rel));
+  const modified = [...before.keys()].filter((rel) => after.has(rel) && after.get(rel) !== before.get(rel));
+  return { added, removed, modified };
+}
+
+function describeSource() {
+  const git = (args) => spawnSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const commit = git(["rev-parse", "HEAD"]);
+  if (commit.status !== 0) return { commit: null, dirty: null };
+  const status = git(["status", "--porcelain"]);
+  return {
+    commit: commit.stdout.trim(),
+    dirty: status.status === 0 ? status.stdout.trim() !== "" : null,
+  };
+}
+
+function readPackageVersion(relPath) {
+  try {
+    const parsed = JSON.parse(readFileSync(join(REPO_ROOT, relPath), "utf8"));
+    return typeof parsed.version === "string" ? parsed.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function describeFileSystem(targetPath) {
+  if (platform() !== "linux") return null;
+  try {
+    const resolved = resolve(targetPath);
+    const mountsText = readFileSync("/proc/mounts", "utf8");
+    let best = null;
+    for (const line of mountsText.split("\n")) {
+      const [, rawMount, fstype] = line.split(" ");
+      if (!rawMount) continue;
+      const mount = rawMount.replace(/\\040/g, " ");
+      const prefix = mount === "/" ? "/" : `${mount}/`;
+      if (resolved !== mount && !resolved.startsWith(prefix)) continue;
+      if (!best || mount.length > best.mount.length) best = { mount, fstype };
+    }
+    return best?.fstype ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Workflow matrix definition
+// ---------------------------------------------------------------------------
+
+function assertAgentContract(parsed, { expectedCommand, expectedOutcome, expectedExitCode }, failures) {
+  if (parsed.contractVersion !== "1.0") {
+    failures.push(`Expected contractVersion "1.0", got ${JSON.stringify(parsed.contractVersion)}.`);
+  }
+  if (parsed.command !== expectedCommand) {
+    failures.push(`Expected command "${expectedCommand}", got ${JSON.stringify(parsed.command)}.`);
+  }
+  if (parsed.outcome !== expectedOutcome) {
+    failures.push(`Expected outcome "${expectedOutcome}", got ${JSON.stringify(parsed.outcome)}.`);
+  }
+  if (parsed.exitCode !== expectedExitCode) {
+    failures.push(`Expected JSON exitCode ${expectedExitCode}, got ${JSON.stringify(parsed.exitCode)}.`);
+  }
+  if (!Array.isArray(parsed.diagnostics)) {
+    failures.push("Expected diagnostics to be an array.");
+  }
+}
+
+function assertSecretRedacted(runResult, secretValue, failures) {
+  if (runResult.stdout.includes(secretValue) || runResult.stderr.includes(secretValue)) {
+    failures.push("Raw synthetic secret leaked in CLI output (redaction check failed).");
+  }
+}
+
+/**
+ * Returns the full ordered matrix of local CLI workflows verified with closed stdin.
+ */
+export function buildWorkflowMatrix() {
+  return [
+    {
+      id: "init-dry-run",
+      group: "discovery",
+      description: "Preview project detection and initialization plan without writing files",
+      command: ["init", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-fresh",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "init",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.mode !== "dry-run") failures.push(`Expected mode "dry-run", got ${JSON.stringify(parsed.mode)}.`);
+        if (!Array.isArray(parsed.detection?.roots) || parsed.detection.roots.length < 1) {
+          failures.push("Expected at least one detected root in detection.roots.");
+        }
+        if (!Array.isArray(parsed.plan?.changes) || parsed.plan.changes.length < 1) {
+          failures.push("Expected planned file changes in plan.changes.");
+        }
+      },
+    },
+    {
+      id: "init-apply",
+      group: "init",
+      description: "Apply baseline initialization in a clean fixture checkout",
+      command: ["init", "--apply", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-fresh",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "init",
+      zeroWrites: false,
+      verify(parsed, _res, failures, cwd) {
+        if (parsed.mode !== "applied") failures.push(`Expected mode "applied", got ${JSON.stringify(parsed.mode)}.`);
+        if (!existsSync(join(cwd, "luregate.config.json"))) {
+          failures.push("Expected luregate.config.json to be written by init --apply.");
+        }
+      },
+    },
+    {
+      id: "hooks-status-initial",
+      group: "hooks",
+      description: "Inspect Git hook and assistant guidance status before installation",
+      command: ["hooks", "status", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "hooks status",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (!Array.isArray(parsed.hooks) || !Array.isArray(parsed.guidance)) {
+          failures.push("Expected hooks and guidance arrays in hooks status output.");
+        }
+        const native = parsed.hooks?.find((h) => h.integration === "native");
+        if (native?.status !== "absent") {
+          failures.push(`Expected native hook status "absent", got ${JSON.stringify(native?.status)}.`);
+        }
+      },
+    },
+    {
+      id: "hooks-install-dry-run",
+      group: "hooks",
+      description: "Preview native hook plus Claude and Cursor guidance installation without writes",
+      command: ["hooks", "install", "--native", "--claude", "--cursor", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "hooks install",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.mode !== "dry-run") failures.push(`Expected mode "dry-run", got ${JSON.stringify(parsed.mode)}.`);
+        if (!(parsed.pendingChanges >= 1)) failures.push("Expected pendingChanges >= 1 in hooks install dry-run.");
+      },
+    },
+    {
+      id: "hooks-install-apply",
+      group: "hooks",
+      description: "Install native Git pre-commit hook and Claude/Cursor guidance files",
+      command: ["hooks", "install", "--native", "--claude", "--cursor", "--apply", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "hooks install",
+      zeroWrites: false,
+      verify(parsed, _res, failures, cwd) {
+        if (parsed.mode !== "applied") failures.push(`Expected mode "applied", got ${JSON.stringify(parsed.mode)}.`);
+        if (!existsSync(join(cwd, ".git", "hooks", "pre-commit"))) {
+          failures.push("Expected .git/hooks/pre-commit to exist after hooks install --apply.");
+        }
+      },
+    },
+    {
+      id: "hooks-status-installed",
+      group: "hooks",
+      description: "Verify hooks status reports managed native hook after installation",
+      command: ["hooks", "status", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-hooked",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "hooks status",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        const native = parsed.hooks?.find((h) => h.integration === "native");
+        if (native?.status !== "managed") {
+          failures.push(`Expected native hook status "managed", got ${JSON.stringify(native?.status)}.`);
+        }
+      },
+    },
+    {
+      id: "config-validate",
+      group: "config",
+      description: "Validate generated luregate.config.json offline",
+      command: ["config", "validate", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "config validate",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.valid !== true) failures.push(`Expected valid: true, got ${JSON.stringify(parsed.valid)}.`);
+      },
+    },
+    {
+      id: "config-validate-invalid",
+      group: "config",
+      description: "Reject an invalid configuration file with exit code 1 and finding diagnostics",
+      command: ["config", "validate", "--config", "invalid.config.json", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "finding",
+      expectedCommand: "config validate",
+      zeroWrites: true,
+      prepare(cwd) {
+        writeFileSync(join(cwd, "invalid.config.json"), `${JSON.stringify({ schemaVersion: "9.9.9" }, null, 2)}\n`, "utf8");
+      },
+      verify(parsed, _res, failures) {
+        if (parsed.valid !== false) failures.push(`Expected valid: false, got ${JSON.stringify(parsed.valid)}.`);
+        if (!Array.isArray(parsed.diagnostics) || parsed.diagnostics.length < 1) {
+          failures.push("Expected at least one diagnostic for invalid config.");
+        }
+      },
+    },
+    {
+      id: "config-explain",
+      group: "config",
+      description: "Explain effective modules, capabilities, and layer precedence offline",
+      command: ["config", "explain", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "config explain",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.ok !== true) failures.push(`Expected ok: true, got ${JSON.stringify(parsed.ok)}.`);
+        if (!Array.isArray(parsed.roots) || parsed.roots.length < 1) {
+          failures.push("Expected at least one root entry in config explain output.");
+        }
+      },
+    },
+    {
+      id: "config-migrate",
+      group: "config",
+      description: "Preview deterministic 0.1.0 to 1.0 configuration migration without writes",
+      command: ["config", "migrate", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "config migrate",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.mutated !== false) failures.push(`Expected mutated: false, got ${JSON.stringify(parsed.mutated)}.`);
+        if (parsed.fromVersion !== "0.1.0" || parsed.toVersion !== "1.0") {
+          failures.push(`Expected 0.1.0 -> 1.0 migration preview, got ${parsed.fromVersion} -> ${parsed.toVersion}.`);
+        }
+      },
+    },
+    {
+      id: "check-offline-clean",
+      group: "check",
+      description: "Run offline working-tree check on clean Next.js + Supabase fixture (outcome ok)",
+      command: ["check", "--offline", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "check",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.overallStatus !== "pass") failures.push(`Expected overallStatus "pass", got ${JSON.stringify(parsed.overallStatus)}.`);
+        if (parsed.summary?.failed !== 0 || parsed.summary?.skipped !== 0) {
+          failures.push(`Expected 0 failed and 0 skipped checks, got ${JSON.stringify(parsed.summary)}.`);
+        }
+        if (!Array.isArray(parsed.coverage) || parsed.coverage.length < 1) {
+          failures.push("Expected non-empty coverage array.");
+        }
+      },
+    },
+    {
+      id: "check-offline-with-skips",
+      group: "check",
+      description: "Run offline working-tree check on generic fixture with optional scanners skipped (ok-with-skips)",
+      command: ["check", "--offline", "--json"],
+      fixture: "go-service",
+      template: "go-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok-with-skips",
+      expectedCommand: "check",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.overallStatus !== "pass") failures.push(`Expected overallStatus "pass", got ${JSON.stringify(parsed.overallStatus)}.`);
+        if (!(parsed.summary?.skipped > 0)) failures.push("Expected summary.skipped > 0 for ok-with-skips.");
+        if (!parsed.diagnostics?.some((d) => d.kind === "skipped")) {
+          failures.push("Expected at least one skipped diagnostic.");
+        }
+      },
+    },
+    {
+      id: "check-offline-finding",
+      group: "check",
+      description: "Detect a synthetic leaked browser secret offline (exit 1, redacted finding)",
+      command: ["check", "--offline", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "finding",
+      expectedCommand: "check",
+      zeroWrites: true,
+      prepare(cwd) {
+        writeFileSync(
+          join(cwd, ".env.local"),
+          `NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=${SYNTHETIC_SECRETS.supabaseBrowserLeak}\n`,
+          "utf8",
+        );
+      },
+      verify(parsed, res, failures) {
+        if (parsed.overallStatus !== "fail") failures.push(`Expected overallStatus "fail", got ${JSON.stringify(parsed.overallStatus)}.`);
+        if (!(parsed.summary?.failed >= 1)) failures.push("Expected summary.failed >= 1.");
+        if (!parsed.diagnostics?.some((d) => d.kind === "finding" && d.code === "SEC-01")) {
+          failures.push("Expected a SEC-01 finding diagnostic.");
+        }
+        assertSecretRedacted(res, SYNTHETIC_SECRETS.supabaseBrowserLeak, failures);
+      },
+    },
+    {
+      id: "check-staged-clean",
+      group: "check",
+      description: "Run offline staged Git index check on clean staged change",
+      command: ["check", "--staged", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "check",
+      zeroWrites: true,
+      prepare(cwd, env) {
+        writeFileSync(join(cwd, "src", "staged-clean.ts"), "export const stagedClean = true;\n", "utf8");
+        runGit(["add", "src/staged-clean.ts"], cwd, env);
+      },
+      verify(parsed, _res, failures) {
+        if (parsed.overallStatus !== "pass") failures.push(`Expected overallStatus "pass", got ${JSON.stringify(parsed.overallStatus)}.`);
+        if (parsed.summary?.failed !== 0) failures.push("Expected 0 failed staged checks.");
+      },
+    },
+    {
+      id: "check-staged-finding",
+      group: "check",
+      description: "Block staged Git index check when a synthetic secret is staged (exit 1, redacted)",
+      command: ["check", "--staged", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "finding",
+      expectedCommand: "check",
+      zeroWrites: true,
+      prepare(cwd, env) {
+        writeFileSync(
+          join(cwd, "src", "staged-secret.ts"),
+          `export const leaked = "${SYNTHETIC_SECRETS.stagedHardcodedSecret}";\n`,
+          "utf8",
+        );
+        runGit(["add", "src/staged-secret.ts"], cwd, env);
+      },
+      verify(parsed, res, failures) {
+        if (parsed.overallStatus !== "fail") failures.push(`Expected overallStatus "fail", got ${JSON.stringify(parsed.overallStatus)}.`);
+        if (!parsed.diagnostics?.some((d) => d.kind === "finding" && d.code === "SEC-02")) {
+          failures.push("Expected a SEC-02 finding diagnostic on staged secret.");
+        }
+        assertSecretRedacted(res, SYNTHETIC_SECRETS.stagedHardcodedSecret, failures);
+      },
+    },
+    {
+      id: "hooks-run-clean",
+      group: "hooks",
+      description: "Run staged check via hooks run alias on clean staged change",
+      command: ["hooks", "run", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "hooks run",
+      zeroWrites: true,
+      prepare(cwd, env) {
+        writeFileSync(join(cwd, "src", "hooks-run-clean.ts"), "export const hookRunOk = 1;\n", "utf8");
+        runGit(["add", "src/hooks-run-clean.ts"], cwd, env);
+      },
+      verify(parsed, _res, failures) {
+        if (parsed.overallStatus !== "pass") failures.push(`Expected overallStatus "pass", got ${JSON.stringify(parsed.overallStatus)}.`);
+      },
+    },
+    {
+      id: "check-offline-incomplete",
+      group: "check",
+      description: "Return incomplete verdict (exit 2, CFG-01) when configuration is missing",
+      command: ["check", "--offline", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-fresh",
+      contract: "agent-json-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "incomplete",
+      expectedCommand: "check",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.overallStatus !== "incomplete") {
+          failures.push(`Expected overallStatus "incomplete", got ${JSON.stringify(parsed.overallStatus)}.`);
+        }
+        if (!parsed.diagnostics?.some((d) => d.kind === "incomplete" && d.code === "CFG-01")) {
+          failures.push("Expected CFG-01 incomplete diagnostic.");
+        }
+      },
+    },
+    {
+      id: "cli-error-envelope",
+      group: "error-handling",
+      description: "Emit structured JSON error envelope on stdout (exit 2, empty stderr) for CLI usage error",
+      command: ["init", "--table", "documents", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-fresh",
+      contract: "agent-json-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "error",
+      expectedCommand: "init",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        if (parsed.ok !== false) failures.push(`Expected ok: false, got ${JSON.stringify(parsed.ok)}.`);
+        if (parsed.error?.code !== "CLI_INCOMPLETE_OWNERSHIP") {
+          failures.push(`Expected CLI_INCOMPLETE_OWNERSHIP error code, got ${JSON.stringify(parsed.error?.code)}.`);
+        }
+        if (res.stderr.trim() !== "") {
+          failures.push(`Expected empty stderr for JSON error envelope, got ${res.stderrBytes} bytes.`);
+        }
+      },
+    },
+    {
+      id: "import-gitleaks-clean",
+      group: "import",
+      description: "Import a clean external gitleaks JSON report offline (CheckReport 0.1.0)",
+      command: ["import", "--tool", "gitleaks", "--input", "gitleaks-clean.json", "--json"],
+      fixture: "synthetic-report",
+      template: "import-reports",
+      contract: "check-report-0.1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "pass",
+      expectedCommand: "import",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.schemaVersion !== "0.1.0") {
+          failures.push(`Expected CheckReport schemaVersion "0.1.0", got ${JSON.stringify(parsed.schemaVersion)}.`);
+        }
+        if (parsed.overallStatus !== "pass") {
+          failures.push(`Expected overallStatus "pass", got ${JSON.stringify(parsed.overallStatus)}.`);
+        }
+      },
+    },
+    {
+      id: "import-gitleaks-finding",
+      group: "import",
+      description: "Import a gitleaks JSON report with a synthetic finding (exit 1, redacted)",
+      command: ["import", "--tool", "gitleaks", "--input", "gitleaks-finding.json", "--json"],
+      fixture: "synthetic-report",
+      template: "import-reports",
+      contract: "check-report-0.1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "fail",
+      expectedCommand: "import",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        if (parsed.schemaVersion !== "0.1.0") {
+          failures.push(`Expected CheckReport schemaVersion "0.1.0", got ${JSON.stringify(parsed.schemaVersion)}.`);
+        }
+        if (parsed.overallStatus !== "fail" || !(parsed.summary?.failed >= 1)) {
+          failures.push(`Expected overallStatus "fail" with summary.failed >= 1, got ${JSON.stringify(parsed.overallStatus)}.`);
+        }
+        assertSecretRedacted(res, SYNTHETIC_SECRETS.importedGitleaksSecret, failures);
+      },
+    },
+    {
+      id: "hooks-uninstall-dry-run",
+      group: "removal",
+      description: "Preview clean removal of Luregate-managed hooks and guidance without writes",
+      command: ["hooks", "uninstall", "--all", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-hooked",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "hooks uninstall",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.mode !== "dry-run") failures.push(`Expected mode "dry-run", got ${JSON.stringify(parsed.mode)}.`);
+        if (!(parsed.pendingChanges >= 1)) failures.push("Expected pendingChanges >= 1 in uninstall dry-run.");
+      },
+    },
+    {
+      id: "hooks-uninstall-apply",
+      group: "removal",
+      description: "Remove Luregate-managed hooks and guidance cleanly",
+      command: ["hooks", "uninstall", "--all", "--apply", "--json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-hooked",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "hooks uninstall",
+      zeroWrites: false,
+      verify(parsed, _res, failures, cwd) {
+        if (parsed.mode !== "applied") failures.push(`Expected mode "applied", got ${JSON.stringify(parsed.mode)}.`);
+        if (existsSync(join(cwd, ".git", "hooks", "pre-commit"))) {
+          failures.push("Expected .git/hooks/pre-commit to be removed by hooks uninstall --all --apply.");
+        }
+      },
+    },
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Workspace template preparation and execution
+// ---------------------------------------------------------------------------
+
+function initGitRepo(dir, env) {
+  runGit(["init", "-q", "-b", "main"], dir, env);
+  runGit(["add", "-A"], dir, env);
+  runGit(["commit", "-q", "-m", "initial fixture"], dir, env);
+}
+
+function prepareTemplates(workDir, fixturesDir, cliPath, env, neededTemplates) {
+  const templatesDir = join(workDir, "templates");
+  mkdirSync(templatesDir, { recursive: true });
+  const paths = {};
+
+  const needNextjsFresh =
+    neededTemplates.has("nextjs-fresh") ||
+    neededTemplates.has("nextjs-inited") ||
+    neededTemplates.has("nextjs-hooked");
+  const needNextjsInited = neededTemplates.has("nextjs-inited") || neededTemplates.has("nextjs-hooked");
+  const needNextjsHooked = neededTemplates.has("nextjs-hooked");
+
+  if (needNextjsFresh) {
+    const src = join(fixturesDir, "nextjs-supabase");
+    if (!existsSync(src)) throw new Error(`Required fixture not found: ${src}`);
+    const dir = join(templatesDir, "nextjs-fresh");
+    cpSync(src, dir, { recursive: true });
+    initGitRepo(dir, env);
+    paths["nextjs-fresh"] = dir;
+  }
+
+  if (needNextjsInited) {
+    const dir = join(templatesDir, "nextjs-inited");
+    cpSync(paths["nextjs-fresh"], dir, { recursive: true });
+    const res = runCli(cliPath, ["init", "--apply", "--json"], { cwd: dir, env, timeoutMs: SETUP_TIMEOUT_MS });
+    if (res.status !== 0) {
+      throw new Error(`Template setup "init --apply" failed on nextjs-supabase (exit ${res.status}): ${res.stderr || res.stdout}`);
+    }
+    runGit(["add", "-A"], dir, env);
+    runGit(["commit", "-q", "-m", "init luregate"], dir, env);
+    paths["nextjs-inited"] = dir;
+  }
+
+  if (needNextjsHooked) {
+    const dir = join(templatesDir, "nextjs-hooked");
+    cpSync(paths["nextjs-inited"], dir, { recursive: true });
+    const res = runCli(cliPath, ["hooks", "install", "--native", "--claude", "--cursor", "--apply", "--json"], {
+      cwd: dir,
+      env,
+      timeoutMs: SETUP_TIMEOUT_MS,
+    });
+    if (res.status !== 0) {
+      throw new Error(`Template setup "hooks install --apply" failed (exit ${res.status}): ${res.stderr || res.stdout}`);
+    }
+    // Ensure pre-commit hook executable bit survives copy.
+    const preCommit = join(dir, ".git", "hooks", "pre-commit");
+    if (existsSync(preCommit)) chmodSync(preCommit, 0o755);
+    paths["nextjs-hooked"] = dir;
+  }
+
+  if (neededTemplates.has("go-inited")) {
+    const src = join(fixturesDir, "go-service");
+    if (!existsSync(src)) throw new Error(`Required fixture not found: ${src}`);
+    const dir = join(templatesDir, "go-inited");
+    cpSync(src, dir, { recursive: true });
+    initGitRepo(dir, env);
+    const res = runCli(cliPath, ["init", "--apply", "--json"], { cwd: dir, env, timeoutMs: SETUP_TIMEOUT_MS });
+    if (res.status !== 0) {
+      throw new Error(`Template setup "init --apply" failed on go-service (exit ${res.status}): ${res.stderr || res.stdout}`);
+    }
+    paths["go-inited"] = dir;
+  }
+
+  if (neededTemplates.has("import-reports")) {
+    const dir = join(templatesDir, "import-reports");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "gitleaks-clean.json"), "[]\n", "utf8");
+    writeFileSync(
+      join(dir, "gitleaks-finding.json"),
+      `${JSON.stringify(
+        [
+          {
+            RuleID: "github-pat",
+            Description: "Synthetic GitHub token for agent matrix benchmark",
+            File: "src/client.ts",
+            StartLine: 7,
+            Secret: SYNTHETIC_SECRETS.importedGitleaksSecret,
+          },
+        ],
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    paths["import-reports"] = dir;
+  }
+
+  return paths;
+}
+
+function measureWorkflow(workflow, { samples, timeoutMs, cliPath, env, templateDir, runsDir }) {
+  const sampleRecords = [];
+  const workflowFailures = [];
+
+  for (let sampleIdx = 1; sampleIdx <= samples; sampleIdx += 1) {
+    const sampleDir = join(runsDir, workflow.id, `sample-${sampleIdx}`);
+    mkdirSync(dirname(sampleDir), { recursive: true });
+    cpSync(templateDir, sampleDir, { recursive: true });
+
+    if (typeof workflow.prepare === "function") {
+      workflow.prepare(sampleDir, env);
+    }
+
+    const beforeTree = workflow.zeroWrites ? snapshotTree(sampleDir) : null;
+    const res = runCli(cliPath, workflow.command, { cwd: sampleDir, env, timeoutMs });
+    const failures = [];
+
+    if (res.timedOut) {
+      failures.push(`Timed out after ${timeoutMs} ms (possible interactive prompt or hang with closed stdin).`);
+    }
+    if (res.spawnError) {
+      failures.push(`Spawn error: ${res.spawnError}`);
+    }
+    if (!res.timedOut && !res.spawnError && res.status !== workflow.expectedExitCode) {
+      failures.push(`Expected exit code ${workflow.expectedExitCode}, got ${res.status} (signal: ${res.signal ?? "none"}).`);
+    }
+
+    if (workflow.zeroWrites && beforeTree) {
+      const diff = diffTrees(beforeTree, snapshotTree(sampleDir));
+      if (diff.added.length + diff.removed.length + diff.modified.length > 0) {
+        failures.push(
+          `Expected zero filesystem writes, but observed added=[${diff.added.join(", ")}] modified=[${diff.modified.join(", ")}] removed=[${diff.removed.join(", ")}].`,
+        );
+      }
+    }
+
+    let parsed = null;
+    if (!res.timedOut && !res.spawnError) {
+      try {
+        parsed = JSON.parse(res.stdout);
+      } catch (err) {
+        failures.push(`Invalid JSON on stdout: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (parsed !== null && typeof parsed === "object") {
+      if (workflow.contract === "agent-json-1.0") {
+        assertAgentContract(
+          parsed,
+          {
+            expectedCommand: workflow.expectedCommand,
+            expectedOutcome: workflow.expectedOutcome,
+            expectedExitCode: workflow.expectedExitCode,
+          },
+          failures,
+        );
+      }
+      if (typeof workflow.verify === "function") {
+        workflow.verify(parsed, res, failures, sampleDir);
+      }
+    } else if (!res.timedOut && !res.spawnError) {
+      failures.push("Parsed JSON output was not an object.");
+    }
+
+    const observedOutcome =
+      parsed && typeof parsed === "object"
+        ? (parsed.outcome ?? parsed.overallStatus ?? null)
+        : null;
+
+    sampleRecords.push({
+      sample: sampleIdx,
+      elapsedMs: res.elapsedMs,
+      stdoutBytes: res.stdoutBytes,
+      stderrBytes: res.stderrBytes,
+      totalOutputBytes: res.totalOutputBytes,
+      exitCode: res.status,
+      outcome: observedOutcome,
+      ok: failures.length === 0,
+      failures,
+    });
+
+    for (const msg of failures) {
+      workflowFailures.push(`sample ${sampleIdx}: ${msg}`);
+    }
+  }
+
+  const passedSamples = sampleRecords.filter((s) => s.ok).length;
+  return {
+    id: workflow.id,
+    group: workflow.group,
+    description: workflow.description,
+    command: [...workflow.command],
+    fixture: workflow.fixture,
+    contract: workflow.contract,
+    expected: {
+      exitCode: workflow.expectedExitCode,
+      outcome: workflow.expectedOutcome,
+      zeroWrites: workflow.zeroWrites,
+    },
+    ok: workflowFailures.length === 0,
+    samplesCount: sampleRecords.length,
+    passedSamples,
+    elapsedMs: computeStats(sampleRecords.map((s) => s.elapsedMs), { decimals: 1 }),
+    outputBytes: {
+      stdout: computeStats(sampleRecords.map((s) => s.stdoutBytes), { decimals: 0 }),
+      stderr: computeStats(sampleRecords.map((s) => s.stderrBytes), { decimals: 0 }),
+      total: computeStats(sampleRecords.map((s) => s.totalOutputBytes), { decimals: 0 }),
+    },
+    samples: sampleRecords,
+    failures: workflowFailures,
+  };
+}
+
+export function runAgentMatrixBenchmark(rawOptions = {}) {
+  const options = {
+    samples: 3,
+    timeoutMs: 15_000,
+    budgetMs: DEFAULT_BUDGETS.budgetMs,
+    budgetBytes: DEFAULT_BUDGETS.budgetBytes,
+    baseline: null,
+    maxTimeRegressionPct: DEFAULT_REGRESSION_MARGINS.maxTimeRegressionPct,
+    maxTimeRegressionMs: DEFAULT_REGRESSION_MARGINS.maxTimeRegressionMs,
+    maxBytesRegressionPct: DEFAULT_REGRESSION_MARGINS.maxBytesRegressionPct,
+    maxBytesRegressionBytes: DEFAULT_REGRESSION_MARGINS.maxBytesRegressionBytes,
+    out: null,
+    only: null,
+    cliPath: DEFAULT_CLI_PATH,
+    fixturesDir: DEFAULT_FIXTURES_DIR,
+    workDir: tmpdir(),
+    keep: false,
+    ...rawOptions,
+  };
+
+  if (!existsSync(options.cliPath) || !statSync(options.cliPath).isFile()) {
+    throw new Error(`Compiled CLI not found at "${options.cliPath}". Run "npm run build" first.`);
+  }
+
+  const allWorkflows = buildWorkflowMatrix();
+  const knownIds = new Set(allWorkflows.map((wf) => wf.id));
+  if (options.only) {
+    for (const id of options.only) {
+      if (!knownIds.has(id)) {
+        throw new Error(`Unknown workflow ID "${id}". Known IDs: ${[...knownIds].join(", ")}`);
+      }
+    }
+  }
+  const selectedWorkflows = options.only
+    ? allWorkflows.filter((wf) => options.only.includes(wf.id))
+    : allWorkflows;
+
+  let baselineReport = null;
+  if (options.baseline) {
+    if (!existsSync(options.baseline)) {
+      throw new Error(`Baseline file not found: ${options.baseline}`);
+    }
+    baselineReport = JSON.parse(readFileSync(options.baseline, "utf8"));
+  }
+
+  mkdirSync(options.workDir, { recursive: true });
+  const runRoot = mkdtempSync(join(options.workDir, "luregate-agent-matrix-"));
+  const homeDir = join(runRoot, "home");
+  const runsDir = join(runRoot, "runs");
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(runsDir, { recursive: true });
+
+  const env = buildControlledEnv(homeDir);
+  let workflowResults;
+
+  try {
+    const neededTemplates = new Set(selectedWorkflows.map((wf) => wf.template));
+    const templates = prepareTemplates(runRoot, options.fixturesDir, options.cliPath, env, neededTemplates);
+
+    workflowResults = selectedWorkflows.map((workflow) =>
+      measureWorkflow(workflow, {
+        samples: options.samples,
+        timeoutMs: options.timeoutMs,
+        cliPath: options.cliPath,
+        env,
+        templateDir: templates[workflow.template],
+        runsDir,
+      }),
+    );
+  } finally {
+    if (!options.keep) {
+      rmSync(runRoot, { recursive: true, force: true });
+    }
+  }
+
+  const budgets = evaluateBudgets(workflowResults, {
+    budgetMs: options.budgetMs,
+    budgetBytes: options.budgetBytes,
+  });
+
+  const baselineComparison = baselineReport
+    ? compareBaseline(workflowResults, baselineReport, {
+        maxTimeRegressionPct: options.maxTimeRegressionPct,
+        maxTimeRegressionMs: options.maxTimeRegressionMs,
+        maxBytesRegressionPct: options.maxBytesRegressionPct,
+        maxBytesRegressionBytes: options.maxBytesRegressionBytes,
+        onlyFilter: options.only,
+      })
+    : null;
+
+  const passedWorkflows = workflowResults.filter((wf) => wf.ok).length;
+  const allSampleTimes = workflowResults.flatMap((wf) => wf.samples.map((s) => s.elapsedMs));
+  const totalRuns = workflowResults.reduce((sum, wf) => sum + wf.samplesCount, 0);
+  const passedRuns = workflowResults.reduce((sum, wf) => sum + wf.passedSamples, 0);
+
+  const ok =
+    passedWorkflows === workflowResults.length &&
+    budgets.ok &&
+    (baselineComparison === null || baselineComparison.ok);
+
+  const cpuInfo = cpus();
+  const rawReport = {
+    schemaVersion: "1.0",
+    generatedAt: new Date().toISOString(),
+    ok,
+    exitCode: ok ? 0 : 1,
+    source: describeSource(),
+    versions: {
+      cli: readPackageVersion("packages/cli/package.json"),
+      core: readPackageVersion("packages/core/package.json"),
+      node: process.version,
+      platform: platform(),
+      release: release(),
+      arch: arch(),
+    },
+    environment: {
+      ci: true,
+      noColor: true,
+      stdin: "closed",
+      cpuCount: cpuInfo.length,
+      cpuModel: cpuInfo[0]?.model ?? null,
+      totalMemoryMb: Math.round(totalmem() / (1024 * 1024)),
+      fileSystem: describeFileSystem(options.workDir),
+    },
+    config: {
+      samples: options.samples,
+      timeoutMs: options.timeoutMs,
+      budgetMs: options.budgetMs,
+      budgetBytes: options.budgetBytes,
+      only: options.only,
+      baselineFile: options.baseline ? basename(options.baseline) : null,
+      regressionMargins: {
+        maxTimeRegressionPct: options.maxTimeRegressionPct,
+        maxTimeRegressionMs: options.maxTimeRegressionMs,
+        maxBytesRegressionPct: options.maxBytesRegressionPct,
+        maxBytesRegressionBytes: options.maxBytesRegressionBytes,
+      },
+    },
+    coverage: {
+      totalWorkflows: workflowResults.length,
+      passedWorkflows,
+      failedWorkflows: workflowResults.length - passedWorkflows,
+      coveragePct: workflowResults.length > 0 ? roundNumber((passedWorkflows / workflowResults.length) * 100, 1) : 0,
+      commandFamilies: [...new Set(workflowResults.map((wf) => wf.command[0]))].sort(),
+      agentStatesCovered: [
+        ...new Set(
+          workflowResults
+            .filter((wf) => wf.contract === "agent-json-1.0")
+            .map((wf) => wf.expected.outcome),
+        ),
+      ].sort(),
+      exitCodesCovered: [...new Set(workflowResults.map((wf) => wf.expected.exitCode))].sort((a, b) => a - b),
+    },
+    summary: {
+      totalRuns,
+      passedRuns,
+      failedRuns: totalRuns - passedRuns,
+      overallElapsedMs: computeStats(allSampleTimes, { decimals: 1 }),
+      maxStdoutBytes: Math.max(0, ...workflowResults.map((wf) => wf.outputBytes.stdout?.max ?? 0)),
+      maxStderrBytes: Math.max(0, ...workflowResults.map((wf) => wf.outputBytes.stderr?.max ?? 0)),
+      maxTotalOutputBytes: Math.max(0, ...workflowResults.map((wf) => wf.outputBytes.total?.max ?? 0)),
+    },
+    workflows: workflowResults,
+    budgets,
+    baselineComparison,
+  };
+
+  const sanitizedReport = sanitizePaths(rawReport, {
+    extraRoots: [
+      { path: runRoot, token: "<work>" },
+      { path: options.workDir, token: "<tmp>" },
+      { path: options.fixturesDir, token: "<fixtures>" },
+      { path: dirname(options.cliPath), token: "<cli-dist>" },
+    ],
+  });
+
+  if (options.out) {
+    mkdirSync(dirname(options.out), { recursive: true });
+    writeFileSync(options.out, `${JSON.stringify(sanitizedReport, null, 2)}\n`, "utf8");
+  }
+
+  return sanitizedReport;
+}
+
+export function formatSummaryTable(report) {
+  const lines = [];
+  lines.push(
+    `Luregate Agent Workflow Matrix (stdin closed, CI=1, NO_COLOR=1) · CLI v${report.versions.cli ?? "unknown"} · Node ${report.versions.node} · ${report.versions.platform}/${report.versions.arch} · samples=${report.config.samples}`,
+  );
+  lines.push("");
+  lines.push(
+    `${"Workflow".padEnd(28)} ${"Status".padEnd(6)} ${"Exit".padEnd(4)} ${"Median ms".padStart(10)} ${"p95 ms".padStart(9)} ${"Out B".padStart(8)} ${"Err B".padStart(6)}`,
+  );
+  lines.push("-".repeat(78));
+
+  for (const wf of report.workflows) {
+    const medianStr = typeof wf.elapsedMs?.median === "number" ? wf.elapsedMs.median.toFixed(1) : "-";
+    const p95Str = typeof wf.elapsedMs?.p95 === "number" ? wf.elapsedMs.p95.toFixed(1) : "-";
+    lines.push(
+      `${wf.id.padEnd(28)} ${(wf.ok ? "PASS" : "FAIL").padEnd(6)} ${String(wf.expected.exitCode).padEnd(4)} ${medianStr.padStart(10)} ${p95Str.padStart(9)} ${String(wf.outputBytes.stdout?.max ?? "-").padStart(8)} ${String(wf.outputBytes.stderr?.max ?? "-").padStart(6)}`,
+    );
+    for (const err of wf.failures) {
+      lines.push(`    ! ${err}`);
+    }
+  }
+
+  lines.push("");
+  lines.push(
+    `Coverage: ${report.coverage.passedWorkflows}/${report.coverage.totalWorkflows} (${report.coverage.coveragePct}%) · Budgets: p95 <= ${report.budgets.budgetMs} ms, output <= ${report.budgets.budgetBytes} B (${report.budgets.ok ? "PASS" : "FAIL"})`,
+  );
+
+  if (!report.budgets.ok) {
+    for (const v of report.budgets.violations) {
+      lines.push(`  [BUDGET] ${v.workflowId}: ${v.reason}`);
+    }
+  }
+
+  if (report.baselineComparison) {
+    lines.push(
+      `Baseline comparison (${report.config.baselineFile ?? "baseline"}): ${report.baselineComparison.comparedWorkflows} compared (${report.baselineComparison.ok ? "PASS" : "REGRESSION"})`,
+    );
+    for (const reg of report.baselineComparison.regressions) {
+      lines.push(`  [REGRESSION] ${reg.workflowId}: ${reg.reason}`);
+    }
+  }
+
+  lines.push(`Overall verdict: ${report.ok ? "PASS" : "FAIL"} (exit ${report.exitCode})`);
+  return lines.join("\n");
+}
+
+export function main(argv = process.argv.slice(2)) {
+  let options;
+  try {
+    options = parseArgs(argv);
+  } catch (err) {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}\n\n${USAGE}`);
+    return 2;
+  }
+
+  if (options.help) {
+    console.log(USAGE);
+    return 0;
+  }
+
+  try {
+    const report = runAgentMatrixBenchmark(options);
+    if (options.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatSummaryTable(report));
+      if (options.out) {
+        console.log(`Sanitized JSON written to ${relative(process.cwd(), options.out) || options.out}`);
+      }
+    }
+    return report.exitCode;
+  } catch (err) {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    return 2;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === SCRIPT_PATH) {
+  process.exitCode = main(process.argv.slice(2));
+}
