@@ -86,10 +86,12 @@ luregate_gate:
   image: node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
   script:
     - *luregate_cli_helper
-    - run_luregate check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md
+    - run_luregate check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md --gitlab-sast-out gl-sast-report.json
   artifacts:
     when: always
     expire_in: 14 days
+    reports:
+      sast: gl-sast-report.json
     paths:
       - luregate.sarif
       - luregate-report.md

@@ -226,6 +226,8 @@ test("GitLab CI kit pins Node image digest, CLI version, and preserves single ch
   const checkCalls = [...gateSection.matchAll(/run_luregate\s+check\s+([^\n]+)/g)];
   assert.equal(checkCalls.length, 1, "luregate_gate must run check exactly once");
   assert.doesNotMatch(gateSection, /\|\|\s*true\b/, "luregate_gate must not mask failures");
+  assert.match(checkCalls[0]![1]!, /--gitlab-sast-out gl-sast-report\.json$/);
+  assert.match(gateSection, /reports:\s*\n\s+sast: gl-sast-report\.json/);
   assert.match(gateSection, /when:\s*always/);
   assert.match(gateSection, /-\s*luregate\.sarif/);
   assert.match(gateSection, /-\s*luregate-report\.md/);
@@ -396,7 +398,9 @@ test("GitHub Actions, GitLab CI, and Bitbucket Pipelines scripts enforce pinned 
   const prKitRunScript = extractGithubStepRun(readFileSync(GITHUB_PR_KIT_PATH, "utf8"), /Run Luregate checks/);
   const stagingRunScript = extractGithubStepRun(readFileSync(GITHUB_STAGING_KIT_PATH, "utf8"), /Run decoy self-test/);
   const gitlabHelper = extractAnchoredCliHelper(readFileSync(GITLAB_KIT_PATH, "utf8"), "luregate_cli_helper");
-  const gitlabRunScript = `set -e\n${gitlabHelper}\nrun_luregate check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md\n`;
+  const gitlabCheck = buildGitlabCiYaml().match(/- (run_luregate check .+)/)?.[1];
+  assert.ok(gitlabCheck);
+  const gitlabRunScript = `set -e\n${gitlabHelper}\n${gitlabCheck}\n`;
   const bitbucketHelper = extractAnchoredCliHelper(readFileSync(BITBUCKET_KIT_PATH, "utf8"), "luregate-cli-helper");
   const bitbucketRunScript = `set -e\n${bitbucketHelper}\nrun_luregate check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md\n`;
 
@@ -514,6 +518,7 @@ process.exit(Number(process.env.STUB_EXIT_CODE ?? "0"));
           "luregate.sarif",
           "--markdown-out",
           "luregate-report.md",
+          ...(target.label.includes("gitlab") ? ["--gitlab-sast-out", "gl-sast-report.json"] : []),
         ]);
       } else {
         assert.equal(receivedArgs[0], "check");

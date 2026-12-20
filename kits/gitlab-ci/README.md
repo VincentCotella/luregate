@@ -2,8 +2,8 @@
 
 Drop-in GitLab CI template ([.gitlab-ci.luregate.yml](./.gitlab-ci.luregate.yml)) pinned to an immutable Node.js container digest (`node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070`) and `@luregate/cli` `0.1.0` that:
 
-1. Runs a single `luregate check` execution (`check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md`), printing the Markdown summary to the job log while exporting both **SARIF 2.1.0** (`luregate.sarif`) and Markdown (`luregate-report.md`) artifacts from the same report.
-2. Fails the pipeline directly on rule failure (`exit 1`) **and** incomplete checks (`exit 2`), while preserving both artifacts via `artifacts.when: always`.
+1. Runs `luregate check` once. The job prints Markdown and saves `luregate-report.md`, `luregate.sarif` and a [GitLab SAST report](../../docs/ci-ingestion.md) (`--gitlab-sast-out gl-sast-report.json`) from that run.
+2. Preserves the CLI failure code for findings (`1`) and incomplete runs (`2`). The job requests artifact collection even on failure. GitLab receives the SAST file via `artifacts.reports.sast`. Live ingestion remains unverified. Use a CLI build with `--gitlab-sast-out` support.
 3. Runs `luregate self-test` against your staging decoy when `LUREGATE_DECOY_URL` and `LUREGATE_TEST_SECRET` CI variables are configured.
 
 ## Pinned CLI Distribution

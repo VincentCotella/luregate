@@ -166,6 +166,16 @@ export class DecoyScaleConfigError extends Error {
   }
 }
 
+export function parseDecoyReplicasFromEnv(raw: string | undefined): number {
+  if (raw === undefined) return 1;
+  const trimmed = raw.trim();
+  const parsed = Number(trimmed);
+  if (!/^[1-9]\d*$/.test(trimmed) || !Number.isSafeInteger(parsed)) {
+    throw new DecoyScaleConfigError("Invalid LUREGATE_DECOY_REPLICAS: expected a safe integer >= 1.");
+  }
+  return parsed;
+}
+
 /**
  * Fail-closed scale guard for the decoy runtime ("default to one memory-backed replica").
  *
@@ -176,28 +186,11 @@ export class DecoyScaleConfigError extends Error {
  * journeys, so the same trigger would alert once per replica.
  * A missing `store` is treated as the default unshared in-memory store.
  */
-export function parseDecoyReplicasFromEnv(raw: string | undefined): number {
-  if (raw === undefined) return 1;
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) {
-    throw new DecoyScaleConfigError(
-      `Invalid LUREGATE_DECOY_REPLICAS: expected an integer >= 1, got ${JSON.stringify(raw)}.`,
-    );
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed)) {
-    throw new DecoyScaleConfigError(
-      `Invalid LUREGATE_DECOY_REPLICAS: expected a safe integer >= 1, got ${JSON.stringify(raw)}.`,
-    );
-  }
-  return parsed;
-}
-
 export function validateDecoyScaleConfig(
   options: { replicas?: number; store?: DecoyStateStore } = {},
 ): void {
   const replicas = options.replicas === undefined ? 1 : options.replicas;
-  if (typeof replicas !== "number" || !Number.isInteger(replicas) || replicas < 1) {
+  if (typeof replicas !== "number" || !Number.isSafeInteger(replicas) || replicas < 1) {
     throw new DecoyScaleConfigError(
       `Invalid decoy replicas: expected an integer >= 1, got ${String(replicas)}.`,
     );

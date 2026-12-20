@@ -162,6 +162,7 @@ test("DecoyEngine rejects invalid replicas and unshared stores, accepts explicit
     1.5,
     Number.NaN,
     Number.POSITIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
     null as unknown as number,
     "2" as unknown as number,
   ]) {
@@ -265,7 +266,7 @@ test("parseDecoyReplicasFromEnv strictly validates LUREGATE_DECOY_REPLICAS", () 
 test("decoy CLI rejects invalid LUREGATE_DECOY_REPLICAS and >1 before binding a port", async () => {
   const { dir, file } = makeMalformedRegistryFile();
   try {
-    for (const invalid of ["", "   ", "0", "01", "-2", "1.5", "2abc", "1e1", "+2"]) {
+    for (const invalid of ["", "   ", "0", "01", "-2", "1.5", "2abc", "1e1", "+2", "private-sentinel"]) {
       const res = await runDecoyCli({
         PORT: "0",
         HOST: "127.0.0.1",
@@ -275,6 +276,7 @@ test("decoy CLI rejects invalid LUREGATE_DECOY_REPLICAS and >1 before binding a 
       assert.equal(res.code, 1, `expected exit code 1 for ${JSON.stringify(invalid)}`);
       assert.equal(res.stdout, "", `expected no stdout/listen banner for ${JSON.stringify(invalid)}`);
       assert.match(res.stderr, /LUREGATE_DECOY_REPLICAS/);
+      assert.doesNotMatch(res.stderr, /private-sentinel/);
     }
 
     const scaleOut = await runDecoyCli({
