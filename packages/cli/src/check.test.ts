@@ -6,7 +6,16 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { formatMarkdownReport, runChecksAsync, type CheckReport } from "@luregate/core";
+import {
+  compareDefectDojoReimport,
+  createReporterRegistry,
+  formatGitLabSecurityReport,
+  formatMarkdownReport,
+  runChecksAsync,
+  validateGitLabSecurityReport,
+  type CheckReport,
+  type GitLabSecurityReport,
+} from "@luregate/core";
 import { parseCheckArgs, runCheckCommand } from "./check.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
@@ -431,8 +440,16 @@ test("parseCheckArgs rejects missing option values, unknown options, and conflic
     ["--sarif-out"],
     ["--sarif-out", "--markdown"],
     ["--json-out="],
+    ["--gitlab-sast"],
+    ["--gitlab-sast-out"],
+    ["--gitlab-sast-out", "--json"],
+    ["--gitlab-sast-out="],
     ["--unknown-flag"],
     ["--json-out", "report.out", "--sarif-out", "report.out"],
+    ["--json-out", "report.out", "--gitlab-sast-out", "report.out"],
+    ["--markdown-out", "report.out", "--gitlab-sast-out", "./report.out"],
+    ["--md-out", "report.out", "--gitlab-sast-out", "report.out"],
+    ["--sarif-out", "report.out", "--gitlab-sast-out", "report.out"],
   ];
 
   for (const args of invalidCases) {
@@ -440,18 +457,307 @@ test("parseCheckArgs rejects missing option values, unknown options, and conflic
     assert.equal(parsed.ok, false, `Expected parseCheckArgs(${JSON.stringify(args)}) to fail`);
 
     let executionCount = 0;
+    const stdoutLines: string[] = [];
     const stderrLines: string[] = [];
     const code = await runCheckCommand(args, {
       runChecks: async (options) => {
         executionCount += 1;
         return runChecksAsync(options);
       },
-      writeStdout: () => {},
+      writeStdout: (line) => stdoutLines.push(line),
       writeStderr: (line) => stderrLines.push(line),
     });
 
     assert.equal(code, 2);
     assert.equal(executionCount, 0);
-    assert.equal(stderrLines.length, 1);
+    if (args.includes("--json")) {
+      assert.equal(stdoutLines.length, 1);
+      const envelope = JSON.parse(stdoutLines[0]!) as {
+        outcome: string;
+        exitCode: number;
+        error: { code: string };
+      };
+      assert.equal(envelope.outcome, "error");
+      assert.equal(envelope.exitCode, 2);
+      assert.equal(envelope.error.code, "CLI_USAGE_ERROR");
+      assert.deepEqual(stderrLines, []);
+    } else {
+      assert.equal(stderrLines.length, 1);
+    }
+  }
+
+  const deduped = parseCheckArgs([
+    "--gitlab-sast-out",
+    "artifacts/gl-sast-report.json",
+    "--gitlab-sast-out",
+    "./artifacts/gl-sast-report.json",
+  ]);
+  assert.equal(deduped.ok, true);
+  if (deduped.ok) {
+    assert.deepEqual(deduped.value.outputs, [
+      { format: "gitlab-sast", path: "artifacts/gl-sast-report.json" },
+    ]);
+  }
+});
+
+test("check writes --gitlab-sast-out alongside json, markdown, and sarif from a single execution (pass, fail, incomplete)", async () => {
+  const workDir = mkdtempSync(join(tmpdir(), "luregate-cli-gitlab-multi-"));
+  try {
+    // 1. Passing check with multi-format output including nested --gitlab-sast-out
+    let passRuns = 0;
+    let passReport: CheckReport | undefined;
+    const passStdout: string[] = [];
+    const passStderr: string[] = [];
+    const passCode = await runCheckCommand(
+      [
+        DEMO_FIXED_DIR,
+        "--json-out",
+        "pass/report.json",
+        "--markdown-out",
+        "pass/report.md",
+        "--sarif-out",
+        "pass/report.sarif",
+        "--gitlab-sast-out",
+        "pass/nested/gl-sast-report.json",
+      ],
+      {
+        cwd: workDir,
+        runChecks: async (options) => {
+          passRuns += 1;
+          passReport = await runChecksAsync(options);
+          return passReport;
+        },
+        writeStdout: (line) => passStdout.push(line),
+        writeStderr: (line) => passStderr.push(line),
+      },
+    );
+    assert.equal(passCode, 0);
+    assert.equal(passRuns, 1);
+    assert.deepEqual(passStderr, []);
+    assert.equal(passStdout.length, 1);
+    assert.match(passStdout[0]!, /EXECUTED CHECKS PASSED/);
+
+    const passGlRaw = readFileSync(join(workDir, "pass/nested/gl-sast-report.json"), "utf8");
+    assert.equal(passGlRaw, `${formatGitLabSecurityReport(passReport!)}\n`);
+    assert.equal(validateGitLabSecurityReport(passGlRaw).valid, true);
+    const passGl = JSON.parse(passGlRaw) as GitLabSecurityReport;
+    assert.equal(passGl.scan.type, "sast");
+    assert.equal(passGl.scan.status, "success");
+    assert.equal(passGl.vulnerabilities.length, 0);
+    assert.ok(existsSync(join(workDir, "pass/report.json")));
+    assert.ok(existsSync(join(workDir, "pass/report.md")));
+    assert.ok(existsSync(join(workDir, "pass/report.sarif")));
+
+    // 2. Failing check (exit 1) with inline --gitlab-sast-out= and SARIF fingerprint parity
+    let failRuns = 0;
+    const failStdout: string[] = [];
+    const failStderr: string[] = [];
+    const failCode = await runCheckCommand(
+      [
+        DEMO_BROKEN_DIR,
+        "--markdown",
+        "--json-out=fail/report.json",
+        "--md-out=fail/report.md",
+        "--sarif-out=fail/report.sarif",
+        "--gitlab-sast-out=fail/gl-sast-report.json",
+        "--gitlab-sast-out=./fail/gl-sast-report.json",
+      ],
+      {
+        cwd: workDir,
+        runChecks: async (options) => {
+          failRuns += 1;
+          return runChecksAsync(options);
+        },
+        writeStdout: (line) => failStdout.push(line),
+        writeStderr: (line) => failStderr.push(line),
+      },
+    );
+    assert.equal(failCode, 1);
+    assert.equal(failRuns, 1);
+    assert.deepEqual(failStderr, []);
+    assert.equal(failStdout.length, 1);
+    assert.match(failStdout[0]!, /DELIVERY BLOCKED/);
+
+    const failGlRaw = readFileSync(join(workDir, "fail/gl-sast-report.json"), "utf8");
+    const failSarifRaw = readFileSync(join(workDir, "fail/report.sarif"), "utf8");
+    assert.equal(validateGitLabSecurityReport(failGlRaw).valid, true);
+    assert.doesNotMatch(failGlRaw, /sb_secret_DEMO_FAKE_KEY_DO_NOT_EXPOSE_987654/);
+    const failGl = JSON.parse(failGlRaw) as GitLabSecurityReport;
+    assert.ok(
+      failGl.vulnerabilities.some((v) => v.identifiers.some((id) => id.value === "RLS-02")),
+    );
+    assert.ok(
+      failGl.vulnerabilities.some((v) => v.identifiers.some((id) => id.value === "SEC-01")),
+    );
+    assert.equal(compareDefectDojoReimport(failSarifRaw, failGlRaw).stable, true);
+
+    // 3. Incomplete check (exit 2) fails closed in GitLab SAST output
+    const emptyProject = join(workDir, "empty-repo");
+    mkdirSync(emptyProject, { recursive: true });
+    let incRuns = 0;
+    const incCode = await runCheckCommand(
+      [emptyProject, "--gitlab-sast-out", "incomplete/gl-sast-report.json"],
+      {
+        cwd: workDir,
+        runChecks: async (options) => {
+          incRuns += 1;
+          return runChecksAsync(options);
+        },
+        writeStdout: () => {},
+        writeStderr: () => {},
+      },
+    );
+    assert.equal(incCode, 2);
+    assert.equal(incRuns, 1);
+    const incGlRaw = readFileSync(join(workDir, "incomplete/gl-sast-report.json"), "utf8");
+    assert.equal(validateGitLabSecurityReport(incGlRaw).valid, true);
+    const incGl = JSON.parse(incGlRaw) as GitLabSecurityReport;
+    assert.equal(incGl.scan.status, "failure");
+    assert.equal(incGl.vulnerabilities.length, 0);
+    assert.ok(
+      incGl.scan.messages?.some((m) => m.level === "fatal" && m.value.includes("CFG-01")),
+    );
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test("check enforces CLI_EXPORT_ERROR contract when gitlab-sast rendering is refused or write fails", async () => {
+  const workDir = mkdtempSync(join(tmpdir(), "luregate-cli-gitlab-err-"));
+  const occupiedDir = join(workDir, "cannot-overwrite-dir");
+  mkdirSync(occupiedDir, { recursive: true });
+  const sentinel = ["sk_live_", "cliGitLabRefusalSentinel987654"].join("");
+
+  try {
+    // 1. Missing gitlab-sast reporter on passing check: exit 2, CLI_EXPORT_ERROR in JSON stdout and --json-out, no orphan dir
+    const emptyRegistry = createReporterRegistry([]);
+    const missingParentDir = join(workDir, "missing-adapter-dir");
+    const missingOutPath = join(missingParentDir, "gl-sast-report.json");
+    const missingJsonOut = join(workDir, "missing-adapter.json");
+    const missingStdout: string[] = [];
+    const missingStderr: string[] = [];
+    const missingCode = await runCheckCommand(
+      [
+        DEMO_FIXED_DIR,
+        "--json",
+        "--json-out",
+        missingJsonOut,
+        "--markdown-out",
+        "missing-adapter.md",
+        "--gitlab-sast-out",
+        missingOutPath,
+      ],
+      {
+        cwd: workDir,
+        reporterRegistry: emptyRegistry,
+        writeStdout: (line) => missingStdout.push(line),
+        writeStderr: (line) => missingStderr.push(line),
+      },
+    );
+    assert.equal(missingCode, 2);
+    assert.deepEqual(missingStderr, []);
+    assert.equal(existsSync(missingParentDir), false);
+    assert.equal(existsSync(missingOutPath), false);
+    assert.ok(existsSync(join(workDir, "missing-adapter.md")));
+    assert.equal(missingStdout.length, 1);
+    const missingEnvelope = JSON.parse(missingStdout[0]!) as {
+      outcome: string;
+      exitCode: number;
+      overallStatus: string;
+      diagnostics: Array<{
+        code: string;
+        kind: string;
+        severity: string;
+        message: string;
+        file?: string;
+        remediation?: string;
+      }>;
+    };
+    assert.equal(missingEnvelope.outcome, "error");
+    assert.equal(missingEnvelope.exitCode, 2);
+    assert.equal(missingEnvelope.overallStatus, "pass");
+    assert.equal(readFileSync(missingJsonOut, "utf8"), `${missingStdout[0]!}\n`);
+    assert.ok(
+      missingEnvelope.diagnostics.some(
+        (d) =>
+          d.code === "CLI_EXPORT_ERROR" &&
+          d.kind === "error" &&
+          d.severity === "error" &&
+          d.message.includes('Unsupported report format "gitlab-sast"') &&
+          Boolean(d.file) &&
+          Boolean(d.remediation),
+      ),
+    );
+
+    // 2. Throwing gitlab-sast reporter on failing check: exit 1 preserved, secret redacted, other exports written
+    const refusingRegistry = createReporterRegistry([
+      {
+        id: "gitlab-sast",
+        version: "1.0.0",
+        apiVersion: 1,
+        kind: "reporter",
+        format: "gitlab-sast",
+        contentType: "application/json",
+        capabilities: { filesystem: "none", network: false, subprocess: false },
+        render: () => {
+          throw new Error(`Render refused due to invalid payload (${sentinel})`);
+        },
+      },
+    ]);
+    const refusedParentDir = join(workDir, "refused-render-dir");
+    const refusedOutPath = join(refusedParentDir, "gl-sast-report.json");
+    const refusedStderr: string[] = [];
+    const refusedStdout: string[] = [];
+    const refusedCode = await runCheckCommand(
+      [
+        DEMO_BROKEN_DIR,
+        "--markdown-out",
+        "refused.md",
+        "--gitlab-sast-out",
+        refusedOutPath,
+      ],
+      {
+        cwd: workDir,
+        reporterRegistry: refusingRegistry,
+        writeStdout: (line) => refusedStdout.push(line),
+        writeStderr: (line) => refusedStderr.push(line),
+      },
+    );
+    assert.equal(refusedCode, 1);
+    assert.equal(existsSync(refusedParentDir), false);
+    assert.equal(existsSync(refusedOutPath), false);
+    assert.ok(existsSync(join(workDir, "refused.md")));
+    assert.equal(refusedStdout.length, 1);
+    assert.equal(refusedStderr.length, 1);
+    assert.match(refusedStderr[0]!, /Failed to write gitlab-sast report/);
+    assert.match(refusedStderr[0]!, /\[REDACTED\]/);
+    assert.equal(refusedStderr[0]!.includes(sentinel), false);
+
+    // 3. Write failure when --gitlab-sast-out targets an existing directory
+    const passWriteStderr: string[] = [];
+    const passWriteCode = await runCheckCommand(
+      [DEMO_FIXED_DIR, "--gitlab-sast-out", occupiedDir],
+      {
+        cwd: workDir,
+        writeStdout: () => {},
+        writeStderr: (line) => passWriteStderr.push(line),
+      },
+    );
+    assert.equal(passWriteCode, 2);
+    assert.ok(passWriteStderr.some((line) => line.includes("Failed to write gitlab-sast report")));
+
+    const failWriteStderr: string[] = [];
+    const failWriteCode = await runCheckCommand(
+      [DEMO_BROKEN_DIR, "--gitlab-sast-out", occupiedDir],
+      {
+        cwd: workDir,
+        writeStdout: () => {},
+        writeStderr: (line) => failWriteStderr.push(line),
+      },
+    );
+    assert.equal(failWriteCode, 1);
+    assert.ok(failWriteStderr.some((line) => line.includes("Failed to write gitlab-sast report")));
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
   }
 });

@@ -1,12 +1,15 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
+  BUILTIN_REPORTER_REGISTRY,
   formatMarkdownReport,
   formatSarifReport,
   formatTerminalReport,
+  renderReport,
   runChecksAsync,
   runStagedChecks,
   type CheckReport,
+  type ReporterRegistry,
   type RunChecksOptions,
   type RunStagedChecksOptions,
 } from "@luregate/core";
@@ -22,7 +25,8 @@ import {
 } from "./agent-json.js";
 
 export type CheckStdoutFormat = "terminal" | "json" | "markdown" | "sarif";
-export type CheckExportFormat = "json" | "markdown" | "sarif";
+export type CheckExportFormat = "json" | "markdown" | "sarif" | "gitlab-sast";
+type CheckNonJsonFormat = Exclude<CheckStdoutFormat, "json"> | "gitlab-sast";
 
 export interface CheckOutputTarget {
   format: CheckExportFormat;
@@ -45,6 +49,7 @@ export type ParseCheckArgsResult =
 export interface RunCheckCommandDeps {
   runChecks?: (options: RunChecksOptions) => Promise<CheckReport>;
   runStaged?: (options: RunStagedChecksOptions) => CheckReport;
+  reporterRegistry?: ReporterRegistry;
   writeStdout?: (line: string) => void;
   writeStderr?: (line: string) => void;
   cwd?: string;
@@ -63,6 +68,7 @@ const VALUE_OPTION_PREFIXES = [
   "--markdown-out",
   "--md-out",
   "--sarif-out",
+  "--gitlab-sast-out",
 ] as const;
 
 type ValueOptionFlag = (typeof VALUE_OPTION_PREFIXES)[number];
@@ -175,6 +181,9 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
         } else if (flag === "--sarif-out") {
           const err = registerOutput("sarif", read.value);
           if (err) return { ok: false, error: err };
+        } else if (flag === "--gitlab-sast-out") {
+          const err = registerOutput("gitlab-sast", read.value);
+          if (err) return { ok: false, error: err };
         }
         continue;
       }
@@ -245,6 +254,7 @@ export async function runCheckCommand(
   const writeStderr = deps.writeStderr ?? ((line: string) => console.error(line));
   const executeChecks = deps.runChecks ?? runChecksAsync;
   const executeStaged = deps.runStaged ?? runStagedChecks;
+  const reporterRegistry = deps.reporterRegistry ?? BUILTIN_REPORTER_REGISTRY;
   const command = deps.commandName ?? "check";
   const wantsJson = hasJsonFlag(args);
 
@@ -297,11 +307,14 @@ export async function runCheckCommand(
   }
 
   const exportDiagnostics: AgentDiagnostic[] = [];
-  const nonJsonCache = new Map<Exclude<CheckStdoutFormat, "json">, string>();
-  const getNonJsonRendered = (format: Exclude<CheckStdoutFormat, "json">): string => {
+  const nonJsonCache = new Map<CheckNonJsonFormat, string>();
+  const getNonJsonRendered = (format: CheckNonJsonFormat): string => {
     const cached = nonJsonCache.get(format);
     if (cached !== undefined) return cached;
-    const rendered = renderCheckReport(report, format);
+    const rendered =
+      format === "gitlab-sast"
+        ? renderReport(report, "gitlab-sast", reporterRegistry)
+        : renderCheckReport(report, format);
     nonJsonCache.set(format, rendered);
     return rendered;
   };
@@ -337,8 +350,8 @@ export async function runCheckCommand(
   for (const output of nonJsonOutputs) {
     const outputPath = resolve(cwd, output.path);
     try {
+      const content = getNonJsonRendered(output.format as CheckNonJsonFormat);
       mkdirSync(dirname(outputPath), { recursive: true });
-      const content = getNonJsonRendered(output.format as Exclude<CheckStdoutFormat, "json">);
       writeFileSync(outputPath, content.endsWith("\n") ? content : `${content}\n`, "utf8");
     } catch (err) {
       recordExportFailure(output, err);

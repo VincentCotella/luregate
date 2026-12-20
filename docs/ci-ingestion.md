@@ -66,7 +66,7 @@ Emitted by `formatSarifReport(report)` in [`packages/core/src/sarif.ts`](../pack
 
 ### 2. GitLab Security / SAST (`v15.1.4`)
 
-Emitted by `formatGitLabSecurityReport(report)` / `buildGitLabSecurityReport(report)` in [`packages/core/src/ci-ingestion.ts`](../packages/core/src/ci-ingestion.ts) and verified locally by `validateGitLabSecurityReport(doc)`:
+Emitted by `formatGitLabSecurityReport(report)` / `buildGitLabSecurityReport(report)` in [`packages/core/src/ci-ingestion.ts`](../packages/core/src/ci-ingestion.ts), exposed via the pure `gitlab-sast` reporter in [`packages/core/src/reporter.ts`](../packages/core/src/reporter.ts), wired to `luregate check --gitlab-sast-out <path>` in [`packages/cli/src/check.ts`](../packages/cli/src/check.ts) (file output only; no `--gitlab-sast` stdout flag), and verified locally by `validateGitLabSecurityReport(doc)`:
 
 | Contract Requirement | Luregate Behavior |
 | --- | --- |
@@ -79,6 +79,9 @@ Emitted by `formatGitLabSecurityReport(report)` / `buildGitLabSecurityReport(rep
 | Locations | `location.file` uses `normalizeArtifactPath`; `location.start_line` is emitted only when both `location.file` and a positive integer line exist. Absent/unsafe paths emit `location: {}`. |
 | Visibility of `skipped` & `incomplete` | `incomplete` checks are recorded in `scan.messages` with `level: "fatal"`. `skipped` checks are recorded in `scan.messages` (`level: "info"` when other checks completed, `"warn"` when the run is incomplete). |
 | Redaction | `name`, `description`, `solution`, and `scan.messages[].value` are redacted via `redactSecretText`. |
+
+> [!NOTE]
+> `luregate check --gitlab-sast-out <path>` can be combined with `--json-out`, `--markdown-out` / `--md-out`, and `--sarif-out` in a single check execution. Conflicting formats targeting the same resolved path fail before checks run with exit code `2` (`CLI_USAGE_ERROR` under `--json`). If rendering or writing the GitLab SAST file fails, Luregate avoids creating an empty parent directory or partial file and reports `CLI_EXPORT_ERROR` under the existing error contract (exit code `2` on passing runs, preserving exit code `1` on failing runs and `2` on incomplete runs).
 
 > [!NOTE]
 > `vulnerabilities[].cve` is included alongside `id` and `identifiers` because DefectDojo's GitLab SAST importer and legacy GitLab consumers rely on it for stable deduplication. If you validate reports against a strict GitLab v15 schema revision that disallows the deprecated `cve` property, verify compatibility on your target GitLab version before enabling strict schema enforcement.
@@ -103,7 +106,7 @@ Run the acceptance suite offline:
 ```bash
 npm run build
 npm run typecheck
-node --test scripts/json-schemas.test.mjs packages/core/dist/**/*.test.js
+node --test scripts/json-schemas.test.mjs packages/core/dist/**/*.test.js packages/cli/dist/check.test.js
 ```
 
 [`packages/core/src/ci-ingestion.test.ts`](../packages/core/src/ci-ingestion.test.ts) verifies:
@@ -113,6 +116,7 @@ node --test scripts/json-schemas.test.mjs packages/core/dist/**/*.test.js
 - GitLab SAST structural validity, severity enum mapping, identifiers, normalized locations, fail-closed `scan.status: "failure"` on `incomplete` and skipped-only runs, and `skipped` exclusion from `vulnerabilities`.
 - DefectDojo reimport stability across repeated runs, timestamps, checkout directories, path separator variants, evidence wording updates, cross-format SARIF/GitLab parity, non-collision on structural changes, and zero leakage of synthetic secrets.
 - Full backwards compatibility with `scripts/json-schemas.test.mjs`, `evidence-wording.test.ts`, and `report-coverage.test.ts`.
+- CLI file-only export via `luregate check --gitlab-sast-out <path>` in [`packages/cli/src/check.test.ts`](../packages/cli/src/check.test.ts), covering single-execution multi-format generation (pass, fail, incomplete), SARIF/GitLab fingerprint parity, duplicate path deduplication, usage/path-conflict rejection, `--gitlab-sast` stdout rejection, and `CLI_EXPORT_ERROR` handling on refused rendering (with secret redaction and no orphan directory/file) and write failures.
 
 ### Not Yet Verified Against Live External Services
 
@@ -121,4 +125,4 @@ The following end-to-end integrations have **not** been executed against live ho
 - **Live GitHub Code Scanning upload:** Uploading a generated `.sarif` file through `github/codeql-action/upload-sarif` or GitHub's Code Scanning REST API and confirming PR alert matching across commits.
 - **Live GitLab Security Dashboard ingestion:** Ingesting `formatGitLabSecurityReport` output via GitLab CI `artifacts:reports:sast` on a live GitLab server (including checking GitLab's runtime JSON schema validator for the target GitLab release).
 - **Live DefectDojo API reimport:** Calling a live DefectDojo `/api/v2/reimport-scan/` endpoint with both SARIF and GitLab SAST parsers and confirming deduplication behavior under DefectDojo's configured `DEDUPLICATION_ALGORITHM_PER_PARSER` setting.
-- **CLI / workflow wiring for GitLab SAST:** `formatGitLabSecurityReport` is implemented as a pure `@luregate/core` formatter; a dedicated CLI flag (for example `--gitlab-sast-out`) and updated GitLab CI template `artifacts:reports:sast` stanza are not wired yet.
+- **GitLab CI template wiring for GitLab SAST:** `luregate check --gitlab-sast-out <path>` is wired for file-only export via the `gitlab-sast` reporter, but the GitLab CI template `artifacts:reports:sast` stanza has not been updated to consume it yet.
