@@ -50,3 +50,68 @@ With follow-up permission, ask after seven days whether the participant ran Gate
 Report the first five starts together, including failures and abandonments. Show any additional sessions separately. For public reporting, include only participants who consented to publication, state the publishable denominator and avoid identifying small subgroups. If fewer than five sessions can be reported, disclose the gap and leave the public target unverified.
 
 Summarize first-run times and assistance, interpretation errors, maintainer decisions, verified and unfinished trials, and follow-up counts. Rank fixes by observed impact. Document whether to expand integrations or repeat the pilot, with reasons and missing evidence. Meeting the timing target alone cannot justify expansion.
+
+## Offline summary aggregator
+
+`scripts/field-pilot-summary.mjs` aggregates structured observations locally without network access or disk writes. Keep any input JSON outside Git. The input accepts only closed enums, booleans and non-negative integer seconds; free-text fields and identifiers are rejected, and validation errors never echo rejected values.
+
+```bash
+node scripts/field-pilot-summary.mjs --input /path/outside-git/pilot-sessions.json
+```
+
+Pass `--internal` only for a private local summary that includes sessions with `consent.publication: false`. That mode marks the output `scope: "internal"` and `publishable: false`.
+
+Minimal input shape (`schemaVersion: "1.0.0"`):
+
+```json
+{
+  "schemaVersion": "1.0.0",
+  "sessions": [
+    {
+      "cohort": "first-five",
+      "consent": {
+        "firstTimeUser": true,
+        "participation": true,
+        "maintainerPermission": true,
+        "publication": true,
+        "followUp": true
+      },
+      "workflowMode": "solo",
+      "outcome": "completed",
+      "abandonmentStage": null,
+      "elapsedSeconds": 240,
+      "observerHelp": false,
+      "firstInterpretation": {
+        "verdictCorrect": true,
+        "whatRanCorrect": true,
+        "unverifiedCorrect": true,
+        "nextActionCorrect": true
+      },
+      "correctInterpretationReached": true,
+      "followUp": {
+        "status": "replied",
+        "outcomes": ["ran-again", "active-in-ci"]
+      }
+    }
+  ]
+}
+```
+
+Key validation rules:
+
+- `cohort`: `"first-five"` (at most five entries) or `"additional"`.
+- `consent`: `firstTimeUser`, `participation` and `maintainerPermission` must all be `true` in every mode. `publication` must be `true` in the default public mode.
+- `workflowMode`: `"solo"` or `"agent-assisted"` (no tool or model names).
+- `outcome` and `abandonmentStage`: `"completed"` requires `abandonmentStage: null` and a non-null `firstInterpretation`; `"abandoned"` requires `abandonmentStage` in `"setup"`, `"execution"`, `"interpretation"` or `"other"`, and `correctInterpretationReached: false`. `firstInterpretation` may be `null` when abandoned before interpretation.
+- `elapsedSeconds`: non-negative integer seconds to the first fully correct interpretation or abandonment.
+- `followUp`: `consent.followUp: false` requires `status: "declined"` (use this if follow-up contact was declined at any point); `consent.followUp: true` allows `"replied"`, `"no-response"` or `"pending"`. `outcomes` allows unique overlapping values from `"ran-again"`, `"active-in-ci"`, `"left-unused"` and `"removed"` only when `status` is `"replied"`, and must be `[]` otherwise.
+
+The JSON output reports the `first-five` and `additional` cohorts separately, including dropouts and abandonment stages, elapsed-time min/median/max, observer help, per-question first-interpretation errors, 7-day follow-up statuses (distinguishing `noResponse` from `declined` and `pending`), overlapping follow-up outcomes and the 4/5 target (`met`, `not-met` or `unverified` whenever fewer than five first-five sessions are included). Maintainer finding classifications, matched fix-comparison trials, free-text reasons and final small-subgroup review remain on the private session sheet.
+
+Verify the aggregator offline against synthetic test cases only:
+
+```bash
+node --test scripts/field-pilot-summary.test.mjs
+```
+
+No real field pilot observations have been collected or summarized here.
