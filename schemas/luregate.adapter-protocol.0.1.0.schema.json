@@ -1,0 +1,533 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://luregate.dev/schemas/luregate.adapter-protocol.0.1.0.schema.json",
+  "title": "Luregate External Adapter Protocol (0.1.0, experimental pilot)",
+  "description": "Versioned Draft 2020-12 JSON Schema for the experimental 0.1.0 external adapter protocol: one JSON-lines request (describe | run) written to an adapter process stdin and one JSON-lines response (describe | result | error) read back from its stdout. Every object is a strict allowlist (additionalProperties: false). Cross-message rules (offline enforcement, request/response kind matching, adapter-prefixed rule IDs) are enforced by packages/core/src/adapter-protocol.ts and specified in docs/adapter-protocol.md.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/AdapterRequest"
+    },
+    {
+      "$ref": "#/$defs/AdapterResponse"
+    }
+  ],
+  "$defs": {
+    "ShortText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S"
+    },
+    "MediumText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "pattern": "\\S"
+    },
+    "LongText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "pattern": "\\S"
+    },
+    "AdapterId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "Lowercase adapter slug; also used as the EXT-<ID> rule ID prefix and as sourceTool attribution."
+    },
+    "AdapterVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z._+-]*$",
+      "description": "Adapter version owned by the adapter author (independent of protocolVersion)."
+    },
+    "UppercaseIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*$",
+      "description": "Upper-case hyphenated identifier shared by ruleId and diagnostic codes (e.g. EXT-MYTOOL-001, MYTOOL-TIMEOUT)."
+    },
+    "WorkspaceRelativePath": {
+      "description": "Workspace-relative POSIX path. The workspace root is exactly \".\". Leading/trailing slashes, empty segments, backslashes, NUL and control characters, drive letters, and \".\" or \"..\" segments (path traversal) are rejected.",
+      "anyOf": [
+        {
+          "const": "."
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^(?:\\.{0,2}[^./\\\\\\u0000-\\u0020][^/\\\\\\u0000-\\u001f]*)(?:/(?:\\.{0,2}[^./\\\\\\u0000-\\u0020][^/\\\\\\u0000-\\u001f]*))*$",
+          "allOf": [
+            {
+              "not": {
+                "type": "string",
+                "pattern": "[\\u0000-\\u001f]"
+              }
+            },
+            {
+              "not": {
+                "type": "string",
+                "pattern": "^[A-Za-z]:"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "AdapterDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "requiresNetwork"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AdapterId"
+        },
+        "version": {
+          "$ref": "#/$defs/AdapterVersion"
+        },
+        "requiresNetwork": {
+          "type": "boolean",
+          "description": "Capability declaration. Under a request with offline: true, any response whose adapter declares requiresNetwork: true is refused fail-closed by the host."
+        }
+      }
+    },
+    "AdapterRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "kind",
+        "target",
+        "offline",
+        "timeoutMs",
+        "config"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": "0.1.0",
+          "description": "Adapter protocol version negotiated for this exchange. Unknown versions are rejected without processing."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "describe",
+            "run"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/WorkspaceRelativePath"
+        },
+        "offline": {
+          "type": "boolean",
+          "description": "When true, the adapter must not use the network; responses declaring requiresNetwork: true or carrying network evidence (evidenceKind http-status or live-database) are refused."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600000,
+          "description": "Wall-clock budget for the adapter to answer; the host terminates the process afterwards."
+        },
+        "config": {
+          "type": "object",
+          "description": "Adapter-specific options; use {} when none. Must never carry credentials; pass references (env var names) instead of values."
+        }
+      }
+    },
+    "AdapterFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ruleId",
+        "status",
+        "severity",
+        "title",
+        "summary",
+        "evidence"
+      ],
+      "properties": {
+        "ruleId": {
+          "$ref": "#/$defs/UppercaseIdentifier",
+          "description": "Must start with EXT-<ADAPTER-ID-UPPERCASE>-; the host rejects any other prefix so an adapter cannot spoof built-in rule IDs."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail",
+            "incomplete",
+            "skipped"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "info"
+          ]
+        },
+        "title": {
+          "$ref": "#/$defs/ShortText"
+        },
+        "summary": {
+          "$ref": "#/$defs/MediumText"
+        },
+        "evidence": {
+          "$ref": "#/$defs/LongText"
+        },
+        "evidenceKind": {
+          "type": "string",
+          "enum": [
+            "external-scanner",
+            "http-status",
+            "live-database",
+            "static-sql",
+            "secret-scan",
+            "configuration"
+          ]
+        },
+        "file": {
+          "$ref": "#/$defs/WorkspaceRelativePath"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "assistantPrompt": {
+          "$ref": "#/$defs/MediumText"
+        }
+      }
+    },
+    "AdapterDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/UppercaseIdentifier"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "message": {
+          "$ref": "#/$defs/MediumText"
+        },
+        "file": {
+          "$ref": "#/$defs/WorkspaceRelativePath"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "AdapterFindings": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/AdapterFinding"
+      }
+    },
+    "AdapterDiagnostics": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/AdapterDiagnostic"
+      }
+    },
+    "AdapterDescribeResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "kind",
+        "adapter",
+        "status",
+        "findings",
+        "diagnostics"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": "0.1.0"
+        },
+        "kind": {
+          "const": "describe"
+        },
+        "adapter": {
+          "$ref": "#/$defs/AdapterDescriptor"
+        },
+        "status": {
+          "const": "ok"
+        },
+        "findings": {
+          "type": "array",
+          "maxItems": 0,
+          "items": {
+            "$ref": "#/$defs/AdapterFinding"
+          }
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/AdapterDiagnostics"
+        }
+      }
+    },
+    "AdapterResultResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "kind",
+        "adapter",
+        "status",
+        "findings",
+        "diagnostics"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": "0.1.0"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "adapter": {
+          "$ref": "#/$defs/AdapterDescriptor"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "incomplete",
+            "skipped",
+            "error"
+          ]
+        },
+        "findings": {
+          "$ref": "#/$defs/AdapterFindings"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/AdapterDiagnostics"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "findings": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "pass",
+                        "fail"
+                      ]
+                    }
+                  }
+                }
+              },
+              "diagnostics": {
+                "type": "array",
+                "not": {
+                  "type": "array",
+                  "contains": {
+                    "type": "object",
+                    "properties": {
+                      "severity": {
+                        "const": "error"
+                      }
+                    },
+                    "required": [
+                      "severity"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "incomplete"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "diagnostics": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "skipped"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "findings": {
+                "type": "array",
+                "maxItems": 0
+              },
+              "diagnostics": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "findings": {
+                "type": "array",
+                "maxItems": 0
+              },
+              "diagnostics": {
+                "type": "array",
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "const": "error"
+                    }
+                  },
+                  "required": [
+                    "severity"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AdapterErrorResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "kind",
+        "adapter",
+        "status",
+        "findings",
+        "diagnostics"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": "0.1.0"
+        },
+        "kind": {
+          "const": "error"
+        },
+        "adapter": {
+          "$ref": "#/$defs/AdapterDescriptor"
+        },
+        "status": {
+          "const": "error"
+        },
+        "findings": {
+          "type": "array",
+          "maxItems": 0,
+          "items": {
+            "$ref": "#/$defs/AdapterFinding"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "contains": {
+            "type": "object",
+            "properties": {
+              "severity": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "severity"
+            ]
+          },
+          "items": {
+            "$ref": "#/$defs/AdapterDiagnostic"
+          }
+        }
+      }
+    },
+    "AdapterResponse": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AdapterDescribeResponse"
+        },
+        {
+          "$ref": "#/$defs/AdapterResultResponse"
+        },
+        {
+          "$ref": "#/$defs/AdapterErrorResponse"
+        }
+      ]
+    }
+  }
+}
