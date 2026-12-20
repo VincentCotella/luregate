@@ -16,11 +16,11 @@ Run checks locally or in CI. Review the evidence, fix the problem yourself or wi
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="./assets/luregate-demo.png">
       <source type="image/avif" srcset="./assets/luregate-demo.avif">
-      <img src="./assets/luregate-demo.png" width="100%" alt="Luregate CLI blocks Bob’s access to Alice’s invoices, opens the real local web UI and finding insights modal, compares reruns from broken to deny-all to fixed, collapses ten decoy replays into one alert, and summarizes the open-source toolkit.">
+      <img src="./assets/luregate-demo.png" width="100%" alt="Alice owns invoice #1042 while Bob should see 0 rows. Luregate catches the broken RLS rule and exposed browser secret, zooms through the real local web UI and finding insights modal, flags the deny-all lockout, passes the owner-only fix, and collapses ten staging decoy probes into one alert.">
     </picture>
   </a>
   <br>
-  <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">Download the demo with sound</a> · 32 seconds · 1080p · 60fps · MP4
+  <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">Download the demo</a> · 46 seconds · 1080p · 60fps · Silent MP4
 </p>
 
 ## Try the invoice demo
