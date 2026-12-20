@@ -54,3 +54,33 @@ The script creates a private temporary cluster with a Unix socket and TCP disabl
 A successful `psql` exit alone can hide failed assertions. The script checks the TAP plan, six numbered descriptions, individual outcomes, row counts for expected failures and the failure summary. The offline tests in `npm test` use simulated PostgreSQL commands. Run the comparison above for actual database evidence.
 
 The local setup supplies a minimal `auth.uid()` backed by synthetic claims. These results cover `SELECT` on two rows with the stated grants. Deployment drift, JWT validation, HTTP routes, writes and privileged roles require separate checks.
+
+## Verify database and API reads together
+
+Run the non-interactive CLI demo from a trusted local checkout of this repository with Node.js 22+ and local PostgreSQL server tools (`initdb`, `pg_ctl`, `psql`, no pgTAP required):
+
+```sh
+npm ci --ignore-scripts
+npm run build
+node packages/cli/dist/bin.js verify --demo invoices --scenario correct --json
+```
+
+If PostgreSQL tools are not on `PATH`, pass `PG_BIN_DIR=/path/to/postgres/bin` in the environment. Replace `--scenario` with any of the six synthetic scenarios below, or drop `--json` for terminal output.
+
+| Scenario | Database revision | API scenario | Database layer | API layer | Exit code |
+| --- | --- | --- | --- | --- | ---: |
+| `correct` | `03-fixed-rls` | `correct` | `pass` | `pass` | `0` |
+| `api-leak` | `03-fixed-rls` | `api-leak` | `pass` | `fail` | `1` |
+| `database-leak` | `01-broken-rls` | `correct` | `fail` | `pass` | `1` |
+| `missing-owner` | `03-fixed-rls` | `missing-owner` | `pass` | `fail` | `1` |
+| `unexpected-field` | `03-fixed-rls` | `unexpected-field` | `pass` | `fail` | `1` |
+| `deny-all` | `03-fixed-rls` | `deny-all` | `pass` | `fail` | `1` |
+
+The command evaluates observations produced by `withInvoiceDatabase` ([read-postgres.mjs](../examples/demo-invoices/read-postgres.mjs)) and `observeInvoiceApi` ([read-api.mjs](../examples/demo-invoices/read-api.mjs)) against the approved synthetic rule ([access-rule.json](../examples/demo-invoices/access-rule.json)) using `evaluateAccess` ([access-verdict.ts](../packages/core/src/access-verdict.ts)).
+
+- **Layer separation** — Static analysis is reported separately as `not-run` because this command does not execute static checks. Database reads (`alice`, `bob`, `visitor` with verified non-bypass roles and synthetic claims) and loopback HTTP API reads (`GET /api/invoices`) are reported independently.
+- **Exit codes** — `0` means both live layers passed; `1` means a read-access regression failed; `2` means invalid arguments, unavailable PostgreSQL binaries (`MISSING_PREREQUISITES`), a missing demo checkout (`DEMO_NOT_AVAILABLE`), or another incomplete verification failure.
+- **Trust boundary and redaction** — The demo only runs from the repository’s own `examples/demo-invoices` directory inside a trusted local checkout. It never loads code from the caller’s working directory, never accepts external targets, and never prints invoice payloads, bearer tokens, or raw subprocess errors. Standalone package distributions that omit `examples/demo-invoices` exit `2` with `DEMO_NOT_AVAILABLE`.
+- **Replay** — Every report prints the exact replay command (`luregate verify --demo invoices --scenario <scenario>`).
+
+To keep checking static SQL and secret scans separately without network access or external scanners, run `luregate check --offline` on a revision directory.

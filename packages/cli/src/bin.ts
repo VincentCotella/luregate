@@ -23,6 +23,7 @@ import { runImportCommand } from "./import.js";
 import { runInitCommand } from "./init.js";
 import { runMcpCommand } from "./mcp.js";
 import { runReleaseCommand } from "./release.js";
+import { runVerifyCommand } from "./verify.js";
 import { FULL_SCENARIO_CATALOG, getCatalogSummary } from "@luregate/catalog";
 import {
   CANARY_MINT_TYPES,
@@ -70,6 +71,7 @@ Usage:
   luregate catalog validate [custom-dir]
   luregate catalog plan [--stack <s1,s2>] [--packs <p1,p2>] [--max <n>] [--json]
   luregate canary mint --type <type> [--url <decoy-url>] [--out <dir>] [--registry <file>] [--label <name>]
+  luregate verify --demo invoices [--scenario correct|api-leak|database-leak|missing-owner|unexpected-field|deny-all] [--json]
   luregate demo
   luregate help
 
@@ -671,6 +673,10 @@ async function dispatch(command: string | undefined, rest: string[]): Promise<nu
 
   if (command === "canary") {
     return cmdCanary(rest);
+  }
+
+  if (command === "verify") {
+    return runVerifyCommand(rest);
   }
 
   if (command === "demo") {
