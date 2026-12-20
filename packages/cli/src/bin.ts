@@ -19,6 +19,7 @@ import { flushOutputStreams, redactCliText } from "./agent-json.js";
 import { runCheckCommand } from "./check.js";
 import { runConfigCommand } from "./config.js";
 import { runHooksCommand } from "./hooks.js";
+import { runImportCommand } from "./import.js";
 import { runInitCommand } from "./init.js";
 import { FULL_SCENARIO_CATALOG, getCatalogSummary } from "@luregate/catalog";
 import {
@@ -54,6 +55,7 @@ Usage:
   luregate config explain [dir] [--config <path>] [--root <path>] [--profile <name>] [--json]
   luregate config migrate [dir] [--config <path>] [--json]
   luregate check [dir] [--offline] [--staged] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]
+  luregate import (--tool <tool> --input <file> | --from <tool>:<file>...) [--min-severity critical|high|medium] [--project <name>] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>]
   luregate doctor [dir]
   luregate ui [dir]  (local web interface, built-in offline checks only)
   luregate self-test --url <url> [--expect-version <v>] [--secret <secret>]
@@ -634,6 +636,10 @@ async function dispatch(command: string | undefined, rest: string[]): Promise<nu
 
   if (command === "check") {
     return cmdCheck(rest);
+  }
+
+  if (command === "import") {
+    return runImportCommand(rest);
   }
 
   if (command === "self-test") {
