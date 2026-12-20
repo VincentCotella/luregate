@@ -1,0 +1,53 @@
+# syntax=docker/dockerfile:1
+# Luregate Decoy OCI image (@luregate/decoy standalone service)
+# - Minimal Node.js runtime pinned by SHA-256 digest (matches packages/core/src/workflows.ts)
+# - Non-root numeric UID/GID (1000:1000, built-in `node` user in bookworm-slim)
+# - Read-only root filesystem compatible (HOME=/tmp; optional kill-switch mounted read-only at /run/luregate)
+# - Zero runtime npm dependencies, zero business database access, zero external scanners
+
+ARG NODE_BASE_IMAGE=node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+
+FROM ${NODE_BASE_IMAGE} AS build
+WORKDIR /app
+
+COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
+COPY packages/decoy/package.json packages/decoy/tsconfig.json ./packages/decoy/
+COPY packages/decoy/src ./packages/decoy/src
+
+RUN npm ci --ignore-scripts --workspace=@luregate/decoy --include=dev \
+ && npx tsc -p packages/decoy/tsconfig.json
+
+FROM ${NODE_BASE_IMAGE} AS runtime
+
+ARG LUREGATE_VERSION=0.1.0
+ARG VCS_REF=unknown
+ARG SOURCE_URL=https://github.com/OWNER/luregate
+
+LABEL org.opencontainers.image.title="luregate-decoy" \
+      org.opencontainers.image.description="Standalone isolated Luregate Decoy service (zero business DB access, zero runtime deps)" \
+      org.opencontainers.image.version="${LUREGATE_VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="${SOURCE_URL}" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    HOME=/tmp \
+    HOST=0.0.0.0 \
+    PORT=4040 \
+    LUREGATE_LOCAL_INBOX=false
+
+COPY --chown=0:0 LICENSE NOTICE packages/decoy/package.json ./
+COPY --chown=0:0 --from=build /app/packages/decoy/dist ./dist
+
+# Numeric UID/GID 1000:1000 matches the `node` user in bookworm-slim
+# and satisfies Kubernetes `runAsNonRoot: true` checks without username lookup.
+USER 1000:1000
+
+EXPOSE 4040
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:4040/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+CMD ["node", "dist/bin.js"]
