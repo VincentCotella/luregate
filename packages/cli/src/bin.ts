@@ -21,6 +21,7 @@ import { runConfigCommand } from "./config.js";
 import { runHooksCommand } from "./hooks.js";
 import { runImportCommand } from "./import.js";
 import { runInitCommand } from "./init.js";
+import { runMcpCommand } from "./mcp.js";
 import { runReleaseCommand } from "./release.js";
 import { FULL_SCENARIO_CATALOG, getCatalogSummary } from "@luregate/catalog";
 import {
@@ -61,6 +62,7 @@ Usage:
   luregate release verify --manifest <path> [--expect-release <version>] [--expect-policy-digest <sha256:...>] [--expect-report-digest <sha256:...>] [--max-age-ms <n>] [--require-decoy] [--expect-decoy-scenario <id>]... [--sign-key-env <ENV>] [--json]
   luregate doctor [dir]
   luregate ui [dir]  (local web interface, built-in offline checks only)
+  luregate mcp --root <dir>  (optional local read-only offline MCP server over stdio)
   luregate self-test --url <url> [--expect-version <v>] [--secret <secret>]
   luregate exercise --url <url> [--secret <secret>]
   luregate catalog list [--pack <pack>] [--stack <stack>] [--limit <n>] [--json]
@@ -625,6 +627,10 @@ async function dispatch(command: string | undefined, rest: string[]): Promise<nu
   if (command === "ui") {
     const { runUiCommand } = await import("./ui.js");
     return runUiCommand(rest);
+  }
+
+  if (command === "mcp") {
+    return runMcpCommand(rest);
   }
 
   if (command === "init") {

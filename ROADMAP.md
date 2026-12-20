@@ -139,8 +139,9 @@ Decoy is optional. Gate must remain usable without a running service or a hosted
   - See [`docs/support-levels.md`](docs/support-levels.md).
 - [ ] Pilot a versioned external adapter protocol before committing to a public SDK.
   - The experimental `0.1.0` pilot lives in [`schemas/luregate.adapter-protocol.0.1.0.schema.json`](schemas/luregate.adapter-protocol.0.1.0.schema.json), [`packages/core/src/adapter-protocol.ts`](packages/core/src/adapter-protocol.ts) (fail-closed validators, `offline: true` guard, `EXT-<ID>-` anti-spoofing, JSON-lines framing, `executeAdapterCompatibilitySuite`) and [`docs/adapter-protocol.md`](docs/adapter-protocol.md). Process runner, sandbox execution and external pilot feedback remain pending.
-- [ ] Offer an optional local MCP server and Edge routing kits. Require separate runtime compatibility tests for native Edge support.
-  - A zero-dependency, offline, read-only local MCP server core module ([`packages/core/src/mcp-server.ts`](packages/core/src/mcp-server.ts), [`docs/local-mcp.md`](docs/local-mcp.md)) and Web-Fetch Edge routing kits ([`kits/edge/`](kits/edge/), [`docs/edge-routing.md`](docs/edge-routing.md), Node.js-simulated tests) are now implemented. Optional CLI wiring (`luregate mcp`), live external MCP client tests and native Edge runtime runs (`workerd`, Vercel Edge Runtime, Deno Deploy) remain pending.
+- [x] Offer an optional [local MCP server](docs/local-mcp.md) and [Edge routing kits](docs/edge-routing.md).
+  - `luregate mcp --root <dir>` exposes four offline, read-only tools over stdio. The [SDK client test](scripts/smoke-mcp-client.mjs) passed with Node SDK 1.29.0. The CLI suite also passed in the isolated Linux network namespace. Editor integration remains unverified.
+- [ ] Run separate compatibility tests before claiming native Edge support. The [Edge kits](kits/edge/) currently have Web Fetch tests under Node.js only.
 
 ## Contribution expectations
 

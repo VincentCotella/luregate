@@ -118,6 +118,8 @@ For pre-staged scanner data, use [`--scanner-db-age`](docs/scanner-operations.md
 
 Gate can also run Gitleaks, Betterleaks, Trivy, Opengrep, Semgrep and Nuclei, import pre-generated scanner reports (`luregate import`), and build or verify release evidence manifests (`luregate release attest` / `luregate release verify`). See the [GitHub Actions](kits/github-actions/README.md), [GitLab CI](kits/gitlab-ci/README.md), [Bitbucket Pipelines](kits/bitbucket-pipelines/README.md), [OCI images](kits/oci/README.md) and [Git hooks](docs/hooks.md) guides.
 
+For editors that support MCP over stdio, [`luregate mcp --root ../my-app`](docs/local-mcp.md) exposes workspace detection, offline checks, and configuration validation and explanation. The server requires an explicit project directory and offers read-only tools.
+
 ## Optional staging alerts
 
 Decoy runs separately from Gate. It uses synthetic credentials and decoy endpoints to flag unexpected activity in staging. In the demo, ten repeated events produce one alert. An alert warrants investigation because an authorized test can also trigger it.

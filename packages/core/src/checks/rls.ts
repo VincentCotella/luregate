@@ -149,12 +149,13 @@ function extractParenExpr(statement: string, keyword: "USING" | "WITH CHECK"): s
   return null;
 }
 
-function parseMigrations(targetDir: string, migrationsDir: string): {
+function parseMigrations(targetDir: string, migrationsDir: string, assertCheckPath?: (path: string) => void): {
   files: string[];
   tables: Map<string, TableState>;
   missingDir: boolean;
 } {
   const absMigrationsDir = resolve(targetDir, migrationsDir);
+  assertCheckPath?.(absMigrationsDir);
   if (!existsSync(absMigrationsDir) || !statSync(absMigrationsDir).isDirectory()) {
     return { files: [], tables: new Map(), missingDir: true };
   }
@@ -177,6 +178,7 @@ function parseMigrations(targetDir: string, migrationsDir: string): {
   for (const filename of files) {
     const fullPath = join(absMigrationsDir, filename);
     const relPath = relative(targetDir, fullPath);
+    assertCheckPath?.(fullPath);
     const content = readFileSync(fullPath, "utf8");
     const statements = splitSqlStatements(content);
 
@@ -472,6 +474,7 @@ export function runRlsChecks(
   targetDir: string,
   migrationsDir: string,
   privateTables: PrivateTableRule[],
+  assertCheckPath?: (path: string) => void,
 ): Finding[] {
   const findings: Finding[] = [];
   if (privateTables.length === 0) {
@@ -488,7 +491,7 @@ export function runRlsChecks(
     return findings;
   }
 
-  const { files, tables, missingDir } = parseMigrations(targetDir, migrationsDir);
+  const { files, tables, missingDir } = parseMigrations(targetDir, migrationsDir, assertCheckPath);
 
   if (missingDir || files.length === 0) {
     findings.push({

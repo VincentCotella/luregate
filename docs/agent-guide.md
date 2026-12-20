@@ -4,6 +4,8 @@
 
 This guide covers the ten local steps tested on five reference projects. Every workflow runs without a TTY, hosted account, or MCP server, and exposes stable exit codes plus versioned, redacted JSON (`contractVersion: "1.0"`) so agents can branch without reading terminal prose.
 
+Editors can optionally launch the [local MCP server](local-mcp.md) with `luregate mcp --root <dir>`. It exchanges JSON-RPC messages over stdio and exposes four offline, read-only tools. The workflows below use the CLI directly.
+
 ## Non-Interactive Contract
 
 - **Closed stdin / no TTY**: Every local command exits cleanly with stdin closed (`< /dev/null`) and `NO_COLOR=1`. None prompts interactively.

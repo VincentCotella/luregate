@@ -1,17 +1,18 @@
-# Local MCP Server Module (Optional, Offline, Read-Only)
+# Local MCP Server (Optional, Offline, Read-Only)
 
-**Milestone 6 · Extension ecosystem core module** · [Offline Isolation](offline-isolation.md) · [Configuration](configuration.md) · [Agent Guide](agent-guide.md)
+**Milestone 6 · Extension ecosystem local MCP server** · [Offline Isolation](offline-isolation.md) · [Configuration](configuration.md) · [Agent Guide](agent-guide.md)
 
-Luregate provides an **optional**, zero-dependency local Model Context Protocol (MCP) server module in [`packages/core/src/mcp-server.ts`](../packages/core/src/mcp-server.ts). It uses Node.js built-ins only (`node:fs`, `node:path`) and requires no `@modelcontextprotocol/*` SDK or hosted account.
+Luregate provides an **optional**, zero-dependency local Model Context Protocol (MCP) server in [`packages/core/src/mcp-server.ts`](../packages/core/src/mcp-server.ts), wired to the CLI via [`packages/cli/src/mcp.ts`](../packages/cli/src/mcp.ts) (`luregate mcp --root <dir>`). It uses Node.js built-ins and requires no `@modelcontextprotocol/*` SDK or hosted account.
 
-**CLI remains canonical.** Luregate's primary interface is still the `luregate` CLI. This module is strictly opt-in for local editor or agent integrations that prefer speaking MCP over stdio.
+**CLI remains canonical.** Luregate's primary interface is still `luregate check` and the other CLI commands. `luregate mcp --root <dir>` is strictly opt-in for local editor or agent integrations that speak MCP over stdio.
 
 ## Current Integration Status
 
-This milestone lands the core module and unit tests as a standalone file (`packages/core/src/mcp-server.ts`). It is **not yet re-exported** from `packages/core/src/index.ts` and **no CLI command** (`luregate mcp`) is wired yet.
-
-- Pure request handler: `createLocalMcpHandler(options)` (transport-agnostic, testable without stdio)
-- Stdio stream adapter: `serveLocalMcpStdio(options)` (defaults to `process.stdin` / `process.stdout`, or accepts injected `input` / `output` streams)
+- Core module: [`packages/core/src/mcp-server.ts`](../packages/core/src/mcp-server.ts), re-exported from [`packages/core/src/index.ts`](../packages/core/src/index.ts)
+  - Pure request handler: `createLocalMcpHandler(options)` (transport-agnostic, testable without stdio)
+  - Stdio stream adapter: `serveLocalMcpStdio(options)` (defaults to `process.stdin` / `process.stdout`, or accepts injected `input` / `output` streams)
+- CLI command: `luregate mcp --root <dir>` in [`packages/cli/src/mcp.ts`](../packages/cli/src/mcp.ts) and [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts)
+  - Child-process end-to-end tests: [`packages/cli/src/mcp.test.ts`](../packages/cli/src/mcp.test.ts)
 
 ## Exposed Tools
 
@@ -61,12 +62,46 @@ All relative `targetDir` paths resolve against `allowedRoots[0]`; relative `conf
   - Invalid, missing, or duplicate `Content-Length` headers emit `-32600` and close the stream handler immediately (fail-closed against frame smuggling).
   - Clean EOF with a trailing newline-less JSON line still processes that final message before resolving `controller.closed`.
 
-## Example Usage
+## CLI Usage
+
+```bash
+luregate mcp --root /absolute/path/to/project
+luregate mcp --root=/absolute/path/to/project
+luregate mcp --help
+```
+
+- `--root <dir>` is **explicit and mandatory**: there is no default directory (omitting `--root` exits with code `2`). Relative paths resolve against the current working directory.
+- **Strict argument validation**: exactly one `--root <dir>` is accepted. Duplicate `--root`, positional arguments, unknown flags (such as `--offline=false` or `--port`), `--root` values starting with `-` (use `--root=<dir>` if a directory name truly starts with `-`), NUL bytes, missing paths, non-directory paths, and dangling symlinks are all rejected with exit code `2` and zero stdout output.
+- **Help**: `luregate mcp --help`, `luregate mcp -h`, and `luregate mcp help` (only when passed alone) print usage text to stdout and exit with code `0`.
+- **Zero stdout noise**: when serving, `stdout` carries JSON-RPC responses only (no banners or startup logs). Validation and usage errors are redacted and written exclusively to `stderr`.
+- **Exit codes**:
+  - `0` — help printed, or stdio server shut down cleanly on EOF, `SIGINT`, or `SIGTERM`
+  - `2` — invalid arguments or missing/inaccessible/non-directory `--root`
+
+Example MCP client configuration (local stdio, zero remote clients):
+
+```json
+{
+  "mcpServers": {
+    "luregate": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/luregate/packages/cli/dist/bin.js",
+        "mcp",
+        "--root",
+        "/absolute/path/to/project"
+      ]
+    }
+  }
+}
+```
+
+## Programmatic Usage
 
 Programmatic stdio entry point (after `npm run build`):
 
 ```ts
-import { serveLocalMcpStdio } from "./packages/core/dist/mcp-server.js";
+import { serveLocalMcpStdio } from "@luregate/core";
 
 const server = serveLocalMcpStdio({
   allowedRoots: [process.cwd()],
@@ -76,28 +111,32 @@ const server = serveLocalMcpStdio({
 await server.closed;
 ```
 
-Example MCP client configuration pointing at a local wrapper script:
-
-```json
-{
-  "mcpServers": {
-    "luregate": {
-      "command": "node",
-      "args": ["/absolute/path/to/start-luregate-mcp.mjs"]
-    }
-  }
-}
-```
-
 ## Verification
 
 ```bash
-npm run build && npm run typecheck && node --test packages/core/dist/mcp-server.test.js
+npm run build && npm run typecheck && node --test packages/core/dist/mcp-server.test.js packages/cli/dist/mcp.test.js
 ```
 
-## Remaining Work (Out of Scope for This Module)
+### Optional SDK interoperability check
 
-- Export `mcp-server.js` from `packages/core/src/index.ts` once the public API shape is finalized.
-- Add an optional `luregate mcp --root <dir>` CLI subcommand in `packages/cli` (strictly opt-in; CLI check workflows remain canonical).
-- Verify interoperability against live external MCP clients (e.g., editor extensions and CLI agent hosts).
-- Enforce `allowedRoots` symlink containment inside every sub-file read performed by `runRlsChecks` and `runSecretChecks` if scanning untrusted repositories outside an OS sandbox.
+Run the [client smoke test](../scripts/smoke-mcp-client.mjs) from the repository root after building. Install the SDK in a temporary directory to keep the project dependencies unchanged. Installation needs registry access or a populated npm cache. The test itself uses local stdio.
+
+```bash
+(
+  set -eu
+  client_dir=$(mktemp -d)
+  trap 'rm -rf "$client_dir"' EXIT
+  npm install --prefix "$client_dir" --no-save --ignore-scripts --no-audit --no-fund @modelcontextprotocol/sdk@1.29.0
+  cp scripts/smoke-mcp-client.mjs "$client_dir/"
+  node "$client_dir/smoke-mcp-client.mjs"
+)
+```
+
+The client initializes a session, pings the server, lists and calls all four tools against the fixed invoice example, and checks that a parent-directory request is rejected. The [Linux isolation suite](offline-isolation.md) also exercises the CLI without external network access.
+
+## Limits and Remaining Work
+
+- **Single root on the CLI**: `luregate mcp` accepts exactly one `--root <dir>`. Multi-root allowlists are only available through the programmatic `createLocalMcpHandler` / `serveLocalMcpStdio` API (`allowedRoots`).
+- **Client coverage** — The Node SDK client has been tested over stdio. Editor extensions and other hosts remain unverified.
+- **Application-level boundary** — Static checks validate configured scan roots, migration directories and files against the allowed roots, including resolved symlink targets. Files can change between validation and reading. Use an isolated runner with restricted filesystem access for untrusted repositories.
+- **No remote transport**: stdio only; HTTP/SSE remote MCP transports are intentionally not provided.

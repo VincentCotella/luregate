@@ -33,8 +33,11 @@ export interface SyncNativeCheckCapabilities extends NativeCheckCapabilities {
   readonly env: false;
 }
 
+/** Optional caller policy for filesystem paths used by built-in static checks. */
+type CheckPathGuard = (absolutePath: string) => void;
+
 export type ContextForCapabilities<C extends NativeCheckCapabilities> = Readonly<
-  (C["filesystem"] extends "read" ? { readonly targetDir: string } : Record<never, never>) &
+  (C["filesystem"] extends "read" ? { readonly targetDir: string; readonly assertCheckPath?: CheckPathGuard } : Record<never, never>) &
   (C["network"] extends true ? { readonly fetchFn: FetchLike } : Record<never, never>) &
   (C["env"] extends true ? { readonly env: Readonly<Record<string, string | undefined>> } : Record<never, never>)
 >;
@@ -78,6 +81,7 @@ export interface NativeCheckRegistry {
 export interface CheckExecutionOptions {
   targetDir: string;
   disableExternalScanners?: boolean;
+  assertCheckPath?: CheckPathGuard;
   configPath?: string;
   env?: Record<string, string | undefined>;
   fetchFn?: FetchLike;
@@ -101,6 +105,7 @@ export interface CheckExecutionOptions {
 }
 
 interface ScopedContextBag {
+  assertCheckPath?: CheckPathGuard;
   targetDir?: string;
   fetchFn?: FetchLike;
   env?: Readonly<Record<string, string | undefined>>;
@@ -252,7 +257,7 @@ export const rlsNativeCheck = defineSyncNativeCheck({
     return null;
   },
   run(selection, context) {
-    return runRlsChecks(context.targetDir, selection.migrationsDir, selection.privateTables);
+    return runRlsChecks(context.targetDir, selection.migrationsDir, selection.privateTables, context.assertCheckPath);
   },
 });
 
@@ -276,7 +281,7 @@ export const secretsNativeCheck = defineSyncNativeCheck({
     };
   },
   run(selection, context) {
-    return runSecretChecks(context.targetDir, selection.scanPaths, selection.ignorePaths);
+    return runSecretChecks(context.targetDir, selection.scanPaths, selection.ignorePaths, context.assertCheckPath);
   },
 });
 
@@ -317,6 +322,7 @@ function buildScopedContext(
   const context: ScopedContextBag = {};
   if (capabilities.filesystem === "read") {
     context.targetDir = targetDir;
+    if (options?.assertCheckPath) context.assertCheckPath = options.assertCheckPath;
   }
   if (options?.offline === true && (capabilities.network || capabilities.env)) {
     throw new Error(
@@ -440,6 +446,7 @@ function runSyncNativePhase(
   registry: NativeCheckRegistry,
   targetDir: string,
   config: LuregateConfig,
+  options: CheckExecutionOptions,
 ): { findings: Finding[]; selectedAsync: SelectedAsyncCheck[] } {
   const readonlyConfig = Object.freeze({ ...config });
   const findings: Finding[] = [];
@@ -456,7 +463,7 @@ function runSyncNativePhase(
       continue;
     }
 
-    const context = buildScopedContext(entry.capabilities, targetDir);
+    const context = buildScopedContext(entry.capabilities, targetDir, options);
     const result = entry.run(selection, context);
     if (isThenable(result)) {
       throw new Error(
@@ -607,6 +614,7 @@ export function executeChecks(
     registry,
     targetDir,
     loaded.config,
+    options,
   );
   const externalFindings = runExternalPhase(targetDir, loaded.config, options, scannerRegistry);
   const blockedAsyncFindings: Finding[] = [];
@@ -652,6 +660,7 @@ export async function executeChecksAsync(
     registry,
     targetDir,
     loaded.config,
+    options,
   );
   const externalFindings = runExternalPhase(targetDir, loaded.config, options, scannerRegistry);
   const asyncFindings: Finding[] = [];

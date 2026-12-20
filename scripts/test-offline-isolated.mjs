@@ -30,6 +30,7 @@ const REQUIRED_BUILD_ARTIFACTS = Object.freeze([
   "packages/cli/dist/agent-workflow.test.js",
   "packages/cli/dist/agent-json.test.js",
   "packages/cli/dist/fixtures.test.js",
+  "packages/cli/dist/mcp.test.js",
 ]);
 
 const ALLOWED_ENV_KEYS = Object.freeze([

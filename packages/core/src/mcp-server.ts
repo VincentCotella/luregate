@@ -457,6 +457,9 @@ function resolveContainedConfigPath(
         "Default config file resolves outside allowedRoots.",
       );
     }
+    if (!statSync(defaultReal).isFile()) {
+      throw new McpRpcError(JSON_RPC_ERROR_CODES.INVALID_PARAMS, "Default config must be a regular file.");
+    }
     return defaultReal;
   }
 
@@ -520,6 +523,25 @@ function resolveContainedConfigPath(
   }
 
   return realConfig;
+}
+
+// Project configuration can select new paths after the tool arguments have been validated.
+function assertLocalCheckPath(path: string, roots: readonly string[]): void {
+  const denied = () => new McpRpcError(
+    JSON_RPC_ERROR_CODES.INVALID_PARAMS,
+    "Static check paths must resolve to regular files or directories within allowedRoots.",
+  );
+  if (!isInsideAnyAllowedRoot(path, roots)) throw denied();
+  try {
+    const real = realpathSync(path);
+    if (!isInsideAnyAllowedRoot(real, roots)) throw denied();
+    const stat = statSync(real);
+    if (!stat.isFile() && !stat.isDirectory()) throw denied();
+  } catch (error) {
+    // Let the check report missing inputs as incomplete.
+    if (error instanceof McpRpcError) throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw denied();
+  }
 }
 
 function assertAllowedKeys(
@@ -753,6 +775,7 @@ function executeTool(
         configPath,
         offline: true,
         disableExternalScanners: true,
+        assertCheckPath: (path) => assertLocalCheckPath(path, allowedRealRoots),
         env: EMPTY_FROZEN_ENV,
       },
       BUILTIN_NATIVE_CHECK_REGISTRY,

@@ -603,6 +603,44 @@ test("JSON-RPC error codes cover parse, invalid request, method not found, inval
   assert.ok(!internalErr.error.message.includes(NEXTJS_FIXTURE));
 });
 
+test("offline MCP checks confine configured scan roots, migration directories and SQL files", () => {
+  const tmp = makeTempDir("luregate-mcp-static-");
+  try {
+    const root = join(tmp, "workspace");
+    const outside = join(tmp, "other");
+    mkdirSync(join(root, "sql"), { recursive: true });
+    mkdirSync(outside);
+    writeFileSync(join(outside, "private.sql"), "CREATE TABLE accounts (id int);");
+    symlinkSync(outside, join(root, "link"), "dir");
+    symlinkSync(join(outside, "private.sql"), join(root, "sql", "schema.sql"), "file");
+    const handler = createLocalMcpHandler({ allowedRoots: [root] });
+    const check = (settings: object) => {
+      writeFileSync(join(root, "luregate.config.json"), JSON.stringify({ projectName: "local", ...settings }));
+      return handler.handleMessage({
+        jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name: "luregate_check_offline", arguments: {} },
+      });
+    };
+    const privateTables = [{ table: "accounts", ownerColumn: "id" }];
+    for (const settings of [
+      { scanPaths: ["../other"] },
+      { secrets: { scanPaths: [outside] } },
+      { secrets: { scanPaths: ["link"] } },
+      { secrets: { scanPaths: ["link/private.sql"] } },
+      { privateTables, migrationsDir: "link" },
+      { privateTables, migrationsDir: "sql" },
+    ]) {
+      const { error } = asError(check(settings));
+      assert.equal(error.code, JSON_RPC_ERROR_CODES.INVALID_PARAMS);
+      assert.ok(!error.message.includes(tmp));
+    }
+    const missing = parseToolPayload<{ report: { overallStatus: string } }>(check({ scanPaths: ["missing"] }));
+    assert.equal(missing.report.overallStatus, "incomplete");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("allowedRoots strictly blocks ../ traversal, outside absolute paths, and escaping symlinks", () => {
   const allowed = makeTempDir("luregate-mcp-allowed-");
   const outside = makeTempDir("luregate-mcp-outside-");

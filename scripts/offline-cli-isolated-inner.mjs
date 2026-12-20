@@ -787,6 +787,7 @@ async function main() {
     "packages/cli/dist/agent-workflow.test.js",
     "packages/cli/dist/agent-json.test.js",
     "packages/cli/dist/fixtures.test.js",
+    "packages/cli/dist/mcp.test.js",
   ];
   const suiteRes = spawnSync(process.execPath, ["--test", ...testFiles], {
     cwd: opts.repoRoot,

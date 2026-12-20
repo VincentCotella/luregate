@@ -347,6 +347,7 @@ export function runSecretChecks(
   targetDir: string,
   scanPaths?: string[],
   ignorePaths?: string[],
+  assertCheckPath?: (path: string) => void,
 ): Finding[] {
   const findings: Finding[] = [];
   const ignoreSet = new Set(ignorePaths ?? []);
@@ -357,6 +358,7 @@ export function runSecretChecks(
   const files: string[] = [];
   for (const rawRoot of rawRoots) {
     const resolvedRoot = resolve(targetDir, rawRoot);
+    assertCheckPath?.(resolvedRoot);
     if (!existsSync(resolvedRoot)) {
       missingRoots.push(rawRoot);
       continue;
@@ -383,6 +385,7 @@ export function runSecretChecks(
 
   for (const fullPath of files) {
     const relPath = relative(targetDir, fullPath);
+    assertCheckPath?.(fullPath);
     const fileFindings = scanSecretContent(relPath, readFileSync(fullPath, "utf8"));
     issueCount += fileFindings.length;
     findings.push(...fileFindings);
