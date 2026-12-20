@@ -156,50 +156,18 @@ Top-level fields:
 - `budgets`: `{ ok, budgetMs, budgetBytes, violations[] }`
 - `baselineComparison`: `null` or `{ ok, baselineGeneratedAt, baselineCliVersion, comparedWorkflows, missingWorkflows, addedWorkflows, regressions[], deltas[] }`
 
-## Wiring into Release CI
+## CI & Release Image Gate Integration
 
-Add a dedicated job to your release workflow that builds the CLI, runs the full matrix against the pinned baseline committed in the repository (for example `docs/agent-matrix-baseline.json` once recorded on the target release runner), uploads the sanitized JSON artifact, and blocks publication on non-zero exit:
+The matrix gate is wired into both repository workflows as a dedicated read-only `agent-matrix` job using only the already-pinned `actions/checkout` and `actions/setup-node` commit SHAs, zero secrets, and no extra external actions:
 
-```yaml
-jobs:
-  agent-matrix-gate:
-    name: Agent workflow matrix & regression gate
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`agent-matrix` on `ubuntu-latest`, Node `22`): runs `npm ci --ignore-scripts && npm run build`, executes `scripts/agent-matrix-ci.test.mjs`, runs `scripts/benchmark-agent-matrix.mjs` with closed stdin (`< /dev/null`) and the built-in default budgets (`--samples 3 --budget-ms 3000 --budget-bytes 32768`), writes the sanitized JSON report to `$RUNNER_TEMP/agent-matrix-report.json`, and appends a Markdown table (including any budget violations or workflow failures) to `$GITHUB_STEP_SUMMARY` even when the matrix step fails.
+- [`.github/workflows/luregate-release-images.yml`](../.github/workflows/luregate-release-images.yml) (`agent-matrix` on `ubuntu-24.04`, Node `22.24.0`): runs the same closed-stdin matrix and budget gate plus summary step under `permissions: contents: read`. The `publish-sign` job depends on `needs: [validate, agent-matrix]`, so any workflow failure, interactive prompt/timeout, or budget violation blocks release image builds, SBOM generation, signing, and registry pushes. No publishing logic or external action SHA pinning was altered.
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
+Neither workflow passes `--baseline` yet because no target-runner baseline JSON is committed in this repository; absolute default budgets (`p95 <= 3000 ms`, `output <= 32768 B`) are enforced without inventing a baseline or relaxing thresholds.
 
-      - name: Install dependencies and build
-        run: npm ci --ignore-scripts && npm run build
+> **Verification status:** Structural tests (`scripts/agent-matrix-ci.test.mjs`, `kits/oci/oci-kit.test.mjs`), `bash -n` checks on inline shell blocks, summary rendering tests, and local matrix execution are verified offline. Live execution in GitHub Actions and recording a pinned runner baseline remain pending; the six `REPLACE_WITH_VERIFIED_40_HEX_SHA_*` placeholders in `publish-sign` of `.github/workflows/luregate-release-images.yml` also remain pending before live image publishing.
 
-      - name: Run agent matrix test suite
-        run: node --test scripts/benchmark-agent-matrix.test.mjs
-
-      - name: Gate release on full agent workflow matrix
-        run: |
-          node scripts/benchmark-agent-matrix.mjs \
-            --samples 7 \
-            --budget-ms 3000 \
-            --budget-bytes 32768 \
-            --baseline docs/agent-matrix-baseline.json \
-            --out agent-matrix-report.json
-
-      - name: Upload sanitized matrix report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: agent-matrix-report
-          path: agent-matrix-report.json
-          retention-days: 30
-```
-
-> **Refreshing a pinned baseline:** Record the baseline on the same runner class used for release gating (`node scripts/benchmark-agent-matrix.mjs --samples 7 --out docs/agent-matrix-baseline.json`) and commit baseline updates only in explicit release or optimization PRs so regressions are never silently absorbed.
+> **Adding a pinned baseline later:** Record it on the same runner class used for release gating (`node scripts/benchmark-agent-matrix.mjs --samples 7 --out docs/agent-matrix-baseline.json`), pass `--baseline docs/agent-matrix-baseline.json` explicitly in both workflows, and update baseline files only in explicit release or optimization PRs so regressions are never silently absorbed.
 
 ## Adding New Local Workflows
 
