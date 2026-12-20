@@ -16,6 +16,8 @@ export * from "./config-explain.js";
 export * from "./config-migrate.js";
 export * from "./report.js";
 export * from "./sarif.js";
+export * from "./ci-ingestion.js";
+export * from "./release-evidence.js";
 export * from "./reporter.js";
 export * from "./import-report.js";
 export * from "./theme.js";
