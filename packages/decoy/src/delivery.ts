@@ -23,8 +23,7 @@ export type SleepFn = (ms: number) => Promise<void>;
 
 export const defaultSleep: SleepFn = (ms) =>
   new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref?.();
+    setTimeout(resolve, ms);
   });
 
 /**

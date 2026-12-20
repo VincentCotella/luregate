@@ -264,7 +264,6 @@ async function runWithBoundedTimeout<T>(
   try {
     const timeoutPromise = new Promise<{ ok: false }>((resolve) => {
       timer = setTimeout(() => resolve({ ok: false }), timeoutMs);
-      timer.unref?.();
     });
     const opPromise = Promise.resolve()
       .then(() => operation())
