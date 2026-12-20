@@ -614,7 +614,7 @@ function buildInvalidReportFinding(tool: string, summary: string): Finding {
   return buildInvalidScannerReportFinding(tool as ExternalScannerTool, summary);
 }
 
-function formatUnregisteredScannerFinding(rawTool: unknown): Finding {
+export function formatUnregisteredScannerFinding(rawTool: unknown): Finding {
   // A redacted credential can also match the slug grammar. Never derive IDs from raw input.
   const safeTool =
     typeof rawTool === "string" && EXTERNAL_SCANNER_ID_RE.test(rawTool) &&

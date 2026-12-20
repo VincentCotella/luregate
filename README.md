@@ -74,6 +74,8 @@ node packages/cli/dist/bin.js init "$app" --apply
 node packages/cli/dist/bin.js check "$app"
 ```
 
+For local checks only, run `node packages/cli/dist/bin.js check "$app" --offline`. Project settings cannot override this flag. Gate skips optional scanners and marks blocked required scanners and HTTP checks as incomplete. See [offline checks and isolation](docs/offline-isolation.md) for the limits of this mode.
+
 **Read the Check coverage section.** With the default Supabase setup, the secret scan can pass while static SQL analysis still needs configuration. Declare private tables and their owner columns to inspect RLS policies. Configure test routes and identities to compare HTTP status codes. Gate reports live database tests separately as `not run`.
 
 | Exit code | What to do |

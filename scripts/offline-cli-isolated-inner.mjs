@@ -498,6 +498,19 @@ function runUntrustedFixtureSentinelChecks(repoRoot, cliPath, probePort, sentine
     assert.equal(nucleiFinding.status, "incomplete");
     results.push("v0.1.0-nuclei-unavailable-on-minimal-path");
 
+    // The same inputs must stop at the application guard before hitting OS limits.
+    for (const [dir, ruleId] of [[apiUrlDir, "AUTH-00"], [nucleiDir, "EXT-NUCLEI-OFFLINE"]]) {
+      const offline = runCli(cliPath, ["check", "--offline", "--json"], dir);
+      assert.equal(offline.status, 2);
+      assertNoSentinelLeak(offline.stdout + offline.stderr, sentinelValues, ruleId);
+      const report = JSON.parse(offline.stdout);
+      assert.equal(report.outcome, "incomplete");
+      const blocked = report.findings.find((finding) => finding.ruleId === ruleId);
+      assert.equal(blocked?.status, "incomplete");
+      assert.match(blocked.summary, /offline mode/i);
+    }
+    results.push("v0.1.0-offline-flag-blocks-http-and-scanners-before-os");
+
     // 4. 1.0 progressive config attempting root-level network/permissions elevation (product validator rule)
     const rootElevDir = createFixtureCopy(repoRoot, "mixed-workspace", "root-elevation");
     tempDirs.push(rootElevDir);

@@ -53,7 +53,7 @@ Usage:
   luregate config schema [--version all|0.1.0|1.0]
   luregate config explain [dir] [--config <path>] [--root <path>] [--profile <name>] [--json]
   luregate config migrate [dir] [--config <path>] [--json]
-  luregate check [dir] [--staged] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]
+  luregate check [dir] [--offline] [--staged] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]
   luregate doctor [dir]
   luregate ui [dir]  (local web interface, built-in offline checks only)
   luregate self-test --url <url> [--expect-version <v>] [--secret <secret>]
@@ -65,6 +65,9 @@ Usage:
   luregate canary mint --type <type> [--url <decoy-url>] [--out <dir>] [--registry <file>] [--label <name>]
   luregate demo
   luregate help
+
+Use check --offline for local checks only. It blocks HTTP checks and external scanners.
+Required checks blocked by offline mode count as incomplete.
 
 Exit codes for check:
   0  All checks passed
