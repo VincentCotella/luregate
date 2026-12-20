@@ -50,6 +50,14 @@ A separate HTTP example compares the status codes returned by two local routes.
 
 The demo prints only Bob’s result for the broken route. It finishes with an optional staging feature, [Decoy](#optional-staging-alerts).
 
+## Open the local web UI
+
+After installing dependencies, run `npm run ui:demo` for the broken invoice example or `npm run ui -- ../my-app` for a configured project. With the CLI installed, use `luregate ui ../my-app`.
+
+Open the full private URL printed in your terminal. The server listens on `127.0.0.1` and the page runs Gate's built-in offline checks when opened. Select a finding to inspect evidence and copy a suggested fix when available. After editing your project, choose **Run checks** to refresh the report. **Export JSON** saves a local copy that can include project paths and evidence. Review it before sharing.
+
+The UI does not run HTTP checks, external scanners or live database tests. **Coverage** shows what ran. Use `luregate check` for the full configured workflow. Press Ctrl+C in the terminal to stop the server.
+
 ## Check your own project
 
 From the Luregate checkout, point the CLI at a separate local repository. Replace the example path with yours.

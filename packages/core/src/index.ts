@@ -48,6 +48,7 @@ export {
 
 export interface RunChecksOptions {
   targetDir: string;
+  disableExternalScanners?: boolean;
   configPath?: string;
   env?: Record<string, string | undefined>;
   fetchFn?: FetchLike;

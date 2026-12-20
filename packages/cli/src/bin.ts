@@ -55,6 +55,7 @@ Usage:
   luregate config migrate [dir] [--config <path>] [--json]
   luregate check [dir] [--staged] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]
   luregate doctor [dir]
+  luregate ui [dir]  (local web interface, built-in offline checks only)
   luregate self-test --url <url> [--expect-version <v>] [--secret <secret>]
   luregate exercise --url <url> [--secret <secret>]
   luregate catalog list [--pack <pack>] [--stack <stack>] [--limit <n>] [--json]
@@ -609,6 +610,11 @@ async function dispatch(command: string | undefined, rest: string[]): Promise<nu
 
   if (command === "doctor") {
     return cmdDoctor(rest[0] ?? ".");
+  }
+
+  if (command === "ui") {
+    const { runUiCommand } = await import("./ui.js");
+    return runUiCommand(rest);
   }
 
   if (command === "init") {

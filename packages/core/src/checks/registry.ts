@@ -73,6 +73,7 @@ export interface NativeCheckRegistry {
 
 export interface CheckExecutionOptions {
   targetDir: string;
+  disableExternalScanners?: boolean;
   configPath?: string;
   env?: Record<string, string | undefined>;
   fetchFn?: FetchLike;
@@ -394,6 +395,18 @@ function runExternalPhase(
   scannerRegistry: ExternalScannerRegistry,
 ): Finding[] {
   if (config.scanners && config.scanners.length > 0) {
+    if (options.disableExternalScanners) {
+      return config.scanners.map(({ tool, required = true }) => ({
+        ruleId: `EXT-${tool.toUpperCase()}-DISABLED`,
+        category: "scanner",
+        sourceTool: tool,
+        status: required ? "incomplete" : "skipped",
+        severity: required ? "high" : "info",
+        title: `${required ? "Required" : "Optional"} scanner "${tool}" was not run`,
+        summary: "External scanners are disabled for this run.",
+        evidence: "No scanner process was started.",
+      }));
+    }
     return executeExternalScanners(
       targetDir,
       config.scanners,

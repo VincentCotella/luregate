@@ -12,7 +12,7 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node scripts/build-ui.mjs",
     "typecheck": "tsc -p tsconfig.typecheck.json",
     "generate:workflows": "npm run build && node scripts/generate-workflows.mjs",
     "check:workflows": "npm run build && node scripts/generate-workflows.mjs --check",
@@ -20,11 +20,22 @@
     "test:offline-isolated": "npm run build && node scripts/test-offline-isolated.mjs",
     "demo": "npm run build && node packages/cli/dist/bin.js demo",
     "doctor": "npm run build && node packages/cli/dist/bin.js doctor",
-    "check": "npm run build && node packages/cli/dist/bin.js check"
+    "check": "npm run build && node packages/cli/dist/bin.js check",
+    "ui": "npm run build && node packages/cli/dist/bin.js ui",
+    "ui:demo": "npm run ui -- examples/demo-invoices/revisions/01-broken-rls"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource-variable/space-grotesk": "5.3.1",
+    "@fontsource/jetbrains-mono": "5.3.1",
     "@types/node": "^22.10.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "ajv": "^8.20.0",
+    "esbuild": "0.28.2",
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "^5.7.2"
   }
 }
