@@ -11,18 +11,6 @@
 
 Run checks locally or in CI. Review the evidence, fix the problem yourself or with a coding assistant, then run the same checks again. No Luregate account required.
 
-<p align="center">
-  <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">
-    <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcset="./assets/luregate-demo.png">
-      <source type="image/avif" srcset="./assets/luregate-demo.avif">
-      <img src="./assets/luregate-demo.png" width="100%" alt="Alice owns invoice #1042 while Bob should see 0 rows. Luregate catches the broken RLS rule and exposed browser secret, zooms through the real local web UI and finding insights modal, flags the deny-all lockout, passes the owner-only fix, summarizes the full Gate toolkit (live DB, HTTP, scanners, CI, MCP, offline), and walks through the isolated Decoy staging workflow from canary probes to deduplicated alert to regression test.">
-    </picture>
-  </a>
-  <br>
-  <a href="https://github.com/VincentCotella/luregate/raw/refs/heads/main/assets/luregate-demo.mp4">Download the demo</a> · 64 seconds · 1080p · 60fps · Silent MP4
-</p>
-
 ## Try the invoice demo
 
 Use Node.js 22 or 24, npm and Git. The demo builds the CLI and runs locally with sample data.
