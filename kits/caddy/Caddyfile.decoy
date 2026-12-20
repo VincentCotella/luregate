@@ -1,8 +1,17 @@
 # Mount Luregate Decoy behind an existing Caddy v2 (2.7+) reverse proxy.
-# Import this snippet inside your staging site block, e.g.:
+# Import this file at the top level of your Caddyfile, then import the named snippet
+# inside your staging site block, e.g.:
+#   import /etc/caddy/Caddyfile.decoy
+#
 #   staging.example.invalid {
-#       import /etc/caddy/Caddyfile.decoy
+#       import luregate_decoy
+#       handle {
+#           reverse_proxy 127.0.0.1:3000
+#       }
 #   }
+#
+# Optional environment variable:
+# - LUREGATE_DECOY_UPSTREAM overrides the decoy backend address (default: 127.0.0.1:4040).
 #
 # Confidentiality & isolation guarantees (aligned with nginx-decoy.conf and traefik-decoy.yml):
 # - Private control and metrics routes (/decoy/self-test, /decoy/exercise, /decoy/metrics,
@@ -55,7 +64,7 @@
 	}
 	handle @luregate_public_decoy {
 		log_skip
-		reverse_proxy 127.0.0.1:4040 {
+		reverse_proxy {$LUREGATE_DECOY_UPSTREAM:127.0.0.1:4040} {
 			header_up X-Luregate-Public-Proxy "1"
 			header_up -Cookie
 			header_up -Authorization
@@ -72,7 +81,7 @@
 				read_timeout 5s
 				write_timeout 5s
 				response_header_timeout 5s
-				keepalive_idle_timeout 30s
+				keepalive 30s
 			}
 		}
 	}
