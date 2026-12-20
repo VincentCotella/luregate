@@ -4,10 +4,10 @@ Hardened Helm v2 chart (`luregate-decoy`) deploying a **single memory-backed** `
 
 ## Guardrails
 
-- **Single-replica enforcement:** the chart intentionally fails template rendering if `replicaCount > 1`, because shared storage across multiple replicas is not validated yet.
+- **Single-replica enforcement:** the chart intentionally fails template rendering if `replicaCount` is greater than `1`, negative, boolean, or non-integer (`0` is allowed for scale-down), because shared storage across multiple replicas is not validated yet.
 - **Zero inline secrets:** pass `existingSecret` pointing to a pre-created Kubernetes Secret with optional `LUREGATE_TEST_SECRET`, `LUREGATE_WEBHOOK_URL`, and `LUREGATE_TEST_WEBHOOK_URL` keys.
-- **Image digest pinning:** set `image.repository` and `image.digest` (`sha256:...`) in production values.
-- **Controller-specific Ingress:** `ingress.enabled` defaults to `false`. Default annotations target `ingress-nginx` and must be adapted if using another controller.
+- **Image digest pinning:** set `image.repository` and `image.digest` (`sha256:<64-lowercase-hex>`) in production values; malformed digests fail template rendering.
+- **Controller-specific Ingress:** `ingress.enabled` defaults to `false`. Default annotations target `ingress-nginx` and must be adapted if using another controller. Private/internal paths (`/`, `/health`, `/inbox`, `/metrics`, `/decoy/metrics`, `/decoy/self-test`, `/decoy/exercise`) are rejected at template time.
 
 ## 1. Install / Upgrade
 
@@ -41,7 +41,30 @@ If enabling Ingress (`--set ingress.enabled=true`), label your ingress controlle
 kubectl label namespace ingress-nginx luregate.dev/ingress-allowed=true
 ```
 
-## 2. Verify
+## 2. Validate locally (no cluster access)
+
+Run the structural and real-tool rendering checks offline (no kubeconfig, no cluster access, no `apply`/`delete`):
+
+```bash
+helm version
+helm lint ./kits/helm/luregate-decoy --strict
+helm lint ./kits/helm/luregate-decoy --strict --set ingress.enabled=true
+helm template luregate-decoy ./kits/helm/luregate-decoy --namespace luregate-decoy
+helm template luregate-decoy ./kits/helm/luregate-decoy \
+  --namespace luregate-decoy \
+  --set image.repository=ghcr.io/OWNER/luregate-decoy \
+  --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+  --set existingSecret=luregate-decoy-secrets \
+  --set ingress.enabled=true
+
+node --test kits/deploy-kits.test.mjs kits/render-deploy-kits.test.mjs
+# Fail instead of skipping if helm or kubectl is missing on PATH:
+LUREGATE_REQUIRE_K8S_TOOLS=1 node --test kits/render-deploy-kits.test.mjs
+```
+
+The chart intentionally omits `metadata.namespace` from rendered manifests so `--namespace` controls placement during `helm upgrade --install` (standard Helm convention; `helm template` does not inject `metadata.namespace`). When `helm` or `kubectl` is absent from `PATH`, `kits/render-deploy-kits.test.mjs` marks those tests as skipped (never as passed).
+
+## 3. Verify in-cluster
 
 ```bash
 helm status luregate-decoy -n luregate-decoy
@@ -58,9 +81,9 @@ When Ingress is enabled, also verify `/decoy/self-test`, `/decoy/exercise`, `/de
 - **Snippet annotations required and override hazard:** `ingress-nginx` disables `server-snippet` and `configuration-snippet` by default unless `allow-snippet-annotations` is enabled. If snippets are disabled or ignored (or another controller is used), the `403` deny rules and header stripping will not take effect. In addition, setting `nginx.ingress.kubernetes.io/server-snippet` in `ingress.annotations` duplicates/overrides the default annotation key rather than merging it—preserve all private deny rules if customizing it.
 - **Path normalization edge cases:** Nginx `location ~*` relies on default `merge_slashes on` to collapse duplicate slashes (such as `/decoy//metrics`). `@luregate/decoy` also refuses private routes when `X-Luregate-Public-Proxy: 1` is set as defense in depth.
 - **Private metrics scraping:** keep `/metrics` off public Ingress. The default `NetworkPolicy` only allows TCP `4040` from namespaces matching `networkPolicy.ingressNamespaceLabels`; scrape over `port-forward` or an explicit internal scraper policy.
-- **Static verification only without `helm`:** `kits/deploy-kits.test.mjs` skips `helm template` when `helm` is absent; run `helm template` and validate against your target controller before installing.
+- **Client-side render validation only:** `helm lint` and `helm template` do not validate against a live Kubernetes API server, admission webhooks (such as Pod Security Admission), CNI `NetworkPolicy` enforcement, or runtime `ingress-nginx` config parsing. When `helm` is absent from `PATH`, `kits/deploy-kits.test.mjs` and `kits/render-deploy-kits.test.mjs` skip CLI rendering checks rather than reporting a pass.
 
-## 3. Instant kill-switch
+## 4. Instant kill-switch
 
 ```bash
 kubectl -n luregate-decoy exec deploy/luregate-decoy -- touch /run/luregate/DISABLE
@@ -68,7 +91,7 @@ kubectl -n luregate-decoy exec deploy/luregate-decoy -- touch /run/luregate/DISA
 
 Re-enable by removing `/run/luregate/DISABLE`.
 
-## 4. Clean uninstall
+## 5. Clean uninstall
 
 ```bash
 helm uninstall luregate-decoy -n luregate-decoy

@@ -1,4 +1,12 @@
 {{- if .Values.ingress.enabled -}}
+{{- range .Values.ingress.hosts }}
+{{- range .paths }}
+{{- $norm := regexReplaceAll "/+" (lower .path) "/" -}}
+{{- if or (eq $norm "/") (regexMatch "^/(health|inbox|metrics)(/|$)" $norm) (regexMatch "^/decoy/(self-test|exercise|metrics)(/|$)" $norm) -}}
+{{- fail (printf "ingress path %q exposes a private Luregate Decoy or internal route; only public decoy routes (default /decoy/) may be exposed." .path) -}}
+{{- end -}}
+{{- end }}
+{{- end }}
 # WARNING: Default annotations target ingress-nginx and require allow-snippet-annotations.
 # If you use another ingress controller (Traefik, Cilium, Envoy Gateway), translate all rules
 # before exposing /decoy/ publicly.

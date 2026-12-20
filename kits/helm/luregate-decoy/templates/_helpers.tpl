@@ -35,6 +35,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{- define "luregate-decoy.image" -}}
 {{- if .Values.image.digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" .Values.image.digest) -}}
+{{- fail (printf "image.digest must match ^sha256:[0-9a-f]{64}$ (got %q)." .Values.image.digest) -}}
+{{- end -}}
 {{- printf "%s@%s" .Values.image.repository .Values.image.digest -}}
 {{- else -}}
 {{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
