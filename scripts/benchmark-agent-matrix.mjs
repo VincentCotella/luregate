@@ -252,6 +252,241 @@ export function evaluateBudgets(workflows, { budgetMs = DEFAULT_BUDGETS.budgetMs
   };
 }
 
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonNegativeFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isNonNegativeInteger(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isPositiveInteger(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
+/**
+ * Validates that a parsed baseline JSON report is complete, passing, duplicate-free,
+ * and contains usable timing and output-size measurements for every workflow.
+ */
+export function validateBaselineReport(baselineReport) {
+  if (!isPlainObject(baselineReport)) {
+    throw new Error("Invalid baseline report: expected a JSON object with a non-empty workflows array.");
+  }
+
+  if (baselineReport.schemaVersion !== undefined && baselineReport.schemaVersion !== "1.0") {
+    throw new Error(
+      `Invalid baseline report: unsupported schemaVersion ${JSON.stringify(baselineReport.schemaVersion)} (expected "1.0").`,
+    );
+  }
+
+  if (
+    baselineReport.generatedAt !== undefined &&
+    baselineReport.generatedAt !== null &&
+    (typeof baselineReport.generatedAt !== "string" || baselineReport.generatedAt.trim() === "")
+  ) {
+    throw new Error("Invalid baseline report: generatedAt must be a non-empty string when provided.");
+  }
+
+  if (baselineReport.versions !== undefined && baselineReport.versions !== null && !isPlainObject(baselineReport.versions)) {
+    throw new Error("Invalid baseline report: versions must be an object when provided.");
+  }
+
+  if (baselineReport.ok !== undefined) {
+    if (typeof baselineReport.ok !== "boolean") {
+      throw new Error("Invalid baseline report: ok must be a boolean when provided.");
+    }
+    if (!baselineReport.ok) {
+      throw new Error("Invalid baseline report: baseline report is not passing (ok: false).");
+    }
+  }
+
+  if (baselineReport.exitCode !== undefined) {
+    if (!isNonNegativeInteger(baselineReport.exitCode)) {
+      throw new Error("Invalid baseline report: exitCode must be a non-negative integer when provided.");
+    }
+    if (baselineReport.exitCode !== 0) {
+      throw new Error(`Invalid baseline report: baseline report is not passing (exitCode: ${baselineReport.exitCode}).`);
+    }
+  }
+
+  if (baselineReport.budgets !== undefined) {
+    if (!isPlainObject(baselineReport.budgets)) {
+      throw new Error("Invalid baseline report: budgets must be an object when provided.");
+    }
+    if (baselineReport.budgets.ok !== undefined) {
+      if (typeof baselineReport.budgets.ok !== "boolean") {
+        throw new Error("Invalid baseline report: budgets.ok must be a boolean when provided.");
+      }
+      if (!baselineReport.budgets.ok) {
+        throw new Error("Invalid baseline report: baseline report failed budget checks (budgets.ok: false).");
+      }
+    }
+  }
+
+  if (baselineReport.baselineComparison !== undefined && baselineReport.baselineComparison !== null) {
+    if (!isPlainObject(baselineReport.baselineComparison)) {
+      throw new Error("Invalid baseline report: baselineComparison must be an object or null when provided.");
+    }
+    if (baselineReport.baselineComparison.ok !== undefined) {
+      if (typeof baselineReport.baselineComparison.ok !== "boolean") {
+        throw new Error("Invalid baseline report: baselineComparison.ok must be a boolean when provided.");
+      }
+      if (!baselineReport.baselineComparison.ok) {
+        throw new Error(
+          "Invalid baseline report: baseline report failed its own baseline comparison (baselineComparison.ok: false).",
+        );
+      }
+    }
+  }
+
+  if (!Array.isArray(baselineReport.workflows)) {
+    throw new Error("Invalid baseline report: expected an object with a workflows array.");
+  }
+  if (baselineReport.workflows.length === 0) {
+    throw new Error("Invalid baseline report: workflows array must not be empty.");
+  }
+
+  if (baselineReport.coverage !== undefined && baselineReport.coverage !== null) {
+    if (!isPlainObject(baselineReport.coverage)) {
+      throw new Error("Invalid baseline report: coverage must be an object when provided.");
+    }
+    if (baselineReport.coverage.failedWorkflows !== undefined) {
+      if (!isNonNegativeInteger(baselineReport.coverage.failedWorkflows)) {
+        throw new Error("Invalid baseline report: coverage.failedWorkflows must be a non-negative integer when provided.");
+      }
+      if (baselineReport.coverage.failedWorkflows !== 0) {
+        throw new Error(
+          `Invalid baseline report: baseline report contains failing workflows (coverage.failedWorkflows: ${baselineReport.coverage.failedWorkflows}).`,
+        );
+      }
+    }
+    if (
+      baselineReport.coverage.totalWorkflows !== undefined &&
+      (!isPositiveInteger(baselineReport.coverage.totalWorkflows) ||
+        baselineReport.coverage.totalWorkflows !== baselineReport.workflows.length)
+    ) {
+      throw new Error(
+        `Invalid baseline report: coverage.totalWorkflows (${JSON.stringify(baselineReport.coverage.totalWorkflows)}) does not match workflows length (${baselineReport.workflows.length}).`,
+      );
+    }
+    if (
+      baselineReport.coverage.passedWorkflows !== undefined &&
+      (!isPositiveInteger(baselineReport.coverage.passedWorkflows) ||
+        baselineReport.coverage.passedWorkflows !== baselineReport.workflows.length)
+    ) {
+      throw new Error(
+        `Invalid baseline report: coverage.passedWorkflows (${JSON.stringify(baselineReport.coverage.passedWorkflows)}) does not match workflows length (${baselineReport.workflows.length}).`,
+      );
+    }
+  }
+
+  const seenIds = new Set();
+  for (let idx = 0; idx < baselineReport.workflows.length; idx += 1) {
+    const wf = baselineReport.workflows[idx];
+    if (!isPlainObject(wf)) {
+      throw new Error(`Invalid baseline report: workflows[${idx}] must be an object.`);
+    }
+    if (typeof wf.id !== "string" || wf.id.trim() === "" || wf.id !== wf.id.trim()) {
+      throw new Error(`Invalid baseline report: workflows[${idx}].id must be a non-empty trimmed string.`);
+    }
+    if (seenIds.has(wf.id)) {
+      throw new Error(`Invalid baseline report: duplicate workflow ID "${wf.id}".`);
+    }
+    seenIds.add(wf.id);
+
+    if (typeof wf.ok !== "boolean") {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" is missing boolean ok status.`);
+    }
+    if (!wf.ok) {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" failed in baseline (ok: false).`);
+    }
+    if (wf.failures !== undefined) {
+      if (!Array.isArray(wf.failures)) {
+        throw new Error(`Invalid baseline report: workflow "${wf.id}" failures must be an array when provided.`);
+      }
+      if (wf.failures.length > 0) {
+        throw new Error(`Invalid baseline report: workflow "${wf.id}" recorded ${wf.failures.length} failure(s).`);
+      }
+    }
+    if (wf.samplesCount !== undefined && !isPositiveInteger(wf.samplesCount)) {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" samplesCount must be a positive integer.`);
+    }
+    if (wf.passedSamples !== undefined) {
+      if (!isPositiveInteger(wf.passedSamples)) {
+        throw new Error(`Invalid baseline report: workflow "${wf.id}" passedSamples must be a positive integer.`);
+      }
+      if (wf.samplesCount !== undefined && wf.passedSamples !== wf.samplesCount) {
+        throw new Error(
+          `Invalid baseline report: workflow "${wf.id}" did not pass all samples (${wf.passedSamples}/${wf.samplesCount}).`,
+        );
+      }
+    }
+
+    if (!isPlainObject(wf.elapsedMs)) {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" is missing elapsedMs measurements.`);
+    }
+    if (wf.elapsedMs.count !== undefined && !isPositiveInteger(wf.elapsedMs.count)) {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" elapsedMs.count must be a positive integer.`);
+    }
+    if (!isNonNegativeFiniteNumber(wf.elapsedMs.median)) {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" elapsedMs.median must be a finite non-negative number.`);
+    }
+    if (!isNonNegativeFiniteNumber(wf.elapsedMs.p95)) {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" elapsedMs.p95 must be a finite non-negative number.`);
+    }
+    if (wf.elapsedMs.p95 < wf.elapsedMs.median) {
+      throw new Error(
+        `Invalid baseline report: workflow "${wf.id}" elapsedMs.p95 (${wf.elapsedMs.p95}) is less than elapsedMs.median (${wf.elapsedMs.median}).`,
+      );
+    }
+
+    if (!isPlainObject(wf.outputBytes) || !isPlainObject(wf.outputBytes.total)) {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" is missing outputBytes.total measurements.`);
+    }
+    if (wf.outputBytes.total.count !== undefined && !isPositiveInteger(wf.outputBytes.total.count)) {
+      throw new Error(`Invalid baseline report: workflow "${wf.id}" outputBytes.total.count must be a positive integer.`);
+    }
+    if (!isNonNegativeInteger(wf.outputBytes.total.max)) {
+      throw new Error(
+        `Invalid baseline report: workflow "${wf.id}" outputBytes.total.max must be a non-negative integer.`,
+      );
+    }
+  }
+}
+
+function loadBaselineReport(baselinePath) {
+  if (!existsSync(baselinePath)) {
+    throw new Error(`Baseline file not found: ${baselinePath}`);
+  }
+  let stats;
+  try {
+    stats = statSync(baselinePath);
+  } catch (err) {
+    throw new Error(`Unable to read baseline file "${baselinePath}": ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`Invalid baseline report: "${baselinePath}" is not a regular file.`);
+  }
+  const raw = readFileSync(baselinePath, "utf8");
+  if (raw.trim() === "") {
+    throw new Error(`Invalid baseline report: "${baselinePath}" is empty.`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `Invalid baseline report: failed to parse JSON from "${baselinePath}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  validateBaselineReport(parsed);
+  return parsed;
+}
+
 /**
  * Compares current workflow measurements against a pinned baseline JSON report.
  */
@@ -266,11 +501,18 @@ export function compareBaseline(
     onlyFilter = null,
   } = {},
 ) {
-  if (!baselineReport || !Array.isArray(baselineReport.workflows)) {
-    throw new Error("Invalid baseline report: expected an object with a workflows array.");
-  }
+  validateBaselineReport(baselineReport);
 
-  const currentById = new Map(currentWorkflows.map((wf) => [wf.id, wf]));
+  const currentById = new Map();
+  for (const curr of currentWorkflows) {
+    if (!isPlainObject(curr) || typeof curr.id !== "string" || curr.id.trim() === "") {
+      throw new Error("Invalid current workflow entry: expected an object with a non-empty id.");
+    }
+    if (currentById.has(curr.id)) {
+      throw new Error(`Invalid current workflow entries: duplicate workflow ID "${curr.id}".`);
+    }
+    currentById.set(curr.id, curr);
+  }
   const baselineById = new Map(baselineReport.workflows.map((wf) => [wf.id, wf]));
 
   const missingWorkflows = [];
@@ -299,18 +541,18 @@ export function compareBaseline(
       continue;
     }
 
-    const baseMedian = base.elapsedMs?.median ?? null;
+    const baseMedian = base.elapsedMs.median;
     const currMedian = curr.elapsedMs?.median ?? null;
-    const baseP95 = base.elapsedMs?.p95 ?? null;
+    const baseP95 = base.elapsedMs.p95;
     const currP95 = curr.elapsedMs?.p95 ?? null;
-    const baseBytes = base.outputBytes?.total?.max ?? null;
+    const baseBytes = base.outputBytes.total.max;
     const currBytes = curr.outputBytes?.total?.max ?? null;
 
     deltas.push({
       workflowId: curr.id,
-      medianMsDelta: baseMedian !== null && currMedian !== null ? roundNumber(currMedian - baseMedian, 1) : null,
-      p95MsDelta: baseP95 !== null && currP95 !== null ? roundNumber(currP95 - baseP95, 1) : null,
-      outputBytesDelta: baseBytes !== null && currBytes !== null ? currBytes - baseBytes : null,
+      medianMsDelta: isNonNegativeFiniteNumber(currMedian) ? roundNumber(currMedian - baseMedian, 1) : null,
+      p95MsDelta: isNonNegativeFiniteNumber(currP95) ? roundNumber(currP95 - baseP95, 1) : null,
+      outputBytesDelta: isNonNegativeInteger(currBytes) ? currBytes - baseBytes : null,
     });
 
     if (base.ok && !curr.ok) {
@@ -323,7 +565,15 @@ export function compareBaseline(
       });
     }
 
-    if (typeof baseMedian === "number" && typeof currMedian === "number") {
+    if (!isNonNegativeFiniteNumber(currMedian)) {
+      regressions.push({
+        workflowId: curr.id,
+        metric: "elapsedMs.median",
+        baseline: baseMedian,
+        actual: currMedian,
+        reason: `median elapsed time is missing or invalid in current run (baseline ${baseMedian} ms)`,
+      });
+    } else {
       const allowedMedian = Math.max(
         baseMedian * (1 + maxTimeRegressionPct / 100),
         baseMedian + maxTimeRegressionMs,
@@ -340,7 +590,15 @@ export function compareBaseline(
       }
     }
 
-    if (typeof baseP95 === "number" && typeof currP95 === "number") {
+    if (!isNonNegativeFiniteNumber(currP95)) {
+      regressions.push({
+        workflowId: curr.id,
+        metric: "elapsedMs.p95",
+        baseline: baseP95,
+        actual: currP95,
+        reason: `p95 elapsed time is missing or invalid in current run (baseline ${baseP95} ms)`,
+      });
+    } else {
       const allowedP95 = Math.max(
         baseP95 * (1 + maxTimeRegressionPct / 100),
         baseP95 + maxTimeRegressionMs,
@@ -357,7 +615,15 @@ export function compareBaseline(
       }
     }
 
-    if (typeof baseBytes === "number" && typeof currBytes === "number") {
+    if (!isNonNegativeInteger(currBytes)) {
+      regressions.push({
+        workflowId: curr.id,
+        metric: "outputBytes.total.max",
+        baseline: baseBytes,
+        actual: currBytes,
+        reason: `max output size is missing or invalid in current run (baseline ${baseBytes} bytes)`,
+      });
+    } else {
       const allowedBytes = Math.max(
         Math.ceil(baseBytes * (1 + maxBytesRegressionPct / 100)),
         baseBytes + maxBytesRegressionBytes,
@@ -373,6 +639,16 @@ export function compareBaseline(
         });
       }
     }
+  }
+
+  if (deltas.length === 0 && missingWorkflows.length === 0) {
+    regressions.push({
+      workflowId: "baseline",
+      metric: "coverage",
+      baseline: baselineReport.workflows.length,
+      actual: 0,
+      reason: "No common workflows between current run and baseline report.",
+    });
   }
 
   return {
@@ -439,7 +715,9 @@ export function parseArgs(argv) {
       if (!Number.isInteger(val) || val < 1) throw new Error("--budget-bytes must be a positive integer.");
       options.budgetBytes = val;
     } else if (arg === "--baseline") {
-      options.baseline = resolve(readValue(arg));
+      const value = readValue(arg);
+      if (value.trim() === "") throw new Error("--baseline path must not be empty.");
+      options.baseline = resolve(value);
     } else if (arg === "--max-time-regression-pct") {
       const val = Number(readValue(arg));
       if (!Number.isFinite(val) || val < 0) throw new Error("--max-time-regression-pct must be a non-negative number.");
@@ -1489,11 +1767,20 @@ export function runAgentMatrixBenchmark(rawOptions = {}) {
     : allWorkflows;
 
   let baselineReport = null;
-  if (options.baseline) {
-    if (!existsSync(options.baseline)) {
-      throw new Error(`Baseline file not found: ${options.baseline}`);
+  if (options.baseline !== null && options.baseline !== undefined) {
+    if (typeof options.baseline !== "string" || options.baseline.trim() === "") {
+      throw new Error("Invalid --baseline option: path must not be empty.");
     }
-    baselineReport = JSON.parse(readFileSync(options.baseline, "utf8"));
+    baselineReport = loadBaselineReport(options.baseline);
+    if (options.only) {
+      const baselineIds = new Set(baselineReport.workflows.map((wf) => wf.id));
+      const commonIds = selectedWorkflows.map((wf) => wf.id).filter((id) => baselineIds.has(id));
+      if (commonIds.length === 0) {
+        throw new Error(
+          `Invalid baseline report: no common workflows between --only (${selectedWorkflows.map((wf) => wf.id).join(", ")}) and baseline (${[...baselineIds].join(", ")}).`,
+        );
+      }
+    }
   }
 
   mkdirSync(options.workDir, { recursive: true });

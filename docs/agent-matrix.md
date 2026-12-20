@@ -86,6 +86,19 @@ When `--baseline <path>` is provided, every workflow present in the baseline is 
    ```
    Defaults: `--max-bytes-regression-pct 15` (+15%) and `--max-bytes-regression-bytes 128` (128 B floor).
 
+### Baseline Validation Requirements
+
+Before executing workflows, `--baseline <path>` is strictly validated and rejected with exit code `2` if any of the following fail:
+
+- The `--baseline` path is empty/whitespace, missing, not a regular file, empty on disk, or contains malformed JSON.
+- The root value is not a JSON object, `schemaVersion` (when present) is not `"1.0"`, or optional metadata fields (`generatedAt`, `versions`, `budgets`, `baselineComparison`, `coverage`) are malformed or inconsistent with `workflows.length`.
+- The report records a failing status (top-level `ok: false`, non-zero `exitCode`, `budgets.ok: false`, `baselineComparison.ok: false`, `coverage.failedWorkflows > 0`, workflow `ok: false`, non-empty `failures`, or `passedSamples !== samplesCount`).
+- `workflows` is missing, empty, contains non-object entries, has empty/untrimmed IDs, or contains duplicate workflow IDs.
+- Any baseline workflow lacks boolean `ok: true` or usable non-negative measurements (`elapsedMs.median` and `elapsedMs.p95` as finite non-negative numbers with `p95 >= median`, and `outputBytes.total.max` as a non-negative integer; any provided `samplesCount`, `passedSamples`, `elapsedMs.count`, or `outputBytes.total.count` must be positive integers).
+- When `--only` is specified, zero selected workflow IDs exist in the baseline.
+
+Valid minimal synthetic baselines (containing `workflows[]` with `id`, `ok: true`, `elapsedMs.median`/`p95`, and `outputBytes.total.max`) and full generated reports continue to be accepted. In `compareBaseline()`, comparisons with zero common workflows never return `ok: true`, missing current metrics fail as regressions, unknown baseline workflow IDs remain valid so deletions are still detected as coverage regressions, and new workflows appear in `addedWorkflows` without failing the run.
+
 ## Statistical Method (Median & p95)
 
 `computePercentile(values, percentile)` uses **R-7 linear interpolation** (the standard definition in NumPy, R, and PostgreSQL `PERCENTILE_CONT`):
@@ -140,7 +153,7 @@ node scripts/benchmark-agent-matrix.mjs --samples 1 --only init-dry-run,check-of
 | :---: | --- |
 | `0` | All workflows passed assertions, all budgets passed, and (if `--baseline` was set) zero regressions were detected. |
 | `1` | One or more workflow assertions failed, timed out, violated an absolute budget, or regressed against the pinned baseline. |
-| `2` | Invalid CLI options, missing compiled CLI (`npm run build` not run), or missing/invalid baseline file. |
+| `2` | Invalid CLI options, missing compiled CLI (`npm run build` not run), missing/empty/invalid/failing/duplicate baseline file, or zero overlap between `--baseline` and `--only`. |
 
 ## Sanitized JSON Report Format
 

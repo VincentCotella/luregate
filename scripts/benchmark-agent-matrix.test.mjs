@@ -22,6 +22,7 @@ import {
   runAgentMatrixBenchmark,
   runCli,
   sanitizePaths,
+  validateBaselineReport,
 } from "./benchmark-agent-matrix.mjs";
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), "benchmark-agent-matrix.mjs");
@@ -178,6 +179,272 @@ test("compareBaseline detects timing, output size, status, and coverage regressi
   assert.throws(() => compareBaseline([], { invalid: true }), /Invalid baseline report/);
 });
 
+test("validateBaselineReport rejects empty, incomplete, unusable, duplicate, and failing baselines", () => {
+  const validMinimal = {
+    generatedAt: "2026-12-01T00:00:00.000Z",
+    versions: { cli: "0.1.0" },
+    workflows: [
+      {
+        id: "wf-a",
+        ok: true,
+        elapsedMs: { median: 120, p95: 135 },
+        outputBytes: { total: { max: 1024 } },
+      },
+    ],
+  };
+  assert.doesNotThrow(() => validateBaselineReport(validMinimal));
+
+  const validFull = {
+    schemaVersion: "1.0",
+    generatedAt: "2026-12-01T00:00:00.000Z",
+    ok: true,
+    exitCode: 0,
+    versions: { cli: "0.1.0" },
+    coverage: { totalWorkflows: 1, passedWorkflows: 1, failedWorkflows: 0 },
+    budgets: { ok: true, budgetMs: 3000, budgetBytes: 32768, violations: [] },
+    baselineComparison: null,
+    workflows: [
+      {
+        id: "wf-a",
+        ok: true,
+        samplesCount: 3,
+        passedSamples: 3,
+        elapsedMs: { count: 3, median: 120, p95: 135 },
+        outputBytes: { total: { count: 3, max: 1024 } },
+        failures: [],
+      },
+    ],
+  };
+  assert.doesNotThrow(() => validateBaselineReport(validFull));
+
+  const cases = [
+    ["null root", null, /expected a JSON object/],
+    ["array root", [], /expected a JSON object/],
+    ["empty object", {}, /workflows array/],
+    ["non-array workflows", { workflows: {} }, /workflows array/],
+    ["empty workflows array", { workflows: [] }, /must not be empty/],
+    ["unsupported schemaVersion", { ...validMinimal, schemaVersion: "2.0" }, /schemaVersion/],
+    ["empty generatedAt", { ...validMinimal, generatedAt: "   " }, /generatedAt/],
+    ["non-object versions", { ...validMinimal, versions: "0.1.0" }, /versions/],
+    ["top-level ok false", { ...validMinimal, ok: false }, /ok: false/],
+    ["top-level ok non-boolean", { ...validMinimal, ok: "true" }, /ok must be a boolean/],
+    ["top-level exitCode 1", { ...validMinimal, exitCode: 1 }, /exitCode: 1/],
+    ["top-level exitCode float", { ...validMinimal, exitCode: 0.5 }, /exitCode/],
+    ["budgets failed", { ...validMinimal, budgets: { ok: false } }, /budgets\.ok: false/],
+    ["budgets invalid", { ...validMinimal, budgets: "pass" }, /budgets must be an object/],
+    [
+      "baselineComparison failed",
+      { ...validMinimal, baselineComparison: { ok: false } },
+      /baselineComparison\.ok: false/,
+    ],
+    [
+      "coverage failedWorkflows > 0",
+      { ...validMinimal, coverage: { totalWorkflows: 1, passedWorkflows: 0, failedWorkflows: 1 } },
+      /coverage\.failedWorkflows: 1/,
+    ],
+    [
+      "coverage totalWorkflows mismatch",
+      { ...validMinimal, coverage: { totalWorkflows: 2, passedWorkflows: 1, failedWorkflows: 0 } },
+      /coverage\.totalWorkflows/,
+    ],
+    [
+      "coverage passedWorkflows mismatch",
+      { ...validMinimal, coverage: { totalWorkflows: 1, passedWorkflows: 2, failedWorkflows: 0 } },
+      /coverage\.passedWorkflows/,
+    ],
+    ["non-object workflow entry", { workflows: ["wf-a"] }, /workflows\[0\] must be an object/],
+    ["empty workflow id", { workflows: [{ ...validMinimal.workflows[0], id: "  " }] }, /id must be a non-empty/],
+    [
+      "untrimmed workflow id",
+      { workflows: [{ ...validMinimal.workflows[0], id: " wf-a " }] },
+      /id must be a non-empty trimmed/,
+    ],
+    [
+      "duplicate workflow id",
+      { workflows: [validMinimal.workflows[0], { ...validMinimal.workflows[0] }] },
+      /duplicate workflow ID "wf-a"/,
+    ],
+    [
+      "missing workflow ok",
+      {
+        workflows: [
+          { id: "wf-a", elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 512 } } },
+        ],
+      },
+      /missing boolean ok/,
+    ],
+    [
+      "failing workflow ok false",
+      { workflows: [{ ...validMinimal.workflows[0], ok: false }] },
+      /failed in baseline/,
+    ],
+    [
+      "workflow with recorded failure",
+      { workflows: [{ ...validMinimal.workflows[0], failures: ["sample 1 failed"] }] },
+      /recorded 1 failure/,
+    ],
+    [
+      "workflow non-array failures",
+      { workflows: [{ ...validMinimal.workflows[0], failures: "boom" }] },
+      /failures must be an array/,
+    ],
+    [
+      "workflow zero samplesCount",
+      { workflows: [{ ...validMinimal.workflows[0], samplesCount: 0 }] },
+      /samplesCount/,
+    ],
+    [
+      "workflow incomplete passedSamples",
+      { workflows: [{ ...validMinimal.workflows[0], samplesCount: 3, passedSamples: 2 }] },
+      /did not pass all samples/,
+    ],
+    [
+      "missing elapsedMs",
+      { workflows: [{ id: "wf-a", ok: true, outputBytes: { total: { max: 512 } } }] },
+      /missing elapsedMs/,
+    ],
+    [
+      "elapsedMs count 0",
+      { workflows: [{ ...validMinimal.workflows[0], elapsedMs: { count: 0, median: 100, p95: 110 } }] },
+      /elapsedMs\.count/,
+    ],
+    [
+      "elapsedMs.median null",
+      { workflows: [{ ...validMinimal.workflows[0], elapsedMs: { median: null, p95: 110 } }] },
+      /elapsedMs\.median/,
+    ],
+    [
+      "elapsedMs.median negative",
+      { workflows: [{ ...validMinimal.workflows[0], elapsedMs: { median: -1, p95: 110 } }] },
+      /elapsedMs\.median/,
+    ],
+    [
+      "elapsedMs.median string",
+      { workflows: [{ ...validMinimal.workflows[0], elapsedMs: { median: "100", p95: 110 } }] },
+      /elapsedMs\.median/,
+    ],
+    [
+      "elapsedMs.p95 NaN",
+      { workflows: [{ ...validMinimal.workflows[0], elapsedMs: { median: 100, p95: Number.NaN } }] },
+      /elapsedMs\.p95/,
+    ],
+    [
+      "elapsedMs.p95 Infinity",
+      { workflows: [{ ...validMinimal.workflows[0], elapsedMs: { median: 100, p95: Number.POSITIVE_INFINITY } }] },
+      /elapsedMs\.p95/,
+    ],
+    [
+      "elapsedMs.p95 < median",
+      { workflows: [{ ...validMinimal.workflows[0], elapsedMs: { median: 200, p95: 150 } }] },
+      /is less than elapsedMs\.median/,
+    ],
+    [
+      "missing outputBytes",
+      { workflows: [{ id: "wf-a", ok: true, elapsedMs: { median: 100, p95: 110 } }] },
+      /missing outputBytes\.total/,
+    ],
+    [
+      "outputBytes.total.count 0",
+      { workflows: [{ ...validMinimal.workflows[0], outputBytes: { total: { count: 0, max: 512 } } }] },
+      /outputBytes\.total\.count/,
+    ],
+    [
+      "outputBytes.total.max float",
+      { workflows: [{ ...validMinimal.workflows[0], outputBytes: { total: { max: 512.5 } } }] },
+      /outputBytes\.total\.max/,
+    ],
+    [
+      "outputBytes.total.max negative",
+      { workflows: [{ ...validMinimal.workflows[0], outputBytes: { total: { max: -10 } } }] },
+      /outputBytes\.total\.max/,
+    ],
+    [
+      "outputBytes.total.max null",
+      { workflows: [{ ...validMinimal.workflows[0], outputBytes: { total: { max: null } } }] },
+      /outputBytes\.total\.max/,
+    ],
+  ];
+
+  for (const [label, candidate, pattern] of cases) {
+    assert.throws(() => validateBaselineReport(candidate), pattern, `Expected rejection for: ${label}`);
+  }
+});
+
+test("compareBaseline refuses passing without common workflows, handles partial --only, missing/added workflows, and missing current metrics", () => {
+  const baseline = {
+    generatedAt: "2026-12-01T00:00:00.000Z",
+    versions: { cli: "0.1.0" },
+    workflows: [
+      { id: "wf-a", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 1000 } } },
+      { id: "wf-b", ok: true, elapsedMs: { median: 150, p95: 160 }, outputBytes: { total: { max: 1200 } } },
+    ],
+  };
+
+  // Filtered subset with zero overlap must NEVER report ok: true.
+  const noOverlapFiltered = compareBaseline(
+    [{ id: "wf-c", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 1000 } } }],
+    baseline,
+    { onlyFilter: ["wf-c"] },
+  );
+  assert.equal(noOverlapFiltered.ok, false);
+  assert.equal(noOverlapFiltered.comparedWorkflows, 0);
+  assert.deepEqual(noOverlapFiltered.missingWorkflows, []);
+  assert.deepEqual(noOverlapFiltered.addedWorkflows, ["wf-c"]);
+  assert.equal(noOverlapFiltered.regressions.length, 1);
+  assert.match(noOverlapFiltered.regressions[0].reason, /No common workflows/);
+
+  // Unfiltered disjoint run detects missing and added workflows and fails.
+  const noOverlapUnfiltered = compareBaseline(
+    [{ id: "wf-c", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 1000 } } }],
+    baseline,
+  );
+  assert.equal(noOverlapUnfiltered.ok, false);
+  assert.equal(noOverlapUnfiltered.comparedWorkflows, 0);
+  assert.deepEqual(noOverlapUnfiltered.missingWorkflows, ["wf-a", "wf-b"]);
+  assert.deepEqual(noOverlapUnfiltered.addedWorkflows, ["wf-c"]);
+
+  // Partial overlap with --only compares common workflow and tracks added workflow without failing.
+  const partialOnly = compareBaseline(
+    [
+      { id: "wf-a", ok: true, elapsedMs: { median: 105, p95: 115 }, outputBytes: { total: { max: 1020 } } },
+      { id: "wf-c", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 1000 } } },
+    ],
+    baseline,
+    { onlyFilter: ["wf-a", "wf-c"] },
+  );
+  assert.equal(partialOnly.ok, true);
+  assert.equal(partialOnly.comparedWorkflows, 1);
+  assert.deepEqual(partialOnly.missingWorkflows, []);
+  assert.deepEqual(partialOnly.addedWorkflows, ["wf-c"]);
+
+  // Missing current metrics on a matched workflow must fail as a regression.
+  const missingCurrMetrics = compareBaseline(
+    [
+      { id: "wf-a", ok: true, elapsedMs: { median: null, p95: null }, outputBytes: { total: { max: null } } },
+      { id: "wf-b", ok: true, elapsedMs: { median: 150, p95: 160 }, outputBytes: { total: { max: 1200 } } },
+    ],
+    baseline,
+  );
+  assert.equal(missingCurrMetrics.ok, false);
+  const missingMetrics = new Set(missingCurrMetrics.regressions.map((r) => `${r.workflowId}:${r.metric}`));
+  assert.ok(missingMetrics.has("wf-a:elapsedMs.median"));
+  assert.ok(missingMetrics.has("wf-a:elapsedMs.p95"));
+  assert.ok(missingMetrics.has("wf-a:outputBytes.total.max"));
+
+  // Duplicate workflow IDs in currentWorkflows are rejected.
+  assert.throws(
+    () =>
+      compareBaseline(
+        [
+          { id: "wf-a", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 1000 } } },
+          { id: "wf-a", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 1000 } } },
+        ],
+        baseline,
+      ),
+    /duplicate workflow ID "wf-a"/,
+  );
+});
+
 test("sanitizePaths redacts absolute user, temp, repo, and Windows paths while preserving relative paths and URLs", () => {
   const input = {
     repo: `${REPO_ROOT}/packages/cli/dist/bin.js`,
@@ -263,10 +530,12 @@ test("parseArgs applies defaults and validates CLI options", () => {
     ["--max-time-regression-pct", "-5"],
     ["--max-bytes-regression-bytes", "1.2"],
     ["--only", " , "],
+    ["--baseline", ""],
+    ["--baseline", "   "],
     ["--out"],
     ["--unknown-flag"],
   ]) {
-    assert.throws(() => parseArgs(bad), /must be|Missing value|Unknown option|needs at least one/);
+    assert.throws(() => parseArgs(bad), /must be|Missing value|Unknown option|needs at least one|must not be empty/);
   }
 });
 
@@ -445,4 +714,83 @@ test("CLI entrypoint supports --out, --baseline, and exits non-zero on budget vi
   assert.equal(regReport.ok, false);
   assert.equal(regReport.baselineComparison.ok, false);
   assert.ok(regReport.baselineComparison.regressions.length >= 2);
+});
+
+test("CLI rejects invalid, empty, duplicate, failing, and non-overlapping --baseline inputs with clear errors", (t) => {
+  const dir = makeTempDir(t);
+  const runWithBaseline = (baselineArg, extraArgs = []) =>
+    spawnSync(
+      process.execPath,
+      [SCRIPT_PATH, "--samples", "1", "--work-dir", dir, "--baseline", baselineArg, ...extraArgs],
+      { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 15_000 },
+    );
+
+  // Empty --baseline argument
+  const emptyArg = runWithBaseline("   ");
+  assert.equal(emptyArg.status, 2);
+  assert.match(emptyArg.stderr, /--baseline path must not be empty/);
+
+  // Directory instead of regular file
+  const dirRes = runWithBaseline(dir);
+  assert.equal(dirRes.status, 2);
+  assert.match(dirRes.stderr, /not a regular file/);
+
+  // File-backed invalid baselines
+  const invalidFiles = [
+    ["empty.json", "", /is empty/],
+    ["whitespace.json", "  \n\t ", /is empty/],
+    ["malformed.json", "{not-json", /failed to parse JSON/],
+    ["empty-workflows.json", JSON.stringify({ workflows: [] }), /must not be empty/],
+    [
+      "missing-metrics.json",
+      JSON.stringify({ workflows: [{ id: "config-validate", ok: true, elapsedMs: {}, outputBytes: {} }] }),
+      /elapsedMs\.median/,
+    ],
+    [
+      "duplicate.json",
+      JSON.stringify({
+        workflows: [
+          { id: "config-validate", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 500 } } },
+          { id: "config-validate", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 500 } } },
+        ],
+      }),
+      /duplicate workflow ID "config-validate"/,
+    ],
+    [
+      "failing.json",
+      JSON.stringify({
+        ok: false,
+        exitCode: 1,
+        workflows: [
+          { id: "config-validate", ok: false, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 500 } } },
+        ],
+      }),
+      /ok: false/,
+    ],
+  ];
+
+  for (const [filename, content, pattern] of invalidFiles) {
+    const filePath = join(dir, filename);
+    writeFileSync(filePath, content, "utf8");
+    const res = runWithBaseline(filePath, ["--only", "config-validate"]);
+    assert.equal(res.status, 2, `${filename}: expected exit 2, got ${res.status} (${res.stderr})`);
+    assert.match(res.stderr, pattern, `${filename}: unexpected stderr ${res.stderr}`);
+  }
+
+  // Valid baseline whose workflows do not intersect --only filter must fail fast with exit 2.
+  const disjointPath = join(dir, "disjoint.json");
+  writeFileSync(
+    disjointPath,
+    JSON.stringify({
+      generatedAt: "2026-12-01T00:00:00.000Z",
+      versions: { cli: "0.1.0" },
+      workflows: [
+        { id: "init-dry-run", ok: true, elapsedMs: { median: 100, p95: 110 }, outputBytes: { total: { max: 500 } } },
+      ],
+    }),
+    "utf8",
+  );
+  const disjointRes = runWithBaseline(disjointPath, ["--only", "config-validate"]);
+  assert.equal(disjointRes.status, 2);
+  assert.match(disjointRes.stderr, /no common workflows/i);
 });
