@@ -28,6 +28,7 @@ export const PRIVATE_CONTROL_PATH_PREFIXES = [
   "/health",
   "/inbox",
   "/metrics",
+  "/decoy/metrics",
   "/decoy/self-test",
   "/decoy/exercise",
 ] as const;
@@ -49,7 +50,7 @@ export function isPublicProxyRequest(headers: IncomingHttpHeaders): boolean {
 }
 
 export function isPrivateControlPath(pathname: string): boolean {
-  const normalized = pathname.toLowerCase();
+  const normalized = pathname.toLowerCase().replace(/\/{2,}/g, "/");
   return PRIVATE_CONTROL_PATH_PREFIXES.some(
     (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
   );

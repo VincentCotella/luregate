@@ -254,7 +254,7 @@ test("check preserves historic stdout formats (--json, --markdown, --md, --sarif
   }
 });
 
-test("GitLab CI template executes check once, writes both artifacts, prints markdown, and propagates failure exit code", async () => {
+test("GitLab CI template executes check once, writes all three artifacts, prints markdown, and propagates failure exit code", async () => {
   const template = readFileSync(GITLAB_TEMPLATE_PATH, "utf8");
   const gateSectionMatch = template.match(/luregate_gate:\n([\s\S]*?)(?:\n\S|$)/);
   assert.ok(gateSectionMatch, "Expected luregate_gate job in GitLab CI template");
@@ -388,6 +388,10 @@ test("GitLab CI template executes check once, writes both artifacts, prints mark
     };
     assert.equal(sarif.version, "2.1.0");
     assert.ok(sarif.runs[0]?.results.some((r) => r.ruleId === "AUTH-02" && r.level === "error"));
+
+    const sast = readFileSync(join(workDir, "gl-sast-report.json"), "utf8");
+    assert.equal(validateGitLabSecurityReport(sast).valid, true);
+    assert.equal(compareDefectDojoReimport(sarif, sast).stable, true);
 
     const md = readFileSync(mdPath, "utf8");
     assert.equal(res.stdout, md, "Stdout should print the exact generated Markdown report");

@@ -142,7 +142,7 @@ export const trivyScannerAdapter = defineExternalScannerAdapter({
 | `capabilities` | Must be exactly `filesystem: "none"`, `network: false`, `subprocess: false`; anything else throws |
 | `render(report)` | Returns a string from a `Readonly<CheckReport>`; never touches the filesystem, the network, subprocesses or notification delivery |
 
-`renderReport(report, format, registry = BUILTIN_REPORTER_REGISTRY)` looks a format up and throws for unknown formats. The built-in registry holds `json`, `markdown`, `sarif` and `terminal`. Writing a file, posting a webhook or commenting on a pull request belongs to the caller; the CLI is the only component that writes `--json-out`, `--markdown-out` and `--sarif-out` artifacts.
+`renderReport(report, format, registry = BUILTIN_REPORTER_REGISTRY)` looks a format up and throws for unknown formats. The built-in registry holds `json`, `markdown`, `sarif`, `gitlab-sast` and `terminal`. The caller handles file writes and notification delivery. The `check` command supports `--json-out`, `--markdown-out`, `--sarif-out` and `--gitlab-sast-out` in a single run.
 
 ## Contract 4 · Offline report import (public, pure)
 

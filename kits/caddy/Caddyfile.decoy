@@ -9,7 +9,7 @@
 #   and /metrics) are denied with 403 and Cache-Control: no-store on public ingress;
 #   /health and /inbox are never routed to Decoy from this public snippet.
 #   Note: if your business application exposes its own /metrics route on this same site block,
-#   narrow the deny matcher to `(?i)^/decoy/(self-test|exercise|metrics)(/|$)` or scope by host,
+#   narrow the deny matcher to `(?i)^/+decoy/+(self-test|exercise|metrics)(/|$)` or scope by host,
 #   and keep Decoy metrics on a private-only interface.
 # - Sensitive request headers (cookies, credentials, API/CSRF tokens, Decoy test secret)
 #   are stripped before forwarding to Decoy.
@@ -18,11 +18,7 @@
 # - Access logging is skipped on decoy routes via `log_skip` (Caddy 2.7+) so raw IPs,
 #   query strings, cookies, referers, and authorization headers are never persisted.
 #
-# Routing limits:
-# - `path_regexp` matches Caddy's decoded `r.URL.Path` (percent-encoded letters are decoded),
-#   but non-canonical duplicate slashes (e.g. `/decoy//metrics`) are not collapsed by the
-#   regex alone. Decoy still enforces `X-Luregate-Public-Proxy: 1` on normalized paths as
-#   defense in depth.
+# Both matchers accept repeated slashes before private route segments.
 #
 # Optional redacted access log format (if you enable a site `log` block instead of `log_skip`,
 # delete sensitive fields in a filter block so only timestamp, method, status, and duration remain):
@@ -45,7 +41,7 @@
 
 (luregate_decoy) {
 	# Block private Decoy control and metrics routes on public ingress (exact, trailing slash, subpaths, case variants).
-	@luregate_private_control path_regexp (?i)^/(metrics|decoy/(self-test|exercise|metrics))(/|$)
+	@luregate_private_control path_regexp (?i)^/+(metrics|decoy/+(self-test|exercise|metrics))(/|$)
 	handle @luregate_private_control {
 		log_skip
 		header Cache-Control "no-store"
@@ -55,7 +51,7 @@
 	# Forward public decoy routes only, stripping sensitive headers and bounding upstream timeouts.
 	@luregate_public_decoy {
 		path /decoy/*
-		not path_regexp (?i)^/decoy/(self-test|exercise|metrics)(/|$)
+		not path_regexp (?i)^/+decoy/+(self-test|exercise|metrics)(/|$)
 	}
 	handle @luregate_public_decoy {
 		log_skip

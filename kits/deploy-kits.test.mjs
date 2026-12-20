@@ -279,12 +279,10 @@ describe("Caddy kit security parity", () => {
       assert.equal(matchesPublicDecoy(path), false, `Caddy must not proxy ${path} to Decoy`);
     }
 
-    // Documented limitation: single-slash regex does not collapse duplicate slashes.
-    assert.equal(
-      denyRegex.test("/decoy//metrics"),
-      false,
-      "regression marker: duplicate-slash limit is documented, not hidden",
-    );
+    for (const path of ["/decoy//metrics", "/decoy///SELF-TEST/", "/decoy//exercise/run"]) {
+      assert.equal(denyRegex.test(path), true);
+      assert.equal(matchesPublicDecoy(path), false);
+    }
   });
 
   test("sets X-Luregate-Public-Proxy and strips all 8 sensitive request headers", () => {

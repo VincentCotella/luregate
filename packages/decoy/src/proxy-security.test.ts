@@ -781,6 +781,8 @@ test("private control routes are authorized locally, refused on public proxies a
       ["GET", "/inbox"],
       ["GET", "/metrics"],
       ["GET", "/metrics/"],
+      ["GET", "/decoy/metrics"],
+      ["GET", "/decoy//METRICS/custom"],
       ["POST", "/decoy/self-test"],
       ["POST", "/decoy/self-test/"],
       ["POST", "/decoy/exercise"],

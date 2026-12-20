@@ -68,8 +68,8 @@ luregate self-test --url http://127.0.0.1:4040 --secret "$LUREGATE_TEST_SECRET" 
 
 ## Limitations
 
-- **Shared-site `/metrics` conflict:** blocking `^/metrics(/|$)` applies to the entire Caddy site block. If your business application exposes its own `/metrics` endpoint on the same hostname, narrow the matcher to `(?i)^/decoy/(self-test|exercise|metrics)(/|$)` (or scope it by hostname) and keep Decoy metrics strictly on a private-only interface.
-- **Path normalization edge cases:** `path_regexp` evaluates Caddy's decoded `r.URL.Path` (percent-encoded letters are decoded), but non-canonical duplicate slashes (such as `/decoy//metrics`) are not collapsed by the regex alone. `@luregate/decoy`'s `X-Luregate-Public-Proxy: 1` check provides defense in depth on the normalized path.
+- **Shared-site `/metrics` conflict:** blocking `^/metrics(/|$)` applies to the entire Caddy site block. If your business application exposes its own `/metrics` endpoint on the same hostname, narrow the matcher to `(?i)^/+decoy/+(self-test|exercise|metrics)(/|$)` (or scope it by hostname) and keep Decoy metrics strictly on a private-only interface.
+- Both private route matchers cover duplicate slashes, including `/decoy//metrics`. Decoy checks the public proxy marker independently.
 - **Caddy version requirement:** `log_skip` requires Caddy `>= 2.7`.
 - **Static verification only in CI without Caddy:** `kits/deploy-kits.test.mjs` skips `caddy validate` when the `caddy` binary is not installed; always run `caddy validate` on the target host before reloading.
 
