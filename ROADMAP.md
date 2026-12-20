@@ -1,12 +1,77 @@
 # Luregate open-source roadmap
 
-**Proposed delivery order** · [Architecture and contracts](docs/architecture.md) · [Current capabilities](README.md) · [Security coverage map](docs/coverage-map.md)
+**[Current capabilities](README.md#what-gate-can-tell-you)** · [Architecture and contracts](docs/architecture.md) · [Coverage ideas](docs/coverage-map.md)
 
-## Next priority: prove Gate on real projects
+## Product focus
 
-Focus on independent developers and small teams shipping web apps, starting with Next.js and Supabase. A developer working alone or with a coding agent should be able to identify a problem, fix it and explain what the second run verified.
+**Who gained or lost access to which data in this pull request?**
 
-The [onboarding benchmark](docs/onboarding-benchmark.md) covers five small fixtures with an installed CLI. All 35 runs exercised the native secrets scan. That measures startup and execution on sample projects. We still need evidence about setup effort, accuracy and repeat use on real applications.
+Start with small teams building Next.js and Supabase apps. A developer should be able to review one access rule, run it against a disposable local copy of the app and see exactly which users gained or lost access. A coding agent should be able to reproduce the failure and verify the fix without changing the rule.
+
+**First demonstration (planned).** Alice and Bob each have a private invoice. A change to the app's invoice list leaves PostgreSQL row-level security (RLS) intact. Both versions of the API return HTTP 200. Only the new version includes Alice's invoice in Bob's list.
+
+| Check using synthetic data | Base | Pull request | Expected |
+| --- | --- | --- | --- |
+| Bob reads Alice's invoice directly through his database role | 0 rows | 0 rows | 0 rows |
+| Bob lists invoices through the app | Bob's only | Alice's and Bob's | Bob's only |
+| Alice lists invoices through the app | Alice's only | Alice's only | Alice's only |
+
+Gate should flag the API regression, show that the database check still passed, and reject a fix that empties both lists. The report should identify the failing observation and give a local replay command. It should leave the cause open until verified.
+
+**Today** Gate inspects migration SQL and [checks HTTP status codes](packages/core/src/checks/api-auth.ts). The [invoice example](docs/invoice-evidence.md) runs separate PostgreSQL assertions. The local UI compares offline runs in memory. The combined check and PR report above are planned.
+
+## How we will compare with existing tools
+
+| Open-source project | Existing capability to benchmark |
+| --- | --- |
+| [pgrls](https://github.com/pgrls/pgrls) | Analyze RLS policies and classify changes between migrations |
+| [rlsautotest](https://github.com/unitautogen/rlsautotest) | Generate seed data and pgTAP tests for reads and writes across identities |
+| [TenantCheck](https://github.com/AvivShpak/tenantcheck) | Run an explicit access matrix against HTTP APIs and check outcomes across tenants |
+
+Our hypothesis is that **one reviewed rule shared by database tests, API tests and PR review** saves developers time and catches discrepancies they would otherwise need to reconcile by hand. Test this against the tools above, including a combined workflow. Reuse existing runners when they meet the requirements. Publish ties and losses alongside wins.
+
+## Delivery sequence
+
+The following work is proposed. Start with one private resource and complete the read, review and recheck loop before adding writes or more stacks.
+
+### A · Verify the same read through PostgreSQL and the app
+
+- [ ] Preview a rule from local schema and route information. Ask the developer to confirm the resource, owner, test identities, allowed rows and protected fields. Save it in version control only on request. Existing policies and current responses cannot define the expected result by themselves.
+- [ ] Extend the invoice example with a local app route. Use the same synthetic records and verified identities in both layers. Check Alice, Bob and a signed-out visitor. Assert exact record IDs and forbidden fields as well as HTTP status. Keep raw payloads and credentials out of reports.
+- [ ] Exercise the example above, a database-only regression, a missing owner row, an unexpected field and a correct revision. A missing seed, invalid session, unreadable response or skipped required layer must yield incomplete evidence. Never accept an empty result as proof of isolation without a successful owner read.
+- [ ] Provide one local command (proposed `luregate verify`) with a non-interactive JSON mode. Preserve `check --offline` and distinguish static analysis, observed database results and observed API results.
+
+### B · Review changes and verify the fix
+
+- [ ] Replay the same rules and fixtures on isolated copies of the base and proposed revisions. Compare each against the approved expectations as well as against each other. Flag existing violations even when the diff is empty. Report missing revisions, removed tests and incompatible evidence as incomplete.
+- [ ] Show who gained or lost access, to which resource and through which layer, in a GitHub Actions summary, CLI, JSON and local UI. Separate proposed rule changes for explicit review. Editing a rule in the same PR must never silently approve a new permission.
+- [ ] Give a fresh coding agent the redacted failure and a replay command. Confirm it can restore owner access and prevent cross-user reads with the original tests intact. Reject a blanket denial, a weakened assertion and a reduced test set. Keep the existing read-only MCP interface optional.
+
+### C · Verify tenant boundaries and writes
+
+- [ ] Model two organizations with members and administrators. Test same-organization sharing, cross-organization isolation, membership removal and role changes. Check that administrators retain their intended scope.
+- [ ] Add create, update and delete tests only on explicitly disposable local environments with synthetic records, isolated dependencies and outbound traffic blocked. Refuse external targets and reset state between cases.
+- [ ] Verify stored state after each action. Catch a rejected request that still changed data, an allowed update that did nothing and a member granting themselves administrator rights. Pair every forbidden action with an allowed control.
+
+### Validate on real repositories without external participants
+
+**Milestone 1b** starts with A. Run the read comparison after B and extend it to writes after C. No recruitment or follow-up sessions are required.
+
+- [ ] Pin five public applications that can run locally, starting with Next.js and Supabase. Include personal ownership and team membership. Use disposable VM copies, synthetic data and controlled regressions only. Record setup failures and exclusions. Never test public deployments.
+- [ ] Target a first verified access result in under five minutes on at least four of five apps. Start at the checkout with documented prerequisites installed. Include installation, rule review, fixture setup and execution. Report prerequisite setup separately. A secrets scan or static verdict alone does not count.
+- [ ] Compare pinned tools on equivalent supported tasks, including a combined database and API workflow. Track time spent defining expectations and fixtures, missed seeded regressions, false alarms on clean revisions, incomplete checks, commands, retries and time to a verified fix. Mark unsupported cases separately. Use the same independent expected outcomes for every run.
+- [ ] Run scripted trials and fresh agent sessions with only the target checkout and README. Publish sanitized results with commits, versions, environment, prompts, model, sample counts, timings and failures. Keep the [human pilot](docs/field-pilot.md) optional. Self-run results measure feasibility, not adoption.
+- [ ] **Before expanding scope**, detect every seeded access regression in the agreed comparison set, pass all clean controls and meet the setup target. Demonstrate a reproducible case missed by the combined baseline or a shorter median time to a verified fix at equivalent coverage. Otherwise simplify setup or integrate existing tools and repeat the comparison.
+
+## Maintenance and deferred work
+
+Keep secrets checks, existing scanner integrations, CI exports, hooks and release safeguards working. Prioritize fixes that preserve trustworthy results. Defer new scanner integrations, broader stack support, distribution work and the public adapter SDK until the comparison above demonstrates value.
+
+**Decoy development is frozen.** Retain existing code, documentation and tests for compatibility and security fixes. Pause new scenarios, storage drivers, deployment kits, live infrastructure trials and Decoy release integration. Gate must work without Decoy or a hosted account.
+
+## Delivery record and backlog
+
+The numbered milestones below preserve earlier work and documentation links. Unchecked items are deferred unless explicitly scheduled in the [delivery sequence](#delivery-sequence). The [onboarding benchmark](docs/onboarding-benchmark.md) measures five fixtures and cannot establish the real-app setup target.
 
 ### Make the evidence clear
 
@@ -14,31 +79,6 @@ The [onboarding benchmark](docs/onboarding-benchmark.md) covers five small fixtu
 - [x] Show which checks ran, which were skipped and which need configuration. Test the default Supabase setup with no declared tables so a secrets-only pass cannot imply verified access control.
 - [x] Publish a [worked invoice example](docs/invoice-evidence.md) that runs generated database assertions locally and compares them with static findings. Cover unintended access, denial of legitimate reads and the corrected policy.
 - [x] Offer an optional [local web UI](README.md#open-the-local-web-ui) for reviewing offline findings, copying fix prompts, inspecting coverage and rerunning Gate after a change.
-
-### Validate on real repositories without external participants
-
-Validate Gate end-to-end using public open-source repositories, cold-start coding agents and a clean VM with real tools—without depending on recruiting external developers. The [observer guide](docs/field-pilot.md), [session sheet](docs/field-pilot-session.md) and [local summary script](scripts/field-pilot-summary.mjs) remain available as an optional protocol if external human trials are ever conducted. Only synthetic tests have been run so far; real-repository evidence remains pending.
-
-- [ ] Run Gate on at least five real public repositories (covering Next.js with Supabase, FastAPI with PostgreSQL, Go, infrastructure-only and mixed workspaces) in a clean VM. Record setup steps, cold and warm timings, errors and time to the first correctly interpreted result.
-- [ ] Triage findings from those real repositories. Record confirmed issues, false positives, inconclusive results and skipped checks, and measure missed findings separately on labeled or upstream-advisory cases.
-- [ ] Run cold-start coding-agent trials (fresh sessions given only the target repository and `README.md`, with no coaching) to complete discovery, setup, check, fix and recheck. Recheck both legitimate and forbidden access after each fix, recording commands, retries and elapsed time.
-- [ ] Exercise real external tooling on a clean VM with internet access: pinned scanner binaries (including Betterleaks git history and built-in rules, Trivy DB updates), real proxy binaries (`nginx`, `traefik`, `caddy`), container network partitions, deployment kits and native Edge checks.
-- [ ] Publish sanitized results with pinned repository commits, environment details, failures and limits. Use the results to prioritize the next fixes, clearly labeling evidence as self-run VM/agent validation rather than external user adoption.
-
-### Delivery sequence
-
-Complete the evidence and real-repository validation alongside milestones 0 and 1 before broadening integrations. Keep existing Decoy deployments supported. Defer catalog growth while validating the reliability of a small representative set. The milestone numbers below remain stable for existing links.
-
-| Milestone | Exit test |
-| --- | --- |
-| 0 · Reliable results | Missing or invalid results never count as successful checks |
-| 1 · First minute | Installed CLI completes a useful offline check in under 60 seconds on reference repositories |
-| 1b · Real-repo validation | Publish sanitized results from real public repositories, cold-start agent runs and VM tooling checks |
-| 2 · Adapter contracts | A new built-in check requires no orchestration changes |
-| 3 · Portable CI | GitHub, GitLab and Bitbucket produce equivalent findings and verdicts on the same fixtures |
-| 4 · Runtime operations | Single-host and shared-state deployments pass isolation, concurrency and recovery tests |
-| 5 · Release verification | Every release shows Gate results and, when Decoy is enabled, verified runtime coverage |
-| 6 · Community extensions | An independent adapter passes a published compatibility suite |
 
 ## Agent compatibility across milestones
 
@@ -101,7 +141,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 
 ## 4 · Operate Decoy independently
 
-Decoy is optional. Gate must remain usable without a running service or a hosted account.
+**Frozen.** Pending validation and implementation work is recorded here for reference.
 
 - [ ] For representative staging scenarios, document expected alerts and benign activity. Measure duplicate suppression, missed alerts and false alarms before adding scenarios.
   - Expected alerts, benign activity, local-synthetic measurement protocol and known exposure/rate-limit gaps are documented in [`docs/decoy-staging-scenarios.md`](docs/decoy-staging-scenarios.md). The [local benchmark](scripts/benchmark-decoy-accuracy.mjs) passed five synthetic archived-export cases, with all 15 expected duplicates suppressed and no missed or false alerts. Real staging measurements remain pending.
