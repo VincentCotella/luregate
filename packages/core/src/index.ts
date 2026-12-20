@@ -52,6 +52,12 @@ export interface RunChecksOptions {
   env?: Record<string, string | undefined>;
   fetchFn?: FetchLike;
   scannerCommandRunner?: ScannerCommandRunner;
+  /**
+   * Caller-enforced offline boundary. When true, project configuration cannot
+   * enable network access, api-auth checks, binary probes, external scanner
+   * subprocesses, or reading/forwarding of ambient or injected environment variables.
+   */
+  offline?: boolean;
 }
 
 /**

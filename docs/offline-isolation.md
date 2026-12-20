@@ -4,7 +4,7 @@
 
 Run the existing offline CLI workflows and eight configuration checks inside a Linux network namespace. The [launcher](../scripts/test-offline-isolated.mjs) restricts the environment and monitors a local listener. The [isolated process](../scripts/offline-cli-isolated-inner.mjs) checks the network boundary before running the CLI tests.
 
-**Scope.** These controls apply to this test command. Running `luregate check` directly still requires a trusted runner to restrict network access and protected variables. Only run the build and tests from a trusted checkout. Installation and compilation happen before isolation.
+**Scope.** The namespace controls in this document apply to this test command. In the product itself, `luregate check --offline` and Core `runChecks({ offline: true })` / `runChecksAsync({ offline: true })` enforce an application-level offline boundary that project configuration cannot lift. Running `luregate check` without `--offline` (or running other commands) still requires a trusted runner to restrict network access and protected variables, and `--offline` is not an OS sandbox. Only run the build and tests from a trusted checkout. Installation and compilation happen before isolation.
 
 ## Command
 
@@ -105,16 +105,23 @@ Fresh temporary copies of repository fixtures are created under `TMPDIR` (shared
 
 ### Enforced by the current product
 
+- `luregate check --offline` and Core `runChecks({ offline: true })` / `runChecksAsync({ offline: true })` enforce a caller-controlled offline boundary that project configuration (`luregate.config.json`, literal URLs, `*Env` references, scanner flags, or profile fields) cannot disable or override:
+  - Blocked `api-auth` checks emit `AUTH-00` (`incomplete`, without `needsConfiguration`), blocked required external scanners emit `EXT-<TOOL>-OFFLINE` (`incomplete`), blocked optional external scanners emit `EXT-<TOOL>-OFFLINE` (`skipped`, never counted as passed), unregistered scanners emit `EXT-<TOOL>-ERR` (`incomplete`), and blocked custom native checks requiring `network` or `env` emit `CFG-OFFLINE` (`incomplete`).
+  - No binary probe (`--version`), external scanner subprocess, `fetch()` call, or read/forwarding of ambient `process.env` or injected `env` occurs for blocked checks.
+  - Diagnostics are redacted and omit configured URLs, tokens, `*Env` names, and scanner `extraArgs`.
+  - Local static native checks (`rls`, `secrets`) and `--staged` continue to execute; all-skipped runs still emit `CFG-02` (`incomplete`), and confirmed local failures still win (`fail`, exit `1`).
+  - Covered by non-regression tests in [`packages/core/src/offline.test.ts`](../packages/core/src/offline.test.ts) and [`packages/cli/src/offline.test.ts`](../packages/cli/src/offline.test.ts) (the Linux namespace harness below continues to exercise `luregate check --json` without `--offline`).
 - `schemaVersion: "1.0"` validation rejects root-level `network`/`permissions`/`capabilities`/`secrets` (`CFG_PERMISSION_ELEVATION`), rejects network modules in `network: false` profiles (`CFG_NETWORK_MODULE_IN_OFFLINE_PROFILE`), and rejects inline secrets (`CFG_INLINE_SECRET_FORBIDDEN`).
 - `luregate config validate|explain|migrate` run offline, read-only, and without executing scanners or reading referenced env var values.
 - `luregate check` refuses to execute `schemaVersion: "1.0"` configurations directly (`CFG-01`, exit `2`).
 - `luregate check --staged` (`hooks run`) executes only local staged secret inspection (`offline: true`, `projectCodeExecuted: false`).
 - Missing optional scanners report `skipped`, and missing required scanners or missing `apiAuth` prerequisites report `incomplete` (never `pass`).
 
-### Remaining product gaps (not modified by this harness)
+### Remaining product gaps and boundaries
 
-- `luregate check` (`0.1.0`) has no built-in `--offline` / `--no-network` enforcement flag and no env var allowlist: `apiAuthNativeCheck` and the `nuclei` adapter receive a copy of `process.env`, so an untrusted `0.1.0` config can point `*Env` fields at arbitrary environment variable names or specify literal `baseUrl` / `targetUrl` values when invoked outside an isolated runner.
-- `defaultScannerCommandRunner` spawns configured external scanner binaries via `spawnSync` without filtering `env` or imposing an OS sandbox (`capabilities.network` is metadata, not a sandbox).
+- `luregate check --offline` and Core `offline: true` are **application-level** guards, not an OS sandbox. They do not restrict filesystem reads performed by local static checks, do not isolate `git` invoked by `--staged` (which inherits process environment unless stripped by the caller), and do not protect invocations that omit `--offline` / `offline: true`.
+- Without `--offline` / `offline: true`, `luregate check` retains its existing behavior: `apiAuthNativeCheck` and the `nuclei` adapter receive a copy of `process.env` (unless `env` is overridden), so an untrusted `0.1.0` config can point `*Env` fields at arbitrary environment variable names or specify literal `baseUrl` / `targetUrl` values when invoked outside an isolated runner.
+- Without `--offline` / `offline: true`, `defaultScannerCommandRunner` spawns configured external scanner binaries via `spawnSync` without filtering `env` or imposing an OS sandbox (`capabilities.network` is metadata, not a sandbox).
 - `schemaVersion: "1.0"` validation allows profiles with `network: true` and arbitrary valid `*Env` identifiers; enforcing whether a protected environment or variable may actually be accessed remains the trusted runner's responsibility.
 - `luregate self-test` and `luregate exercise` read `process.env.LUREGATE_DECOY_URL` and `process.env.LUREGATE_TEST_SECRET` directly and issue `fetch()` calls when set.
 

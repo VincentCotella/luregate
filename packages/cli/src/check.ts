@@ -32,6 +32,7 @@ export interface CheckOutputTarget {
 export interface ParsedCheckArgs {
   targetDir: string;
   staged: boolean;
+  offline: boolean;
   stdoutFormat: CheckStdoutFormat;
   configPath?: string;
   outputs: CheckOutputTarget[];
@@ -105,6 +106,7 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
   let targetDir = ".";
   let hasTargetDir = false;
   let staged = false;
+  let offline = false;
   let stdoutFormat: CheckStdoutFormat = "terminal";
   let configPath: string | undefined;
   const outputs: CheckOutputTarget[] = [];
@@ -138,6 +140,10 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
 
       if (flag === "--staged" && inlineValue === undefined) {
         staged = true;
+        continue;
+      }
+      if (flag === "--offline" && inlineValue === undefined) {
+        offline = true;
         continue;
       }
       if (flag === "--json" && inlineValue === undefined) {
@@ -188,6 +194,7 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
     value: {
       targetDir,
       staged,
+      offline,
       stdoutFormat,
       configPath,
       outputs,
@@ -266,9 +273,12 @@ export async function runCheckCommand(
 
   let report: CheckReport;
   try {
+    const checkOptions: RunChecksOptions = parsed.value.offline
+      ? { targetDir, configPath, offline: true }
+      : { targetDir, configPath };
     report = parsed.value.staged
       ? executeStaged({ targetDir, configPath })
-      : await executeChecks({ targetDir, configPath });
+      : await executeChecks(checkOptions);
   } catch (err) {
     const safeMessage = redactCliText(err instanceof Error ? err.message : String(err));
     if (parsed.value.stdoutFormat === "json") {

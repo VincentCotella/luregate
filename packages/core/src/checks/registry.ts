@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { loadConfig } from "../config.js";
-import { buildReport } from "../report.js";
-import type { CheckReport, Finding, LuregateConfig } from "../types.js";
+import { redactSecretText } from "../config-redact.js";
+import { buildReport, DEFAULT_COVERAGE_LIMITS } from "../report.js";
+import type { CheckReport, ExternalScannerConfig, Finding, LuregateConfig } from "../types.js";
 import { runApiAuthChecks, type FetchLike } from "./api-auth.js";
 import { runRlsChecks } from "./rls.js";
 import {
@@ -13,6 +14,9 @@ import {
 import { runSecretChecks } from "./secrets.js";
 
 const NATIVE_CHECK_ID_RE = /^[a-z][a-z0-9-]*$/;
+const EXTERNAL_SCANNER_ID_RE = /^[a-z][a-z0-9-]*$/;
+const OFFLINE_COVERAGE_LIMIT =
+  "Caller-enforced offline mode was active: network access, api-auth checks, external scanner binary probes, external scanner subprocesses, and protected environment variable reads were disabled.";
 
 export type NativeCheckMode = "sync" | "async";
 
@@ -77,6 +81,12 @@ export interface CheckExecutionOptions {
   env?: Record<string, string | undefined>;
   fetchFn?: FetchLike;
   scannerCommandRunner?: ScannerCommandRunner;
+  /**
+   * Caller-enforced offline boundary. When true, project configuration cannot
+   * enable network access, api-auth checks, binary probes, external scanner
+   * subprocesses, or reading/forwarding of ambient or injected environment variables.
+   */
+  offline?: boolean;
 }
 
 interface ScopedContextBag {
@@ -297,6 +307,11 @@ function buildScopedContext(
   if (capabilities.filesystem === "read") {
     context.targetDir = targetDir;
   }
+  if (options?.offline === true && (capabilities.network || capabilities.env)) {
+    throw new Error(
+      "Cannot expose network or environment capabilities while offline mode is enforced.",
+    );
+  }
   if (capabilities.network) {
     context.fetchFn = options?.fetchFn ?? globalThis.fetch;
   }
@@ -304,6 +319,112 @@ function buildScopedContext(
     context.env = Object.freeze({ ...(options?.env ?? process.env) });
   }
   return Object.freeze(context);
+}
+
+function isBlockedInOfflineMode(entry: AnyNativeCheckDefinition): boolean {
+  return entry.capabilities.network || entry.capabilities.env;
+}
+
+function getSafeUnregisteredScannerTool(rawTool: unknown): string {
+  // A redacted credential can also match the slug grammar. Never derive IDs from raw input.
+  return typeof rawTool === "string" &&
+    EXTERNAL_SCANNER_ID_RE.test(rawTool) &&
+    redactSecretText(rawTool) === rawTool
+    ? rawTool
+    : "unknown";
+}
+
+function buildOfflineBlockedNativeFinding(entry: AnyNativeCheckDefinition): Finding {
+  if (entry.id === "api-auth") {
+    return {
+      ruleId: "AUTH-00",
+      category: "api-auth",
+      status: "incomplete",
+      severity: "high",
+      sourceTool: "luregate-api-auth",
+      title: "HTTP status checks blocked in offline mode",
+      summary:
+        "Configured apiAuth probes were not executed because the caller enforced offline mode; no URLs, tokens, or environment variables were read or sent.",
+      evidence:
+        "Blocked by caller-enforced offline mode (no network request or environment read performed).",
+      assistantPrompt:
+        "Run luregate check without --offline from a trusted runner with staging credentials to execute apiAuth probes, or remove apiAuth if this check must remain strictly offline.",
+    };
+  }
+
+  const disallowed = [
+    ...(entry.capabilities.network ? ["network"] : []),
+    ...(entry.capabilities.env ? ["env"] : []),
+  ].join(", ");
+
+  return {
+    ruleId: "CFG-OFFLINE",
+    category: "config",
+    status: "incomplete",
+    severity: "high",
+    sourceTool: entry.id,
+    title: `Check "${entry.id}" blocked in offline mode`,
+    summary: `Native check "${entry.id}" requires disallowed capabilities (${disallowed}) and was blocked by caller-enforced offline mode.`,
+    evidence:
+      "Blocked by caller-enforced offline mode (no network request or environment read performed).",
+    assistantPrompt: `Run without offline mode from a trusted runner to execute "${entry.id}".`,
+  };
+}
+
+function buildOfflineBlockedScannerFinding(
+  sc: ExternalScannerConfig,
+  scannerRegistry: ExternalScannerRegistry,
+): Finding {
+  const adapter = scannerRegistry.get(sc.tool);
+  if (!adapter) {
+    const safeTool = getSafeUnregisteredScannerTool(sc.tool);
+    return {
+      ruleId: `EXT-${safeTool.toUpperCase()}-ERR`,
+      category: "scanner",
+      status: "incomplete",
+      severity: "high",
+      sourceTool: safeTool,
+      title: `Scanner "${safeTool}" adapter is not registered`,
+      summary: `No external scanner adapter is registered for "${safeTool}".`,
+      evidence: "An unregistered scanner never counts as passing or skipped.",
+    };
+  }
+
+  const toolId = adapter.id;
+  const upperTool = toolId.toUpperCase();
+  const required = sc.required !== false;
+
+  if (required) {
+    return {
+      ruleId: `EXT-${upperTool}-OFFLINE`,
+      category: "scanner",
+      status: "incomplete",
+      severity: "high",
+      sourceTool: toolId,
+      title: `Required scanner "${toolId}" blocked in offline mode`,
+      summary: `Scanner "${toolId}" was not probed or executed because the caller enforced offline mode.`,
+      evidence:
+        "Blocked by caller-enforced offline mode (no binary probe, subprocess, or environment read performed).",
+      assistantPrompt: `Run luregate check without --offline from a trusted runner if "${toolId}" is required, or mark it optional ("required": false) only if skipping it in offline runs is acceptable.`,
+    };
+  }
+
+  return {
+    ruleId: `EXT-${upperTool}-OFFLINE`,
+    category: "scanner",
+    status: "skipped",
+    severity: "info",
+    sourceTool: toolId,
+    title: `Optional scanner "${toolId}" skipped in offline mode`,
+    summary: `Optional scanner "${toolId}" was not probed or executed because the caller enforced offline mode (skipped, not counted as passed).`,
+    evidence:
+      "Blocked by caller-enforced offline mode (no binary probe, subprocess, or environment read performed).",
+    assistantPrompt: `Keep offline mode enabled to skip optional scanner "${toolId}", or run without --offline from a trusted runner to execute it.`,
+  };
+}
+
+function buildCoverageLimits(offline: boolean): string[] | undefined {
+  return offline ? [...DEFAULT_COVERAGE_LIMITS, OFFLINE_COVERAGE_LIMIT] : undefined;
 }
 
 function isThenable(value: unknown): boolean {
@@ -393,18 +514,23 @@ function runExternalPhase(
   options: CheckExecutionOptions,
   scannerRegistry: ExternalScannerRegistry,
 ): Finding[] {
-  if (config.scanners && config.scanners.length > 0) {
-    return executeExternalScanners(
-      targetDir,
-      config.scanners,
-      {
-        runCommand: options.scannerCommandRunner,
-        env: options.env,
-      },
-      scannerRegistry,
+  if (!config.scanners || config.scanners.length === 0) {
+    return [];
+  }
+  if (options.offline === true) {
+    return config.scanners.map((sc) =>
+      buildOfflineBlockedScannerFinding(sc, scannerRegistry),
     );
   }
-  return [];
+  return executeExternalScanners(
+    targetDir,
+    config.scanners,
+    {
+      runCommand: options.scannerCommandRunner,
+      env: options.env,
+    },
+    scannerRegistry,
+  );
 }
 
 function ensureExecutedChecks(
@@ -492,6 +618,7 @@ export function executeChecks(
   scannerRegistry: ExternalScannerRegistry = BUILTIN_EXTERNAL_SCANNER_REGISTRY,
 ): CheckReport {
   assertDisjointRegistries(registry, scannerRegistry);
+  const offline = options.offline === true;
   const targetDir = resolve(options.targetDir);
   const loaded = loadConfig(targetDir, options.configPath);
 
@@ -505,15 +632,28 @@ export function executeChecks(
     loaded.config,
   );
   const externalFindings = runExternalPhase(targetDir, loaded.config, options, scannerRegistry);
-  const findings = ensureExecutedChecks([...syncFindings, ...externalFindings], {
-    unrunAsyncCheckIds: selectedAsync.map((item) => item.entry.id),
-  });
+  const blockedAsyncFindings: Finding[] = [];
+  const unrunAsyncCheckIds: string[] = [];
+
+  for (const { entry } of selectedAsync) {
+    if (offline && isBlockedInOfflineMode(entry)) {
+      blockedAsyncFindings.push(buildOfflineBlockedNativeFinding(entry));
+    } else {
+      unrunAsyncCheckIds.push(entry.id);
+    }
+  }
+
+  const findings = ensureExecutedChecks(
+    [...syncFindings, ...externalFindings, ...blockedAsyncFindings],
+    { unrunAsyncCheckIds },
+  );
 
   return buildReport({
     targetDir,
     projectName: loaded.config.projectName,
     config: loaded.config,
     findings,
+    coverageLimits: buildCoverageLimits(offline),
   });
 }
 
@@ -523,6 +663,7 @@ export async function executeChecksAsync(
   scannerRegistry: ExternalScannerRegistry = BUILTIN_EXTERNAL_SCANNER_REGISTRY,
 ): Promise<CheckReport> {
   assertDisjointRegistries(registry, scannerRegistry);
+  const offline = options.offline === true;
   const targetDir = resolve(options.targetDir);
   const loaded = loadConfig(targetDir, options.configPath);
 
@@ -539,6 +680,10 @@ export async function executeChecksAsync(
   const asyncFindings: Finding[] = [];
 
   for (const { entry, selection } of selectedAsync) {
+    if (offline && isBlockedInOfflineMode(entry)) {
+      asyncFindings.push(buildOfflineBlockedNativeFinding(entry));
+      continue;
+    }
     const context = buildScopedContext(entry.capabilities, targetDir, options);
     const result = await entry.run(selection, context);
     if (!Array.isArray(result)) {
@@ -557,5 +702,6 @@ export async function executeChecksAsync(
     projectName: loaded.config.projectName,
     config: loaded.config,
     findings,
+    coverageLimits: buildCoverageLimits(offline),
   });
 }

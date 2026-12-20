@@ -9,7 +9,7 @@ This guide covers the ten local steps tested on five reference projects. Every w
 - **Closed stdin / no TTY**: Every local command exits cleanly with stdin closed (`< /dev/null`) and `NO_COLOR=1`. None prompts interactively.
 - **Versioned, redacted JSON (`contractVersion: "1.0"`)**: Every `--json` output of `init`, `hooks`, `config validate|explain|migrate`, and `check` (including `--staged`, `hooks run`, `--json-out`, and CLI error responses) preserves its root object and adds `contractVersion`, `command`, `outcome`, `exitCode`, and compact redacted `diagnostics[]`. See [Agent JSON Contract](agent-json.md) for the full specification.
 - **No truncated JSON**: Piped `stdout` and `stderr` buffers are flushed before exit so large JSON reports are never truncated.
-- **Offline setup** — The tests isolate `PATH` so external scanners are unavailable and use configurations without HTTP probes. For offline use, disable network checks and exclude external scanners from the environment. Installed tools may perform network requests or write to their own caches.
+- **Offline setup** — Pass `--offline` to `luregate check` (or `offline: true` to Core `runChecks` / `runChecksAsync`) to block `api-auth`, network/env-capable native checks, external scanner binary probes, external scanner subprocesses, and reads/forwarding of protected environment variables regardless of project config. This is an application-level guard, not an OS sandbox; without `--offline`, isolate `PATH` and network access externally because installed tools may perform network requests or write to their own caches.
 - **Writes** — Preview `init`, `hooks install` and `hooks uninstall` before passing `--apply`. The configuration commands only inspect files. Report export options such as `--json-out` write files directly (and stay byte-for-byte consistent with `--json` stdout).
 - **Preserve user edits**: Existing `luregate.config.json`, `.github/workflows/luregate.yml`, `.cursor/rules/luregate.mdc`, and `supabase/tests/rls_*.sql` are never overwritten. `AGENTS.md`, `CLAUDE.md`, and supported Git hooks receive one delimited block (`<!-- luregate:start -->`…`<!-- luregate:end -->` or `# luregate:hook:start`…`# luregate:hook:end`) without altering surrounding text.
 - **No assumed ownership**: Luregate never infers private tables or owner columns; pass `--table <name> --owner <column>` only after explicit confirmation.
@@ -60,8 +60,8 @@ luregate doctor
 ### 4. Run offline checks, fix findings, and recheck
 
 ```bash
-# Full offline working-tree check
-luregate check --json
+# Full offline working-tree check (caller-enforced boundary)
+luregate check --offline --json
 
 # Fast offline check of staged Git index content
 luregate check --staged --json
@@ -154,5 +154,6 @@ Additional E2E checks verify five-state discrimination (`ok`, `ok-with-skips`, `
 - `luregate config schema` outputs raw Draft 2020-12 JSON Schema and does not accept `--json`.
 - `luregate hooks uninstall --all` reverts managed hooks and assistant guidance (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/luregate.mdc`); removing `luregate.config.json`, `.github/workflows/luregate.yml`, and `supabase/tests/rls_*.sql` remains an explicit git-verified step per `UNINSTALL.md` so customized files are never deleted automatically.
 - `luregate check` executes `schemaVersion: "0.1.0"` configurations directly and returns `incomplete` (`CFG-01`, exit `2`) on `"1.0"` configurations; `luregate check --staged` and `luregate config` support both `"0.1.0"` and `"1.0"`.
+- `luregate check --offline` (and Core `offline: true`) is an application-level boundary inside `check` and Core only — it is not an OS sandbox, does not apply when omitted, and does not restrict `git` in `--staged` or network commands (`self-test`, `exercise`). See [Offline CLI Isolation Check](offline-isolation.md).
 - Network/decoy commands (`self-test`, `exercise`, `catalog`, `canary`, `demo`) are outside the Milestone 2 local agent JSON contract.
 - Release gating with elapsed-time and output-size budgets belongs to Milestone 5.
