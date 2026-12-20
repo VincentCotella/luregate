@@ -91,6 +91,16 @@ Minimal input shape (`schemaVersion: "1.0.0"`):
       "followUp": {
         "status": "replied",
         "outcomes": ["ran-again", "active-in-ci"]
+      },
+      "maintainerReview": {
+        "status": "reviewed",
+        "findings": [
+          {
+            "pass": "first",
+            "classification": "new-confirmed",
+            "wouldBlock": "yes"
+          }
+        ]
       }
     }
   ]
@@ -105,8 +115,9 @@ Key validation rules:
 - `outcome` and `abandonmentStage`: `"completed"` requires `abandonmentStage: null` and a non-null `firstInterpretation`; `"abandoned"` requires `abandonmentStage` in `"setup"`, `"execution"`, `"interpretation"` or `"other"`, and `correctInterpretationReached: false`. `firstInterpretation` may be `null` when abandoned before interpretation.
 - `elapsedSeconds`: non-negative integer seconds to the first fully correct interpretation or abandonment.
 - `followUp`: `consent.followUp: false` requires `status: "declined"` (use this if follow-up contact was declined at any point); `consent.followUp: true` allows `"replied"`, `"no-response"` or `"pending"`. `outcomes` allows unique overlapping values from `"ran-again"`, `"active-in-ci"`, `"left-unused"` and `"removed"` only when `status` is `"replied"`, and must be `[]` otherwise.
+- `maintainerReview` (optional): omit it on legacy inputs or provide `{ status, findings }`. `status` is `"not-reviewed"`, `"no-findings"`, `"incomplete"` or `"reviewed"`. `"not-reviewed"` and `"no-findings"` require `findings: []`; `"reviewed"` requires at least one finding; `"incomplete"` allows zero or more partial findings. Each finding accepts only `{ pass, classification, wouldBlock }` with `pass` in `"first"` or `"second"`, `classification` in `"new-confirmed"`, `"known-confirmed"`, `"false-alarm"`, `"accepted-risk"` or `"unresolved"`, and `wouldBlock` in `"yes"`, `"no"` or `"unsure"`. Duplicate finding tuples are preserved so every failing finding is counted. No rule names, evidence text, reasons or identifiers are accepted.
 
-The JSON output reports the `first-five` and `additional` cohorts separately, including dropouts and abandonment stages, elapsed-time min/median/max, observer help, per-question first-interpretation errors, 7-day follow-up statuses (distinguishing `noResponse` from `declined` and `pending`), overlapping follow-up outcomes and the 4/5 target (`met`, `not-met` or `unverified` whenever fewer than five first-five sessions are included). Maintainer finding classifications, matched fix-comparison trials, free-text reasons and final small-subgroup review remain on the private session sheet.
+The JSON output reports the `first-five` and `additional` cohorts separately, including dropouts and abandonment stages, elapsed-time min/median/max, observer help, per-question first-interpretation errors, 7-day follow-up statuses (distinguishing `noResponse` from `declined` and `pending`), overlapping follow-up outcomes, optional maintainer review summaries and the 4/5 target (`met`, `not-met` or `unverified` whenever fewer than five first-five sessions are included). Maintainer review counts keep the session denominator (`notReviewed`, including omitted `maintainerReview`, separate from `noFindings`, `incomplete` and `reviewed`, plus `withFindings`) distinct from the finding denominator (`total`, split into `fromReviewedSessions` and `fromIncompleteSessions`, `byPass`, `classifications` and `wouldBlock`). Rule identifiers, evidence types, matched fix-comparison trials, free-text reasons and final small-subgroup review remain on the private session sheet.
 
 Verify the aggregator offline against synthetic test cases only:
 

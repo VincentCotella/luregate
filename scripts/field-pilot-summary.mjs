@@ -19,6 +19,16 @@ const VALID_OUTCOMES = new Set(["completed", "abandoned"]);
 const VALID_ABANDONMENT_STAGES = new Set(["setup", "execution", "interpretation", "other"]);
 const VALID_FOLLOW_UP_STATUSES = new Set(["replied", "no-response", "declined", "pending"]);
 const VALID_FOLLOW_UP_OUTCOMES = new Set(["ran-again", "active-in-ci", "left-unused", "removed"]);
+const VALID_REVIEW_STATUSES = new Set(["not-reviewed", "no-findings", "incomplete", "reviewed"]);
+const VALID_REVIEW_PASSES = new Set(["first", "second"]);
+const VALID_FINDING_CLASSIFICATIONS = new Set([
+  "new-confirmed",
+  "known-confirmed",
+  "false-alarm",
+  "accepted-risk",
+  "unresolved",
+]);
+const VALID_WOULD_BLOCK = new Set(["yes", "no", "unsure"]);
 
 const ROOT_KEYS = new Set(["schemaVersion", "sessions"]);
 const SESSION_KEYS = new Set([
@@ -33,6 +43,7 @@ const SESSION_KEYS = new Set([
   "correctInterpretationReached",
   "followUp",
 ]);
+const OPTIONAL_SESSION_KEYS = new Set(["maintainerReview"]);
 const CONSENT_KEYS = new Set([
   "firstTimeUser",
   "participation",
@@ -47,6 +58,8 @@ const INTERPRETATION_KEYS = new Set([
   "nextActionCorrect",
 ]);
 const FOLLOW_UP_KEYS = new Set(["status", "outcomes"]);
+const MAINTAINER_REVIEW_KEYS = new Set(["status", "findings"]);
+const FINDING_KEYS = new Set(["pass", "classification", "wouldBlock"]);
 
 export const USAGE = `Usage: node scripts/field-pilot-summary.mjs --input <path> [--internal]
 
@@ -63,15 +76,15 @@ function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
-function checkExactKeys(obj, allowedKeys, path, errors) {
+function checkExactKeys(obj, requiredKeys, path, errors, optionalKeys = null) {
   let ok = true;
   for (const key of Object.keys(obj)) {
-    if (!allowedKeys.has(key)) {
+    if (!requiredKeys.has(key) && !optionalKeys?.has(key)) {
       errors.push(`${path}: unexpected field.`);
       ok = false;
     }
   }
-  for (const key of allowedKeys) {
+  for (const key of requiredKeys) {
     if (!Object.hasOwn(obj, key)) {
       errors.push(`${path}.${key}: required field is missing.`);
       ok = false;
@@ -96,6 +109,64 @@ function checkEnum(value, allowed, path, errors) {
   return true;
 }
 
+function validateMaintainerReview(review, path, errors) {
+  if (!isPlainObject(review)) {
+    errors.push(`${path}: must be a plain JSON object.`);
+    return;
+  }
+
+  checkExactKeys(review, MAINTAINER_REVIEW_KEYS, path, errors);
+
+  const validStatus =
+    Object.hasOwn(review, "status") &&
+    checkEnum(review.status, VALID_REVIEW_STATUSES, `${path}.status`, errors);
+
+  if (!Object.hasOwn(review, "findings")) {
+    return;
+  }
+
+  if (!Array.isArray(review.findings)) {
+    errors.push(`${path}.findings: must be an array.`);
+    return;
+  }
+
+  for (let j = 0; j < review.findings.length; j++) {
+    const finding = review.findings[j];
+    const findingPath = `${path}.findings[${j}]`;
+    if (!isPlainObject(finding)) {
+      errors.push(`${findingPath}: must be a plain JSON object.`);
+      continue;
+    }
+    checkExactKeys(finding, FINDING_KEYS, findingPath, errors);
+    if (Object.hasOwn(finding, "pass")) {
+      checkEnum(finding.pass, VALID_REVIEW_PASSES, `${findingPath}.pass`, errors);
+    }
+    if (Object.hasOwn(finding, "classification")) {
+      checkEnum(
+        finding.classification,
+        VALID_FINDING_CLASSIFICATIONS,
+        `${findingPath}.classification`,
+        errors,
+      );
+    }
+    if (Object.hasOwn(finding, "wouldBlock")) {
+      checkEnum(finding.wouldBlock, VALID_WOULD_BLOCK, `${findingPath}.wouldBlock`, errors);
+    }
+  }
+
+  if (validStatus) {
+    if (
+      (review.status === "not-reviewed" || review.status === "no-findings") &&
+      review.findings.length > 0
+    ) {
+      errors.push(`${path}.findings: must be empty when status is "${review.status}".`);
+    }
+    if (review.status === "reviewed" && review.findings.length === 0) {
+      errors.push(`${path}.findings: must contain at least one item when status is "reviewed".`);
+    }
+  }
+}
+
 function validateSession(session, index, mode, errors) {
   const path = `sessions[${index}]`;
   if (!isPlainObject(session)) {
@@ -103,7 +174,7 @@ function validateSession(session, index, mode, errors) {
     return;
   }
 
-  checkExactKeys(session, SESSION_KEYS, path, errors);
+  checkExactKeys(session, SESSION_KEYS, path, errors, OPTIONAL_SESSION_KEYS);
 
   if (Object.hasOwn(session, "cohort")) {
     checkEnum(session.cohort, VALID_COHORTS, `${path}.cohort`, errors);
@@ -251,6 +322,10 @@ function validateSession(session, index, mode, errors) {
       }
     }
   }
+
+  if (Object.hasOwn(session, "maintainerReview")) {
+    validateMaintainerReview(session.maintainerReview, `${path}.maintainerReview`, errors);
+  }
 }
 
 export function validateFieldPilotInput(input, options = {}) {
@@ -349,6 +424,35 @@ function summarizeCohort(sessions) {
     leftUnused: 0,
     removed: 0,
   };
+  const reviewSessions = {
+    total: sessions.length,
+    notReviewed: 0,
+    noFindings: 0,
+    incomplete: 0,
+    reviewed: 0,
+    withFindings: 0,
+  };
+  const reviewFindings = {
+    total: 0,
+    fromReviewedSessions: 0,
+    fromIncompleteSessions: 0,
+    byPass: {
+      first: 0,
+      second: 0,
+    },
+    classifications: {
+      newConfirmed: 0,
+      knownConfirmed: 0,
+      falseAlarm: 0,
+      acceptedRisk: 0,
+      unresolved: 0,
+    },
+    wouldBlock: {
+      yes: 0,
+      no: 0,
+      unsure: 0,
+    },
+  };
 
   let completed = 0;
   let abandoned = 0;
@@ -413,6 +517,45 @@ function summarizeCohort(sessions) {
       else if (item === "left-unused") followUpOutcomes.leftUnused++;
       else if (item === "removed") followUpOutcomes.removed++;
     }
+
+    const review = session.maintainerReview;
+    if (!review || review.status === "not-reviewed") {
+      reviewSessions.notReviewed++;
+    } else if (review.status === "no-findings") {
+      reviewSessions.noFindings++;
+    } else if (review.status === "incomplete") {
+      reviewSessions.incomplete++;
+    } else {
+      reviewSessions.reviewed++;
+    }
+
+    if (review && review.findings.length > 0) {
+      reviewSessions.withFindings++;
+      for (const finding of review.findings) {
+        reviewFindings.total++;
+        if (review.status === "reviewed") reviewFindings.fromReviewedSessions++;
+        else reviewFindings.fromIncompleteSessions++;
+
+        if (finding.pass === "first") reviewFindings.byPass.first++;
+        else reviewFindings.byPass.second++;
+
+        if (finding.classification === "new-confirmed") {
+          reviewFindings.classifications.newConfirmed++;
+        } else if (finding.classification === "known-confirmed") {
+          reviewFindings.classifications.knownConfirmed++;
+        } else if (finding.classification === "false-alarm") {
+          reviewFindings.classifications.falseAlarm++;
+        } else if (finding.classification === "accepted-risk") {
+          reviewFindings.classifications.acceptedRisk++;
+        } else {
+          reviewFindings.classifications.unresolved++;
+        }
+
+        if (finding.wouldBlock === "yes") reviewFindings.wouldBlock.yes++;
+        else if (finding.wouldBlock === "no") reviewFindings.wouldBlock.no++;
+        else reviewFindings.wouldBlock.unsure++;
+      }
+    }
   }
 
   return {
@@ -441,6 +584,10 @@ function summarizeCohort(sessions) {
       declined,
       pending,
       outcomes: followUpOutcomes,
+    },
+    maintainerReview: {
+      sessions: reviewSessions,
+      findings: reviewFindings,
     },
   };
 }

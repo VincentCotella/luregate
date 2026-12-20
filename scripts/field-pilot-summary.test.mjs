@@ -133,6 +133,30 @@ test("summarizes a synthetic first-five cohort that meets 4/5 with dropout, foll
       pending: 1,
       outcomes: { ranAgain: 2, activeInCi: 1, leftUnused: 0, removed: 1 },
     },
+    maintainerReview: {
+      sessions: {
+        total: 5,
+        notReviewed: 5,
+        noFindings: 0,
+        incomplete: 0,
+        reviewed: 0,
+        withFindings: 0,
+      },
+      findings: {
+        total: 0,
+        fromReviewedSessions: 0,
+        fromIncompleteSessions: 0,
+        byPass: { first: 0, second: 0 },
+        classifications: {
+          newConfirmed: 0,
+          knownConfirmed: 0,
+          falseAlarm: 0,
+          acceptedRisk: 0,
+          unresolved: 0,
+        },
+        wouldBlock: { yes: 0, no: 0, unsure: 0 },
+      },
+    },
   });
 
   assert.equal(summary.cohorts.additional.total, 1);
@@ -284,4 +308,173 @@ test("CLI outputs JSON on valid synthetic file and fails cleanly on invalid inpu
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("aggregates optional maintainer reviews with distinct session states, finding classifications and denominators", () => {
+  const payload = makePayload([
+    makeSession(), // omitted maintainerReview -> notReviewed
+    makeSession({
+      maintainerReview: { status: "not-reviewed", findings: [] },
+    }),
+    makeSession({
+      maintainerReview: { status: "no-findings", findings: [] },
+    }),
+    makeSession({
+      maintainerReview: {
+        status: "incomplete",
+        findings: [
+          { pass: "first", classification: "unresolved", wouldBlock: "unsure" },
+        ],
+      },
+    }),
+    makeSession({
+      maintainerReview: {
+        status: "reviewed",
+        findings: [
+          { pass: "first", classification: "new-confirmed", wouldBlock: "yes" },
+          { pass: "first", classification: "new-confirmed", wouldBlock: "yes" },
+          { pass: "first", classification: "known-confirmed", wouldBlock: "no" },
+          { pass: "second", classification: "false-alarm", wouldBlock: "no" },
+          { pass: "second", classification: "accepted-risk", wouldBlock: "unsure" },
+        ],
+      },
+    }),
+    makeSession({
+      cohort: "additional",
+      maintainerReview: { status: "incomplete", findings: [] },
+    }),
+  ]);
+
+  const summary = summarizeFieldPilot(payload);
+  assert.deepEqual(summary.cohorts.firstFive.maintainerReview, {
+    sessions: {
+      total: 5,
+      notReviewed: 2,
+      noFindings: 1,
+      incomplete: 1,
+      reviewed: 1,
+      withFindings: 2,
+    },
+    findings: {
+      total: 6,
+      fromReviewedSessions: 5,
+      fromIncompleteSessions: 1,
+      byPass: { first: 4, second: 2 },
+      classifications: {
+        newConfirmed: 2,
+        knownConfirmed: 1,
+        falseAlarm: 1,
+        acceptedRisk: 1,
+        unresolved: 1,
+      },
+      wouldBlock: { yes: 2, no: 2, unsure: 2 },
+    },
+  });
+
+  const ff = summary.cohorts.firstFive.maintainerReview;
+  assert.equal(
+    ff.sessions.notReviewed + ff.sessions.noFindings + ff.sessions.incomplete + ff.sessions.reviewed,
+    ff.sessions.total,
+  );
+  assert.equal(
+    ff.findings.fromReviewedSessions + ff.findings.fromIncompleteSessions,
+    ff.findings.total,
+  );
+  assert.equal(ff.findings.byPass.first + ff.findings.byPass.second, ff.findings.total);
+  assert.equal(
+    Object.values(ff.findings.classifications).reduce((a, b) => a + b, 0),
+    ff.findings.total,
+  );
+  assert.equal(
+    Object.values(ff.findings.wouldBlock).reduce((a, b) => a + b, 0),
+    ff.findings.total,
+  );
+
+  assert.deepEqual(summary.cohorts.additional.maintainerReview.sessions, {
+    total: 1,
+    notReviewed: 0,
+    noFindings: 0,
+    incomplete: 1,
+    reviewed: 0,
+    withFindings: 0,
+  });
+  assert.equal(summary.cohorts.additional.maintainerReview.findings.total, 0);
+});
+
+test("rejects invalid maintainer review fields, contradictions and free text without echoing secrets", () => {
+  const sentinel = "synthetic-rule-id-or-secret-note";
+  const withExtraReviewField = makeSession({
+    maintainerReview: { status: "no-findings", findings: [], reason: sentinel },
+  });
+  const withExtraFindingField = makeSession({
+    maintainerReview: {
+      status: "reviewed",
+      findings: [
+        {
+          pass: "first",
+          classification: "new-confirmed",
+          wouldBlock: "yes",
+          rule: sentinel,
+        },
+      ],
+    },
+  });
+  const withProtoFinding = makeSession({
+    maintainerReview: {
+      status: "reviewed",
+      findings: [
+        JSON.parse(
+          `{"pass":"first","classification":"false-alarm","wouldBlock":"no","__proto__":{"polluted":true}}`,
+        ),
+      ],
+    },
+  });
+  const withBadStatusValue = makeSession({
+    maintainerReview: { status: sentinel, findings: [] },
+  });
+
+  const leakCases = [
+    withExtraReviewField,
+    withExtraFindingField,
+    withProtoFinding,
+    withBadStatusValue,
+  ];
+  for (const session of leakCases) {
+    const result = validateFieldPilotInput(makePayload([session]));
+    assert.equal(result.ok, false);
+    assert.ok(!result.errors.join("\n").includes(sentinel));
+  }
+
+  const badCases = [
+    makeSession({ maintainerReview: null }),
+    makeSession({ maintainerReview: [] }),
+    makeSession({ maintainerReview: { status: "no-findings" } }),
+    makeSession({ maintainerReview: { findings: [] } }),
+    makeSession({ maintainerReview: { status: "no-findings", findings: "none" } }),
+    makeSession({ maintainerReview: { status: "not-reviewed", findings: [{ pass: "first", classification: "unresolved", wouldBlock: "unsure" }] } }),
+    makeSession({ maintainerReview: { status: "no-findings", findings: [{ pass: "first", classification: "false-alarm", wouldBlock: "no" }] } }),
+    makeSession({ maintainerReview: { status: "reviewed", findings: [] } }),
+    makeSession({ maintainerReview: { status: "reviewed", findings: [null] } }),
+    makeSession({ maintainerReview: { status: "reviewed", findings: [{ pass: "third", classification: "new-confirmed", wouldBlock: "yes" }] } }),
+    makeSession({ maintainerReview: { status: "reviewed", findings: [{ pass: "first", classification: "critical", wouldBlock: "yes" }] } }),
+    makeSession({ maintainerReview: { status: "reviewed", findings: [{ pass: "first", classification: "new-confirmed", wouldBlock: true }] } }),
+    makeSession({ maintainerReview: { status: "reviewed", findings: [{ pass: "first", classification: "new-confirmed" }] } }),
+  ];
+
+  for (const session of badCases) {
+    const result = validateFieldPilotInput(makePayload([session]));
+    assert.equal(result.ok, false, `Expected invalid maintainerReview: ${JSON.stringify(session.maintainerReview)}`);
+  }
+
+  const privateReviewed = makeSession({
+    consent: { publication: false },
+    maintainerReview: {
+      status: "reviewed",
+      findings: [{ pass: "first", classification: "new-confirmed", wouldBlock: "yes" }],
+    },
+  });
+  assert.equal(validateFieldPilotInput(makePayload([privateReviewed])).ok, false);
+  const internal = summarizeFieldPilot(makePayload([privateReviewed]), { mode: "internal" });
+  assert.equal(internal.publishable, false);
+  assert.equal(internal.cohorts.firstFive.maintainerReview.findings.classifications.newConfirmed, 1);
 });
