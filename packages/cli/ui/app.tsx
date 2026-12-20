@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, CircleDashed, CircleX,
+  ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, CircleCheck, CircleDashed, CircleX,
   Clock3, Copy, Database, Download, FileCode2, FileKey2, FolderGit2, GitCompareArrows, Globe,
   Info, LayoutDashboard, LoaderCircle, Play, ScanLine, Search, Settings2,
-  ShieldAlert, ShieldCheck, ShieldX, TriangleAlert, X, type LucideIcon,
+  ShieldAlert, ShieldCheck, ShieldX, Terminal, TriangleAlert, X, type LucideIcon,
 } from "lucide-react";
 import type { CheckCoverage, CheckEvidenceKind, CheckReport, Finding, FindingCategory, FindingStatus } from "@luregate/core";
 import {
   compareReports, isSameProject, recordValidReport,
   type ComparisonHistory, type CoverageComparisonEntry, type FailureComparisonItem, type ReportComparison,
 } from "../src/ui-comparison.js";
+import { buildFindingInsight } from "../src/ui-insights.js";
 import { GateArt } from "./gate-art.js";
 import "./app.css";
 
@@ -265,13 +266,44 @@ function Coverage({ report, overview }: { report: CheckReport; overview: boolean
   </>;
 }
 
-function Details({ finding: f, close, previousRun }: { finding: Finding; close: () => void; previousRun?: boolean }) {
+function Details({
+  finding: f,
+  close,
+  previousRun,
+  nav,
+}: {
+  finding: Finding;
+  close: () => void;
+  previousRun?: boolean;
+  nav?: { index: number; total: number; onPrev: () => void; onNext: () => void };
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => {
+    if (!nav || nav.total <= 1) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+      if (event.key === "ArrowLeft" && nav!.index > 0) {
+        event.preventDefault();
+        nav!.onPrev();
+      } else if (event.key === "ArrowRight" && nav!.index < nav!.total - 1) {
+        event.preventDefault();
+        nav!.onNext();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [nav]);
+
   const locationText = source(f);
+  const insight = buildFindingInsight(f);
+  const hasStructuredEvidence = insight.facts.length > 0 || Boolean(insight.diff);
+
   return <dialog ref={dialog} onClose={close} aria-labelledby="finding-title"
     onClick={event => { if (event.target === dialog.current) dialog.current.close(); }}>
-    <article>
+    <article className={f.status}>
       <header>
         <div className="detail-meta">
           <Badge finding={f} />
@@ -279,23 +311,75 @@ function Details({ finding: f, close, previousRun }: { finding: Finding; close: 
           <span className="meta-cat">{categoryLabels[f.category]}</span>
           {previousRun && <span className="badge neutral">Previous run</span>}
         </div>
-        <button type="button" className="icon ghost" aria-label="Close details" onClick={() => dialog.current?.close()}>
-          <X />
-        </button>
+        <div className="detail-actions">
+          {nav && nav.total > 1 && <div className="detail-nav" role="group" aria-label="Browse findings">
+            <button type="button" className="icon ghost" aria-label="Previous finding" disabled={nav.index <= 0} onClick={nav.onPrev}>
+              <ChevronLeft />
+            </button>
+            <span className="detail-pos">{nav.index + 1}/{nav.total}</span>
+            <button type="button" className="icon ghost" aria-label="Next finding" disabled={nav.index >= nav.total - 1} onClick={nav.onNext}>
+              <ChevronRight />
+            </button>
+          </div>}
+          <button type="button" className="icon ghost" aria-label="Close details" onClick={() => dialog.current?.close()}>
+            <X />
+          </button>
+        </div>
       </header>
-      <h2 id="finding-title">{f.title}</h2>
-      {locationText && <div className="detail-location">
-        <code>{locationText}</code>
-        <CopyButton text={locationText} label="Copy path" />
-      </div>}
-      <p className="detail-summary">{f.summary}</p>
-      <div className="detail-section">
-        <header>
-          <h3>Evidence</h3>
-          {f.evidence && <CopyButton text={f.evidence} label="Copy" />}
-        </header>
-        <pre>{f.evidence}</pre>
+
+      <div className="detail-heading">
+        <h2 id="finding-title">{f.title}</h2>
+        {locationText && <div className="detail-location">
+          <code>{locationText}</code>
+          <CopyButton text={locationText} label="Copy path" />
+        </div>}
       </div>
+
+      <div className={`insight-verify${insight.verification.staticOnly ? " is-static" : ""}`}>
+        <Info />
+        <div>
+          <strong>{insight.verification.label}</strong>
+          <span>{insight.verification.note}</span>
+        </div>
+      </div>
+
+      <div className="insight-impact">
+        <h3>Why it matters</h3>
+        <p>{insight.impact}</p>
+      </div>
+
+      {insight.facts.length > 0 && <dl className="insight-facts">
+        {insight.facts.map((fact, idx) =>
+          <div key={idx} className={fact.tone ? `tone-${fact.tone}` : undefined}>
+            <dt>{fact.label}</dt>
+            <dd className={fact.mono ? "mono" : undefined}>{fact.value}</dd>
+          </div>
+        )}
+      </dl>}
+
+      {insight.diff && <div className="insight-diff" role="group" aria-label="Current versus expected pattern">
+        <div className="insight-diff-col is-current">
+          <span className="insight-diff-label">{insight.diff.currentLabel}</span>
+          <code>{insight.diff.currentValue}</code>
+        </div>
+        <div className="insight-diff-arrow" aria-hidden="true"><ArrowRight /></div>
+        <div className="insight-diff-col is-expected">
+          <span className="insight-diff-label">{insight.diff.expectedLabel}</span>
+          <code>{insight.diff.expectedValue}</code>
+        </div>
+      </div>}
+
+      <div className="detail-section">
+        <h3>What to do next</h3>
+        <ol className="insight-steps">
+          {insight.steps.map((step, i) => <li key={i}>{step}</li>)}
+        </ol>
+        <div className="insight-cmd">
+          <span className="insight-cmd-text"><Terminal /><code>{insight.verifyCommand}</code></span>
+          <CopyButton text={insight.verifyCommand} label="Copy command" />
+        </div>
+      </div>
+
       {f.assistantPrompt && <div className="fix-card">
         <div className="detail-section">
           <header>
@@ -305,6 +389,25 @@ function Details({ finding: f, close, previousRun }: { finding: Finding; close: 
           <p>{f.assistantPrompt}</p>
         </div>
       </div>}
+
+      <details className="raw-evidence" open={!hasStructuredEvidence}>
+        <summary>
+          <span>Raw evidence & summary</span>
+          <ChevronDown />
+        </summary>
+        <div className="raw-evidence-body">
+          <p className="detail-summary">{f.summary}</p>
+          <div className="detail-section">
+            <header>
+              <h3>Evidence</h3>
+              {f.evidence && <CopyButton text={f.evidence} label="Copy" />}
+            </header>
+            <pre>{f.evidence}</pre>
+          </div>
+        </div>
+      </details>
+
+      {insight.caveat && <p className="insight-caveat">{insight.caveat}</p>}
     </article>
   </dialog>;
 }
@@ -520,7 +623,7 @@ function Findings({
 }) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [selected, select] = useState<Finding>();
+  const [selectedIndex, selectIndex] = useState<number>();
   const searchInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -603,7 +706,7 @@ function Findings({
     </div>}
 
     {visible.map((f, index) =>
-      <button type="button" className={`finding ${f.status}`} key={index} onClick={() => select(f)}>
+      <button type="button" className={`finding ${f.status}`} key={index} onClick={() => selectIndex(index)}>
         <span className="finding-content">
           <span className="meta">
             <Badge finding={f} />
@@ -630,7 +733,16 @@ function Findings({
       </button>}
     </div>}
 
-    {selected && <Details finding={selected} close={() => select(undefined)} />}
+    {selectedIndex !== undefined && visible[selectedIndex] && <Details
+      finding={visible[selectedIndex]!}
+      close={() => selectIndex(undefined)}
+      nav={{
+        index: selectedIndex,
+        total: visible.length,
+        onPrev: () => selectIndex(i => (i !== undefined && i > 0 ? i - 1 : i)),
+        onNext: () => selectIndex(i => (i !== undefined && i < visible.length - 1 ? i + 1 : i)),
+      }}
+    />}
   </>;
 }
 
