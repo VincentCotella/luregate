@@ -160,18 +160,18 @@ test("Release workflow gates publish-sign on validate and agent-matrix without a
     "publish-sign must depend on both validate and agent-matrix.",
   );
 
-  // Confirm publish-sign still only references the expected pre-existing actions and placeholders
+  // Confirm publish-sign references only the verified 40-hex commit SHAs
   const publishUses = [...publishBlock.matchAll(/uses:\s*([^\s#]+)/g)].map((m) => m[1]);
   assert.deepEqual(publishUses, [
     `actions/checkout@${CHECKOUT_SHA}`,
     `actions/setup-node@${SETUP_NODE_SHA}`,
-    "docker/setup-buildx-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_BUILDX",
-    "docker/login-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_DOCKER_LOGIN",
-    "docker/build-push-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_BUILD_PUSH",
-    "anchore/sbom-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_SBOM_ACTION",
-    "anchore/sbom-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_SBOM_ACTION",
-    "sigstore/cosign-installer@REPLACE_WITH_VERIFIED_40_HEX_SHA_COSIGN_INSTALLER",
-    "actions/upload-artifact@REPLACE_WITH_VERIFIED_40_HEX_SHA_UPLOAD_ARTIFACT",
+    "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
+    "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
+    "docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc",
+    "anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56",
+    "anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56",
+    "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab",
+    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
   ]);
   assert.match(
     RELEASE_WORKFLOW,

@@ -1,10 +1,10 @@
 name: Luregate Release OCI Images
 
 # Status: structurally validated offline only.
-# External GitHub Actions whose exact 40-hex commit SHAs could not be verified
-# offline use explicit `REPLACE_WITH_VERIFIED_40_HEX_SHA_*` placeholders.
-# No fabricated SHAs are committed. Replace every placeholder with a verified
-# full commit SHA before running this workflow live (see docs/oci-images.md).
+# Every external GitHub Action in this workflow is pinned to a verified
+# 40-hex upstream commit SHA (checked read-only on 2026-12-20; see docs/oci-images.md).
+# Live container builds, GHCR pushes, SBOM generation, and Cosign signing
+# have not been executed yet in CI.
 
 on:
   push:
@@ -162,14 +162,39 @@ jobs:
           node-version: "22.24.0"
           package-manager-cache: false
 
-      - name: Fail closed if unverified action SHA placeholders remain
+      - name: Fail closed unless every action reference is pinned to a full 40-hex commit SHA
         run: |
           set -euo pipefail
-          if grep -q 'REPLACE_WITH_VERIFIED_40_HEX_SHA_' .github/workflows/luregate-release-images.yml; then
-            echo "ERROR: unresolved action SHA placeholders remain in .github/workflows/luregate-release-images.yml." >&2
-            echo "Pin every external action to its verified 40-hex commit SHA before publishing (see docs/oci-images.md)." >&2
-            exit 1
-          fi
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const file = ".github/workflows/luregate-release-images.yml";
+            const lines = readFileSync(file, "utf8").split(/\r?\n/);
+            const pinnedRe = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$/;
+            const bad = [];
+            let count = 0;
+            for (let i = 0; i < lines.length; i += 1) {
+              const trimmed = lines[i].trim();
+              if (trimmed.startsWith("#")) continue;
+              const match = trimmed.match(/^(?:-\s+)?uses\x3a\s*(.+?)\s*(?:#.*)?$/);
+              if (!match) continue;
+              count += 1;
+              const spec = match[1];
+              if (!pinnedRe.test(spec)) {
+                bad.push(`line ${i + 1}: ${spec}`);
+              }
+            }
+            if (count === 0) {
+              console.error(`ERROR: no action references found in ${file}.`);
+              process.exit(1);
+            }
+            if (bad.length > 0) {
+              console.error(`ERROR: unpinned or invalid action references in ${file}:`);
+              for (const entry of bad) console.error(`  - ${entry}`);
+              console.error("Pin every external action to its verified 40-hex commit SHA before publishing (see docs/oci-images.md).");
+              process.exit(1);
+            }
+            console.log(`Verified ${count} pinned action references in ${file}.`);
+          '
 
       - name: Decide whether to build variant and resolve immutable metadata
         id: meta
@@ -224,11 +249,11 @@ jobs:
 
       - name: Set up Docker Buildx
         if: steps.meta.outputs.should_run == 'true'
-        uses: docker/setup-buildx-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_BUILDX
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GitHub Container Registry (GHCR)
         if: steps.meta.outputs.should_run == 'true'
-        uses: docker/login-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_DOCKER_LOGIN
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -237,7 +262,7 @@ jobs:
       - name: Build and push OCI image (version tag only, no mutable latest tag)
         id: build
         if: steps.meta.outputs.should_run == 'true'
-        uses: docker/build-push-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_BUILD_PUSH
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -282,7 +307,7 @@ jobs:
 
       - name: Generate SPDX JSON SBOM from immutable digest reference
         if: steps.meta.outputs.should_run == 'true'
-        uses: anchore/sbom-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_SBOM_ACTION
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ steps.ref.outputs.immutable_ref }}
           format: spdx-json
@@ -291,7 +316,7 @@ jobs:
 
       - name: Generate CycloneDX JSON SBOM from immutable digest reference
         if: steps.meta.outputs.should_run == 'true'
-        uses: anchore/sbom-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_SBOM_ACTION
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ steps.ref.outputs.immutable_ref }}
           format: cyclonedx-json
@@ -300,7 +325,7 @@ jobs:
 
       - name: Install Cosign (keyless Sigstore signing)
         if: steps.meta.outputs.should_run == 'true'
-        uses: sigstore/cosign-installer@REPLACE_WITH_VERIFIED_40_HEX_SHA_COSIGN_INSTALLER
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign image and attest SBOMs keyless by immutable digest
         if: steps.meta.outputs.should_run == 'true'
@@ -370,7 +395,7 @@ jobs:
 
       - name: Upload SBOMs and immutable reference manifest
         if: steps.meta.outputs.should_run == 'true'
-        uses: actions/upload-artifact@REPLACE_WITH_VERIFIED_40_HEX_SHA_UPLOAD_ARTIFACT
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: luregate-oci-${{ matrix.variant }}-${{ steps.meta.outputs.version }}
           retention-days: 90

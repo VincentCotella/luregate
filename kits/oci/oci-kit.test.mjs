@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -31,6 +32,58 @@ const CHECKOUT_SHA = readTsConst("CHECKOUT_SHA");
 const SETUP_NODE_SHA = readTsConst("SETUP_NODE_SHA");
 const PINNED_NODE_IMAGE = readTsConst("PINNED_GITLAB_NODE_IMAGE");
 const PINNED_CLI_VERSION = readTsConst("PINNED_CLI_VERSION");
+
+const VERIFIED_ACTION_PINS = {
+  "actions/checkout": { sha: CHECKOUT_SHA, tag: "v6.1.0" },
+  "actions/setup-node": { sha: SETUP_NODE_SHA, tag: "v6.5.0" },
+  "docker/setup-buildx-action": { sha: "f87e5991a6d7451dcb8d9637bfbc97413f497069", tag: "v4.4.1" },
+  "docker/login-action": { sha: "8aa5831fb8d48d8f76594c7ddde61ae58019f550", tag: "v4.8.0" },
+  "docker/build-push-action": { sha: "c3c9e263c25d99ce0380d002d59b67737d91b0dc", tag: "v7.4.0" },
+  "anchore/sbom-action": { sha: "dfcb83b97731532d72be422cbc51ee64adb6fd56", tag: "v0.24.4" },
+  "sigstore/cosign-installer": { sha: "881c63bd87e38389154debd8331404ce7ca8a3ab", tag: "v4.1.4" },
+  "actions/upload-artifact": { sha: "cf430e030ddbb5b0abf93d22962f4752f3646cd9", tag: "v7.0.2" },
+};
+
+function extractUsesEntries(yamlText) {
+  const entries = [];
+  const lines = yamlText.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith("#")) continue;
+    const match = trimmed.match(/^(?:-\s+)?uses:\s*(.+?)(?:\s+#\s*(.+))?$/);
+    if (!match) continue;
+    entries.push({
+      line: i + 1,
+      spec: match[1].trim(),
+      comment: match[2]?.trim() ?? "",
+    });
+  }
+  return entries;
+}
+
+function extractStepRunScript(yamlText, stepName) {
+  const lines = yamlText.split(/\r?\n/);
+  const nameIdx = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
+  assert.notEqual(nameIdx, -1, `Expected step '${stepName}' in workflow.`);
+  const runIdx = lines.findIndex((line, i) => i > nameIdx && /^\s*run:\s*\|\s*$/.test(line));
+  assert.notEqual(runIdx, -1, `Expected multiline run block in step '${stepName}'.`);
+  const baseIndent = lines[runIdx].match(/^(\s*)/)[1].length;
+  const body = [];
+  for (let j = runIdx + 1; j < lines.length; j += 1) {
+    const line = lines[j];
+    if (line.trim() === "") {
+      body.push("");
+      continue;
+    }
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (indent <= baseIndent) break;
+    body.push(line);
+  }
+  const contentIndent = Math.min(
+    ...body.filter((l) => l.trim() !== "").map((l) => l.match(/^(\s*)/)[1].length),
+  );
+  return body.map((l) => (l.length >= contentIndent ? l.slice(contentIndent) : "")).join("\n");
+}
 
 const DOCKERFILES = [
   ["Dockerfile.core", DOCKERFILE_CORE],
@@ -272,35 +325,63 @@ test("Release workflow enforces minimal permissions, pinned SHAs (no fake SHAs),
   assert.match(publishBlock, /permissions:\s*\n\s*contents: read\s*\n\s*packages: write\s*\n\s*id-token: write\s*\n/);
   assert.doesNotMatch(publishBlock, /write-all|contents:\s*write/);
 
-  // Every `uses:` line must be pinned to a full 40-hex SHA or an explicit non-hex placeholder
-  const usesLines = [...RELEASE_WORKFLOW.matchAll(/uses:\s*([^\s#]+)/g)].map((m) => m[1]);
-  assert.ok(usesLines.length >= 8, "Expected release workflow to reference checkout, setup-node, build, sbom, cosign, and upload actions.");
+  // Zero leftover placeholders anywhere in the workflow (active or commented)
+  assert.doesNotMatch(
+    RELEASE_WORKFLOW,
+    /REPLACE_WITH_VERIFIED_40_HEX_SHA_/,
+    "Release workflow must not contain unresolved REPLACE_WITH_VERIFIED_40_HEX_SHA_* placeholders.",
+  );
 
-  const placeholderRe = /^REPLACE_WITH_VERIFIED_40_HEX_SHA_[A-Z0-9_]+$/;
-  const hex40Re = /^[0-9a-f]{40}$/;
+  // Every non-comment `uses:` line must be pinned to a verified full 40-hex commit SHA (no mutable refs)
+  const usesEntries = extractUsesEntries(RELEASE_WORKFLOW);
+  assert.ok(
+    usesEntries.length >= 13,
+    "Expected release workflow to reference checkout, setup-node, build, sbom, cosign, and upload actions.",
+  );
 
-  for (const spec of usesLines) {
-    const [action, ref] = spec.split("@");
-    assert.ok(ref, `Action '${spec}' must include @ref.`);
-    assert.doesNotMatch(ref, /^(v\d+|main|master|latest|edge)$/i, `Action '${spec}' must not use a mutable tag.`);
-    if (action === "actions/checkout") {
-      assert.equal(ref, CHECKOUT_SHA, "actions/checkout must match CHECKOUT_SHA from workflows.ts.");
-    } else if (action === "actions/setup-node") {
-      assert.equal(ref, SETUP_NODE_SHA, "actions/setup-node must match SETUP_NODE_SHA from workflows.ts.");
-    } else {
-      assert.ok(
-        hex40Re.test(ref) || placeholderRe.test(ref),
-        `Action '${spec}' must use a verified 40-hex SHA or explicit REPLACE_WITH_VERIFIED_40_HEX_SHA_* placeholder.`,
-      );
-      if (hex40Re.test(ref)) {
-        assert.doesNotMatch(ref, /^(.)\1{39}$/, `Suspicious repeated-char SHA in '${spec}'.`);
-        assert.doesNotMatch(ref, /^(deadbeef|01234567|abcdef01)/, `Suspicious fake SHA in '${spec}'.`);
-      }
-    }
+  const pinnedActionRe = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*)@([0-9a-f]{40})$/;
+  const seenActions = new Set();
+
+  for (const entry of usesEntries) {
+    assert.doesNotMatch(entry.spec, /^docker:\/\//i, `Line ${entry.line}: docker:// action refs must not be used unpinned.`);
+    const match = entry.spec.match(pinnedActionRe);
+    assert.ok(
+      match,
+      `Line ${entry.line}: action '${entry.spec}' must be pinned strictly to owner/repo@<40-lowercase-hex-sha>.`,
+    );
+    const [, action, ref] = match;
+    assert.doesNotMatch(ref, /^(.)\1{39}$/, `Suspicious repeated-char SHA in '${entry.spec}'.`);
+    assert.doesNotMatch(ref, /^(deadbeef|01234567|abcdef01)/, `Suspicious fake SHA in '${entry.spec}'.`);
+
+    const expected = VERIFIED_ACTION_PINS[action];
+    assert.ok(expected, `Line ${entry.line}: unexpected uncatalogued action '${action}'.`);
+    assert.equal(ref, expected.sha, `Line ${entry.line}: '${action}' must use verified commit SHA ${expected.sha}.`);
+    assert.equal(
+      entry.comment,
+      expected.tag,
+      `Line ${entry.line}: '${action}' must document verified release tag comment '# ${expected.tag}'.`,
+    );
+    seenActions.add(action);
   }
+  assert.deepEqual([...seenActions].sort(), Object.keys(VERIFIED_ACTION_PINS).sort());
 
-  // Fail-closed guard for remaining placeholders
-  assert.match(publishBlock, /grep -q 'REPLACE_WITH_VERIFIED_40_HEX_SHA_'/);
+  // Fail-closed pinning guard step must NOT match itself with a literal placeholder grep
+  assert.doesNotMatch(
+    publishBlock,
+    /grep\s+-q\s+['"]REPLACE_WITH_VERIFIED_40_HEX_SHA_/,
+    "Workflow pinning guard must not grep for a literal placeholder token inside itself.",
+  );
+  const guardScript = extractStepRunScript(
+    publishBlock,
+    "Fail closed unless every action reference is pinned to a full 40-hex commit SHA",
+  );
+  const guardSelfRun = spawnSync("bash", ["-c", guardScript], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.equal(
+    guardSelfRun.status,
+    0,
+    `Workflow pinning guard must pass on the real workflow without blocking itself: ${guardSelfRun.stderr}`,
+  );
+  assert.match(guardSelfRun.stdout, /Verified 13 pinned action references/);
 
   // Never push :latest as a tag
   const activeWf = stripComments(RELEASE_WORKFLOW);
@@ -337,6 +418,53 @@ test("Release workflow enforces minimal permissions, pinned SHAs (no fake SHAs),
   }
 });
 
+test("Release workflow pinning guard rejects mutable refs, placeholders, and malformed uses lines", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "luregate-oci-pin-guard-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const wfDir = join(dir, ".github/workflows");
+  mkdirSync(wfDir, { recursive: true });
+  const wfFile = join(wfDir, "luregate-release-images.yml");
+  const guardScript = extractStepRunScript(
+    RELEASE_WORKFLOW,
+    "Fail closed unless every action reference is pinned to a full 40-hex commit SHA",
+  );
+
+  const runGuard = (yaml) => {
+    writeFileSync(wfFile, yaml, "utf8");
+    return spawnSync("bash", ["-c", guardScript], { cwd: dir, encoding: "utf8" });
+  };
+
+  // Comments mentioning mutable tags or placeholders must NOT trigger false positives
+  const validWithComments = [
+    "# Do not use actions/checkout@v4 or REPLACE_WITH_VERIFIED_40_HEX_SHA_FOO",
+    `      - uses: actions/checkout@${CHECKOUT_SHA} # v6.1.0`,
+    `        uses: actions/setup-node@${SETUP_NODE_SHA} # v6.5.0`,
+  ].join("\n");
+  const okRes = runGuard(validWithComments);
+  assert.equal(okRes.status, 0, `Guard should pass valid pinned workflow with comments: ${okRes.stderr}`);
+  assert.match(okRes.stdout, /Verified 2 pinned action references/);
+
+  const badCases = [
+    ["major tag", "      - uses: docker/login-action@v4"],
+    ["semver tag", "      - uses: docker/login-action@v4.8.0"],
+    ["branch ref", "      - uses: actions/checkout@main"],
+    ["latest tag", "      - uses: actions/upload-artifact@latest"],
+    ["short SHA", "      - uses: actions/checkout@d23441a48e51"],
+    ["uppercase SHA", `      - uses: actions/checkout@${CHECKOUT_SHA.toUpperCase()}`],
+    ["placeholder", "      - uses: anchore/sbom-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_SBOM_ACTION"],
+    ["quoted mutable tag", '      - uses: "actions/checkout@v6"'],
+    ["docker ref", "      - uses: docker://alpine:latest"],
+    ["missing ref", "      - uses: actions/checkout"],
+    ["no uses entries", "name: Empty\non: workflow_dispatch\n"],
+  ];
+
+  for (const [label, yaml] of badCases) {
+    const res = runGuard(yaml);
+    assert.notEqual(res.status, 0, `Guard must fail closed for case: ${label}`);
+  }
+});
+
 test("OCI README and docs/oci-images.md document variants, pinning, SBOM, Cosign, and honest verification limits", () => {
   for (const [label, text] of [
     ["kits/oci/README.md", KIT_README],
@@ -349,9 +477,23 @@ test("OCI README and docs/oci-images.md document variants, pinning, SBOM, Cosign
     assert.match(text, /SPDX/i, `${label} must mention SPDX SBOMs.`);
     assert.match(text, /CycloneDX/i, `${label} must mention CycloneDX SBOMs.`);
     assert.match(text, /cosign/i, `${label} must mention Cosign keyless signing.`);
-    assert.match(text, /REPLACE_WITH_VERIFIED_40_HEX_SHA_/, `${label} must explain action SHA placeholders.`);
     assert.match(text, /not/i, `${label} must state what has not been tested live.`);
     assert.match(text, /semgrep-rules/i, `${label} must note semgrep-rules exclusion.`);
+    assert.match(text, /cbc38865ddc58538a945a03d89c790e960422bf2/, `${label} must note annotated tag dereference for anchore/sbom-action.`);
+
+    for (const [action, { sha, tag }] of Object.entries(VERIFIED_ACTION_PINS)) {
+      assert.ok(text.includes(action), `${label} must document ${action}.`);
+      assert.ok(text.includes(tag), `${label} must document tag ${tag} for ${action}.`);
+      assert.ok(text.includes(sha), `${label} must document SHA ${sha} for ${action}.`);
+      assert.ok(
+        text.includes(`https://github.com/${action}/releases/tag/${tag}`),
+        `${label} must link release ${tag} for ${action}.`,
+      );
+      assert.ok(
+        text.includes(`https://github.com/${action}/commit/${sha}`),
+        `${label} must link commit ${sha} for ${action}.`,
+      );
+    }
   }
 
   assert.match(KIT_README, /## Removal/);

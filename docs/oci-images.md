@@ -50,20 +50,29 @@ In regulated environments, also pin an internal Debian apt snapshot mirror for t
 
 ## Action SHA Pinning Requirement
 
-No fake commit SHAs are committed to this repository:
+Every external GitHub Action referenced in [`.github/workflows/luregate-release-images.yml`](../.github/workflows/luregate-release-images.yml) is pinned to a full 40-hex commit SHA verified read-only against its official upstream repository on `2026-12-20`. No placeholders or mutable tags remain.
 
-- **Verified offline (already pinned):**
-  - `actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803` (`v6.1.0`, from `packages/core/src/workflows.ts`)
-  - `actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38` (`v6.5.0`, from `packages/core/src/workflows.ts`)
-- **Unverified offline (explicit fail-closed placeholders):**
-  - `docker/setup-buildx-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_BUILDX`
-  - `docker/login-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_DOCKER_LOGIN`
-  - `docker/build-push-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_BUILD_PUSH`
-  - `anchore/sbom-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_SBOM_ACTION`
-  - `sigstore/cosign-installer@REPLACE_WITH_VERIFIED_40_HEX_SHA_COSIGN_INSTALLER`
-  - `actions/upload-artifact@REPLACE_WITH_VERIFIED_40_HEX_SHA_UPLOAD_ARTIFACT`
+| Action | Tag | Full commit SHA | Runtime | Upstream links | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `actions/checkout` | `v6.1.0` | `d23441a48e516b6c34aea4fa41551a30e30af803` | `node24` | [Release](https://github.com/actions/checkout/releases/tag/v6.1.0) · [Commit](https://github.com/actions/checkout/commit/d23441a48e516b6c34aea4fa41551a30e30af803) | Matches `CHECKOUT_SHA` in `packages/core/src/workflows.ts` |
+| `actions/setup-node` | `v6.5.0` | `249970729cb0ef3589644e2896645e5dc5ba9c38` | `node24` | [Release](https://github.com/actions/setup-node/releases/tag/v6.5.0) · [Commit](https://github.com/actions/setup-node/commit/249970729cb0ef3589644e2896645e5dc5ba9c38) | Matches `SETUP_NODE_SHA` in `packages/core/src/workflows.ts` |
+| `docker/setup-buildx-action` | `v4.4.1` | `f87e5991a6d7451dcb8d9637bfbc97413f497069` | `node24` | [Release](https://github.com/docker/setup-buildx-action/releases/tag/v4.4.1) · [Commit](https://github.com/docker/setup-buildx-action/commit/f87e5991a6d7451dcb8d9637bfbc97413f497069) | Published `2026-09-16`; verified signature |
+| `docker/login-action` | `v4.8.0` | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` | `node24` | [Release](https://github.com/docker/login-action/releases/tag/v4.8.0) · [Commit](https://github.com/docker/login-action/commit/8aa5831fb8d48d8f76594c7ddde61ae58019f550) | Published `2026-11-05`; `registry`, `username`, `password` inputs checked |
+| `docker/build-push-action` | `v7.4.0` | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` | `node24` | [Release](https://github.com/docker/build-push-action/releases/tag/v7.4.0) · [Commit](https://github.com/docker/build-push-action/commit/c3c9e263c25d99ce0380d002d59b67737d91b0dc) | Published `2026-09-15`; `digest` output and build inputs checked |
+| `anchore/sbom-action` | `v0.24.4` | `dfcb83b97731532d72be422cbc51ee64adb6fd56` | `node24` | [Release](https://github.com/anchore/sbom-action/releases/tag/v0.24.4) · [Commit](https://github.com/anchore/sbom-action/commit/dfcb83b97731532d72be422cbc51ee64adb6fd56) | Annotated tag (`cbc38865ddc58538a945a03d89c790e960422bf2`) dereferenced to commit `refs/tags/v0.24.4^{}` |
+| `sigstore/cosign-installer` | `v4.1.4` | `881c63bd87e38389154debd8331404ce7ca8a3ab` | `composite` | [Release](https://github.com/sigstore/cosign-installer/releases/tag/v4.1.4) · [Commit](https://github.com/sigstore/cosign-installer/commit/881c63bd87e38389154debd8331404ce7ca8a3ab) | Defaults to Cosign `v3.1.5` (SHA-256 bootstrap check in action) |
+| `actions/upload-artifact` | `v7.0.2` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | `node24` | [Release](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) · [Commit](https://github.com/actions/upload-artifact/commit/cf430e030ddbb5b0abf93d22962f4752f3646cd9) | Published `2026-10-07`; `name`, `retention-days`, `if-no-files-found`, `path` checked |
 
-Before executing `publish-sign` live, resolve each tag's exact 40-hex commit SHA from upstream GitHub releases (for example via `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` or `git ls-remote`), replace every placeholder, and update `kits/oci/oci-kit.test.mjs` if desired to disallow placeholders after pinning. The `publish-sign` job explicitly fails closed if any `REPLACE_WITH_VERIFIED_40_HEX_SHA_` token remains.
+### Provenance verification and compatibility notes
+
+- Each tag was resolved with `git ls-remote https://github.com/<owner>/<repo>.git refs/tags/<tag> refs/tags/<tag>^{}` to ensure annotated tags are dereferenced to their commit SHA (required for `anchore/sbom-action` `v0.24.4`).
+- Each commit SHA was confirmed via the public GitHub API (`GET /repos/<owner>/<repo>/commits/<sha>`), returning `verification.verified: true` (`reason: "valid"`).
+- Each release was confirmed stable (`prerelease: false`, `draft: false`) and its `action.yml` was inspected at the exact pinned commit SHA to verify `runs.using` and every input/output used by the workflow.
+- **Cosign `v3.1.5` bundle format:** `sigstore/cosign-installer` `v4.1.4` installs Cosign `v3.1.5` by default, where `--yes`, `--type spdxjson`, `--type cyclonedx`, `--certificate-identity-regexp`, and `--certificate-oidc-issuer` remain supported, and `--new-bundle-format` defaults to `true` (attaching Sigstore bundles via the OCI referrers API instead of legacy `.sig`/`.att` tags). Consumers using Cosign v2 should verify compatibility before consuming bundles.
+- **`anchore/sbom-action` default `upload-release-assets`:** In `v0.24.4`, `upload-release-assets` defaults to `"true"` and looks up an existing GitHub Release on `refs/tags/*` pushes (`findRelease({ tag })`). Because `publish-sign` intentionally holds only `contents: read`, if a GitHub Release already exists for the pushed tag, consider explicitly setting `upload-release-assets: false` in a follow-up so SBOM delivery relies solely on `actions/upload-artifact` and Cosign attestations.
+- **Self-check guard:** The `publish-sign` job validates all non-comment `uses:` lines in `.github/workflows/luregate-release-images.yml` with a Node.js regex check instead of a self-matching literal `grep`, so it fails closed on any mutable tag or placeholder without blocking itself.
+
+To rotate an action pin later, resolve the new stable tag's dereferenced commit SHA with `git ls-remote`, verify commit signature and `action.yml` compatibility, update `.github/workflows/luregate-release-images.yml`, `kits/oci/oci-kit.test.mjs`, `scripts/agent-matrix-ci.test.mjs`, `docs/oci-images.md`, and `kits/oci/README.md`, and re-run `node --test kits/oci/oci-kit.test.mjs scripts/agent-matrix-ci.test.mjs`.
 
 ## Consuming Images by Immutable Digest
 
@@ -86,13 +95,13 @@ Never deploy or run CI gates against floating tags (`:latest`, `:main`, `:edge`)
   - All `FROM` instructions pin `PINNED_GITLAB_NODE_IMAGE` (`@sha256:...`) from `packages/core/src/workflows.ts`.
   - Non-root numeric `USER 1000:1000`, `HOME=/tmp`, OCI license labels, zero inline secrets, zero `:latest` tags, zero `curl | sh` / `wget | sh`.
   - Fail-closed behavior of the `Dockerfile.full` `validate_and_install` shell guard (tested directly under POSIX `sh` with empty version, `latest`, non-HTTPS URL, empty SHA-256, and malformed SHA-256).
-  - Release workflow permission minimization (`permissions: {}`, `validate` with `contents: read`, `publish-sign` with `contents: read`, `packages: write`, `id-token: write`), verified `CHECKOUT_SHA` / `SETUP_NODE_SHA`, zero mutable action tags, zero fake SHAs, SPDX + CycloneDX SBOM generation, keyless Cosign signing + verification, and `@sha256:...` immutable reference output with no `:latest` push.
+  - Release workflow permission minimization (`permissions: {}`, `validate` with `contents: read`, `publish-sign` with `contents: read`, `packages: write`, `id-token: write`), all 8 actions pinned to verified upstream 40-hex commit SHAs (zero placeholders, zero mutable tags, zero fake SHAs), self-check guard verified to pass on the real workflow and fail closed on mutable/placeholder refs, SPDX + CycloneDX SBOM generation, keyless Cosign signing + verification, and `@sha256:...` immutable reference output with no `:latest` push.
 
 ### Pending live execution (not tested in this environment)
 
 - Real `docker build` / `podman build` of `Dockerfile.core`, `Dockerfile.decoy`, and `Dockerfile.full` (no Docker daemon running and no cached `node:22.24.0-bookworm-slim` base image in this environment; pulling external images was avoided).
 - End-to-end runtime smoke test inside read-only containers (`--read-only --tmpfs /tmp`).
-- Resolving real 40-hex SHAs for the six external GitHub Actions in `.github/workflows/luregate-release-images.yml` and running a live release push to GHCR.
+- Executing `.github/workflows/luregate-release-images.yml` live in GitHub Actions and pushing signed images to GHCR.
 - Real `syft` / `anchore/sbom-action` SBOM generation, `cosign` keyless OIDC signing/verification against Fulcio/Rekor, and `trivy` vulnerability scanning of the built images.
 - Multi-architecture builds (`linux/arm64` in addition to `linux/amd64`) and Debian apt snapshot pinning for `Dockerfile.full`.
 - Wiring published `@sha256:...` references into `kits/kubernetes/`, `kits/helm/`, `kits/staging-docker/`, and `packages/core/src/release-evidence.ts`.
