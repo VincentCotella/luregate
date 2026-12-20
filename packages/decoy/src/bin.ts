@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 import { SCENARIO_PACKS } from "./catalog/schema.js";
 import { DecoyEngine } from "./engine.js";
+import {
+  parseDeliveryConfigFromEnv,
+  parseObservabilityConfigFromEnv,
+} from "./observability/config.js";
 import { createDecoyServer, mountConfiguredScenarios } from "./server.js";
 import type { ScenarioPackId } from "./types.js";
 
@@ -30,6 +34,8 @@ const engine = new DecoyEngine({
   testSecret: process.env.LUREGATE_TEST_SECRET,
   operationalWebhookUrl: process.env.LUREGATE_WEBHOOK_URL,
   testWebhookUrl: process.env.LUREGATE_TEST_WEBHOOK_URL,
+  ...parseDeliveryConfigFromEnv(process.env),
+  observability: parseObservabilityConfigFromEnv(process.env),
   enableLocalInbox: process.env.LUREGATE_LOCAL_INBOX === "true",
   activePacks,
   stacks: parseCsv(process.env.LUREGATE_DECOY_STACKS),

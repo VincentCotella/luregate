@@ -60,13 +60,85 @@ export interface DecoyAlertPayload {
   actionChecklist: string[];
 }
 
+export type DeliveryChannel = "operational" | "test";
+
 export interface WebhookDeliveryResult {
-  target: "operational" | "test";
+  target: DeliveryChannel;
   attempted: boolean;
   delivered: boolean;
   attempts: number;
   statusCode?: number;
   error?: string;
+  backoffMs?: number;
+  timestamp?: string;
+}
+
+export interface DeliveryChannelCounters {
+  dispatches: number;
+  attempts: number;
+  retries: number;
+  succeeded: number;
+  failed: number;
+  unconfigured: number;
+}
+
+export interface DeliveryFailureEvent {
+  timestamp: string;
+  target: DeliveryChannel;
+  scenario: string;
+  journeyId: string;
+  status: DecoyAlertPayload["status"];
+  attempts: number;
+  statusCode?: number;
+  error: string;
+}
+
+export interface DeliveryReliabilitySnapshot {
+  channels: Record<DeliveryChannel, DeliveryChannelCounters>;
+  recentFailures: readonly DeliveryFailureEvent[];
+  recentFailuresLimit: number;
+  droppedFailureEvents: number;
+}
+
+export interface ObservabilitySinkStatus {
+  enabled: boolean;
+  emitted: number;
+  failed: number;
+}
+
+export interface ObservabilitySinkCounters {
+  otel: ObservabilitySinkStatus;
+  syslog: ObservabilitySinkStatus;
+}
+
+export interface DecoyMetricsConfig {
+  enabled: boolean;
+  path?: string;
+}
+
+export interface DecoyOtelConfig {
+  enabled: boolean;
+  endpoint?: string;
+  headers?: Record<string, string>;
+  serviceName?: string;
+  timeoutMs?: number;
+}
+
+export interface DecoySyslogConfig {
+  enabled: boolean;
+  protocol?: "udp" | "tcp";
+  host?: string;
+  port?: number;
+  appName?: string;
+  hostname?: string;
+  facility?: number;
+  timeoutMs?: number;
+}
+
+export interface DecoyObservabilityConfig {
+  metrics?: DecoyMetricsConfig;
+  otel?: DecoyOtelConfig;
+  syslog?: DecoySyslogConfig;
 }
 
 export interface DecoyConfig {
@@ -85,6 +157,11 @@ export interface DecoyConfig {
   operationalWebhookUrl?: string;
   testWebhookUrl?: string;
   webhookFormat?: "auto" | "json" | "slack" | "discord";
+  deliveryMaxAttempts?: number;
+  deliveryRetryBaseMs?: number;
+  deliveryRetryMaxMs?: number;
+  deliveryMaxFailureEvents?: number;
+  observability?: DecoyObservabilityConfig;
   enableLocalInbox?: boolean;
   activePacks?: ScenarioPackId[];
   activeScenarios?: string[];
@@ -111,6 +188,14 @@ export interface DecoyStats {
   operationalAlertsEmitted: number;
   testAlertsEmitted: number;
   dedupSuppressed: number;
+  rateLimited: number;
+  storageErrors: number;
   scenarioProbes: number;
   activeScenarioCount: number;
+}
+
+export interface DecoyReliabilitySnapshot {
+  stats: DecoyStats;
+  delivery: DeliveryReliabilitySnapshot;
+  observability: ObservabilitySinkCounters;
 }

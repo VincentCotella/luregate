@@ -3,8 +3,18 @@ import { existsSync, readFileSync } from "node:fs";
 import type { LureScenarioTemplate } from "./catalog/schema.js";
 import {
   type DeliveryTransport,
+  type SleepFn,
   WebhookDeliveryService,
 } from "./delivery.js";
+import {
+  formatPrometheusMetrics,
+  normalizeMetricsPath,
+  OtelObservabilityExporter,
+  SyslogObservabilityExporter,
+  type DecoyTelemetryEvent,
+  type OtelTransport,
+  type SyslogSink,
+} from "./observability/index.js";
 import {
   ARCHIVED_EXPORT_SCENARIO_ID,
   SYNTHETIC_ARCHIVES,
@@ -21,9 +31,14 @@ import type {
   ArchetypeEngineId,
   DecoyAlertPayload,
   DecoyConfig,
+  DecoyReliabilitySnapshot,
   DecoyStage,
   DecoyStats,
   DecoyTimelineEvent,
+  DeliveryChannel,
+  DeliveryFailureEvent,
+  DeliveryReliabilitySnapshot,
+  ObservabilitySinkCounters,
   ScenarioPackId,
   SyntheticArchive,
   WebhookDeliveryResult,
@@ -45,7 +60,10 @@ export interface RegisteredCanaryEntry {
 export interface DecoyEngineDeps {
   transport?: DeliveryTransport;
   now?: () => number;
+  sleep?: SleepFn;
   store?: DecoyStateStore;
+  otelTransport?: OtelTransport;
+  syslogSink?: SyslogSink;
 }
 
 export function hashOpaque(raw: string): string {
@@ -60,12 +78,19 @@ function generateOpaqueToken(prefix = "lgt_"): string {
   return `${prefix}${randomBytes(20).toString("hex")}`;
 }
 
+const MAX_DELIVERY_LOG_ENTRIES = 1_000;
+
 export class DecoyEngine {
   private readonly config: DecoyConfig;
   private readonly store: DecoyStateStore;
   private readonly delivery: WebhookDeliveryService;
+  private readonly otelExporter: OtelObservabilityExporter;
+  private readonly syslogExporter: SyslogObservabilityExporter;
+  private readonly metricsEnabled: boolean;
+  private readonly metricsPath: string;
   private readonly nowFn: () => number;
   private readonly hmacSecret: Buffer;
+  private readonly secretsToRedact: readonly (string | undefined)[];
 
   private readonly canaryHashes = new Map<string, RegisteredCanaryEntry>();
 
@@ -79,6 +104,7 @@ export class DecoyEngine {
   private noticeViews = 0;
   private receiptsIssued = 0;
   private dedupSuppressed = 0;
+  private rateLimited = 0;
   private scenarioProbes = 0;
   private storageErrors = 0;
 
@@ -100,6 +126,11 @@ export class DecoyEngine {
       operationalWebhookUrl: config.operationalWebhookUrl,
       testWebhookUrl: config.testWebhookUrl,
       webhookFormat: config.webhookFormat ?? "auto",
+      deliveryMaxAttempts: config.deliveryMaxAttempts,
+      deliveryRetryBaseMs: config.deliveryRetryBaseMs,
+      deliveryRetryMaxMs: config.deliveryRetryMaxMs,
+      deliveryMaxFailureEvents: config.deliveryMaxFailureEvents,
+      observability: config.observability,
       enableLocalInbox: config.enableLocalInbox ?? false,
       activePacks: config.activePacks,
       activeScenarios: config.activeScenarios,
@@ -109,6 +140,14 @@ export class DecoyEngine {
       customScenariosDir: config.customScenariosDir,
       canaryHashRegistryFile: config.canaryHashRegistryFile,
     };
+    this.nowFn = deps?.now ?? (() => Date.now());
+    this.secretsToRedact = [
+      this.config.testSecret,
+      this.config.operationalWebhookUrl,
+      this.config.testWebhookUrl,
+      this.config.observability?.otel?.endpoint,
+      ...Object.values(this.config.observability?.otel?.headers ?? {}),
+    ];
     this.store =
       deps?.store ??
       new MemoryDecoyStateStore({
@@ -120,13 +159,26 @@ export class DecoyEngine {
       operationalWebhookUrl: this.config.operationalWebhookUrl,
       testWebhookUrl: this.config.testWebhookUrl,
       webhookFormat: this.config.webhookFormat,
-      secretsToRedact: [
-        this.config.testSecret,
-        this.config.operationalWebhookUrl,
-        this.config.testWebhookUrl,
-      ],
+      maxAttempts: this.config.deliveryMaxAttempts,
+      retryBaseMs: this.config.deliveryRetryBaseMs,
+      retryMaxMs: this.config.deliveryRetryMaxMs,
+      maxFailureEvents: this.config.deliveryMaxFailureEvents,
+      sleep: deps?.sleep,
+      now: this.nowFn,
+      secretsToRedact: this.secretsToRedact,
     });
-    this.nowFn = deps?.now ?? (() => Date.now());
+    this.metricsEnabled = this.config.observability?.metrics?.enabled === true;
+    this.metricsPath = normalizeMetricsPath(this.config.observability?.metrics?.path);
+    this.otelExporter = new OtelObservabilityExporter({
+      config: this.config.observability?.otel,
+      transport: deps?.otelTransport,
+      secretsToRedact: this.secretsToRedact,
+    });
+    this.syslogExporter = new SyslogObservabilityExporter({
+      config: this.config.observability?.syslog,
+      sink: deps?.syslogSink,
+      secretsToRedact: this.secretsToRedact,
+    });
     this.hmacSecret = randomBytes(32);
     if (this.config.canaryHashRegistryFile && existsSync(this.config.canaryHashRegistryFile)) {
       this.loadCanaryHashRegistryFile(this.config.canaryHashRegistryFile);
@@ -207,7 +259,15 @@ export class DecoyEngine {
     const now = this.nowFn();
     const keyHash = hashOpaque(`rate:${anonymousClientKey}`).slice(0, 16);
     try {
-      return this.store.checkAndIncrementRateLimit(keyHash, now, this.config.maxRequestsPerMinute);
+      const allowed = this.store.checkAndIncrementRateLimit(
+        keyHash,
+        now,
+        this.config.maxRequestsPerMinute,
+      );
+      if (!allowed) {
+        this.rateLimited += 1;
+      }
+      return allowed;
     } catch {
       this.storageErrors += 1;
       return false;
@@ -414,15 +474,8 @@ export class DecoyEngine {
           ],
     };
 
-    const target: "test" | "operational" = isTest ? "test" : "operational";
-    if (target === "test") {
-      this.testInbox.push(alert);
-    } else {
-      this.operationalInbox.push(alert);
-    }
-
-    const delivery = await this.delivery.deliver(target, alert);
-    this.deliveryLog.push(delivery);
+    const target: DeliveryChannel = isTest ? "test" : "operational";
+    const delivery = await this.dispatchAlert(target, alert, now);
 
     return {
       outcome: "alert_emitted",
@@ -586,15 +639,8 @@ export class DecoyEngine {
           ],
     };
 
-    const target: "test" | "operational" = journey.isTestChannel ? "test" : "operational";
-    if (target === "test") {
-      this.testInbox.push(alert);
-    } else {
-      this.operationalInbox.push(alert);
-    }
-
-    const delivery = await this.delivery.deliver(target, alert);
-    this.deliveryLog.push(delivery);
+    const target: DeliveryChannel = journey.isTestChannel ? "test" : "operational";
+    const delivery = await this.dispatchAlert(target, alert, now);
 
     return {
       outcome: "alert_emitted",
@@ -611,7 +657,8 @@ export class DecoyEngine {
     alert: DecoyAlertPayload;
     delivery: WebhookDeliveryResult;
   }> {
-    const nowIso = new Date(this.nowFn()).toISOString();
+    const now = this.nowFn();
+    const nowIso = new Date(now).toISOString();
     const alert: DecoyAlertPayload = {
       schemaVersion: "0.1.0",
       environment: this.config.environment,
@@ -627,11 +674,43 @@ export class DecoyEngine {
       ],
     };
 
-    this.operationalInbox.push(alert);
-    const delivery = await this.delivery.deliver("operational", alert);
-    this.deliveryLog.push(delivery);
+    const delivery = await this.dispatchAlert("operational", alert, now);
 
     return { alert, delivery };
+  }
+
+  private async dispatchAlert(
+    target: DeliveryChannel,
+    alert: DecoyAlertPayload,
+    startedAtMs: number,
+  ): Promise<WebhookDeliveryResult> {
+    if (target === "test") {
+      this.testInbox.push(alert);
+    } else {
+      this.operationalInbox.push(alert);
+    }
+
+    const delivery = await this.delivery.deliver(target, alert);
+    this.deliveryLog.push(delivery);
+    while (this.deliveryLog.length > MAX_DELIVERY_LOG_ENTRIES) {
+      this.deliveryLog.shift();
+    }
+
+    if (this.otelExporter.isEnabled() || this.syslogExporter.isEnabled()) {
+      const telemetryEvent: DecoyTelemetryEvent = {
+        channel: target,
+        alert,
+        delivery,
+        startedAtMs,
+        completedAtMs: this.nowFn(),
+      };
+      await Promise.all([
+        this.otelExporter.emit(telemetryEvent),
+        this.syslogExporter.emit(telemetryEvent),
+      ]);
+    }
+
+    return delivery;
   }
 
   public getStats(): DecoyStats {
@@ -644,6 +723,8 @@ export class DecoyEngine {
       operationalAlertsEmitted: this.operationalInbox.length,
       testAlertsEmitted: this.testInbox.length,
       dedupSuppressed: this.dedupSuppressed,
+      rateLimited: this.rateLimited,
+      storageErrors: this.storageErrors,
       scenarioProbes: this.scenarioProbes,
       activeScenarioCount: this.activeScenarios.length,
     };
@@ -651,6 +732,52 @@ export class DecoyEngine {
 
   public getStorageErrorCount(): number {
     return this.storageErrors;
+  }
+
+  public getRateLimitedCount(): number {
+    return this.rateLimited;
+  }
+
+  public getDeliveryReliability(): DeliveryReliabilitySnapshot {
+    return this.delivery.getReliabilitySnapshot();
+  }
+
+  public getRecentDeliveryFailures(target?: DeliveryChannel): readonly DeliveryFailureEvent[] {
+    return this.delivery.getRecentFailures(target);
+  }
+
+  public getObservabilityStats(): ObservabilitySinkCounters {
+    return {
+      otel: this.otelExporter.getStatus(),
+      syslog: this.syslogExporter.getStatus(),
+    };
+  }
+
+  public getReliabilitySnapshot(): DecoyReliabilitySnapshot {
+    return {
+      stats: this.getStats(),
+      delivery: this.getDeliveryReliability(),
+      observability: this.getObservabilityStats(),
+    };
+  }
+
+  public isMetricsEnabled(): boolean {
+    return this.metricsEnabled;
+  }
+
+  public getMetricsPath(): string {
+    return this.metricsPath;
+  }
+
+  public getSecretsToRedact(): readonly (string | undefined)[] {
+    return this.secretsToRedact;
+  }
+
+  public formatMetrics(options?: { openMetrics?: boolean }): string {
+    return formatPrometheusMetrics(this.getReliabilitySnapshot(), {
+      openMetrics: options?.openMetrics,
+      secretsToRedact: this.secretsToRedact,
+    });
   }
 
   public getOperationalInbox(): readonly DecoyAlertPayload[] {

@@ -27,6 +27,7 @@ export const PUBLIC_PROXY_MARKER_HEADER = "x-luregate-public-proxy";
 export const PRIVATE_CONTROL_PATH_PREFIXES = [
   "/health",
   "/inbox",
+  "/metrics",
   "/decoy/self-test",
   "/decoy/exercise",
 ] as const;
@@ -143,6 +144,12 @@ export function redactSensitiveText(
     "$1$2[REDACTED]",
   );
 
+  // Redact raw IPv6 addresses (full 8-group, compressed with ::, or IPv4-mapped) without matching ISO timestamps
+  out = out.replace(
+    /(?<![A-Za-z0-9:])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:)+:(?:[0-9a-fA-F]{1,4}:)*(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{1,4})?|::(?:[0-9a-fA-F]{1,4}:)*(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{1,4}))(?![A-Za-z0-9:])/g,
+    "[REDACTED_IP]",
+  );
+
   // Redact raw IPv4 addresses while leaving 3-segment semver strings intact
   out = out.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, (match, a, b, c, d) => {
     const octets = [Number(a), Number(b), Number(c), Number(d)];
@@ -150,6 +157,51 @@ export function redactSensitiveText(
   });
 
   return out;
+}
+
+function expandSecretValues(extraSecrets: readonly (string | undefined)[] = []): string[] {
+  const expanded: string[] = [];
+  for (const secret of extraSecrets) {
+    if (!secret) continue;
+    expanded.push(secret);
+    if (/^https?:\/\//i.test(secret)) {
+      try {
+        const parsed = new URL(secret);
+        if (parsed.hostname && parsed.hostname.length >= 4) {
+          expanded.push(parsed.hostname);
+        }
+        if (parsed.host && parsed.host !== parsed.hostname && parsed.host.length >= 4) {
+          expanded.push(parsed.host);
+        }
+        if (parsed.pathname && parsed.pathname.length >= 6) {
+          expanded.push(parsed.pathname);
+        }
+      } catch {
+        // ignore unparseable URL secret
+      }
+    }
+  }
+  return expanded;
+}
+
+/**
+ * Strictly redacts operational error strings for failure logs, OTLP spans, and Syslog:
+ * - replaces every HTTP(S) URL completely with `[REDACTED_URL]` (never exposing webhook hosts or paths),
+ * - strips configured secrets, tokens, cookies, Authorization headers, and raw IPv4/IPv6 addresses,
+ * - flattens control characters / newlines and bounds length.
+ */
+export function redactOperationalError(
+  input: string,
+  extraSecrets: readonly (string | undefined)[] = [],
+  maxLength = 240,
+): string {
+  const withoutUrls = input.replace(/https?:\/\/[^\s"'<>]+/gi, "[REDACTED_URL]");
+  const redacted = redactSensitiveText(withoutUrls, expandSecretValues(extraSecrets));
+  const flattened = redacted.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (flattened.length <= maxLength) {
+    return flattened;
+  }
+  return `${flattened.slice(0, Math.max(1, maxLength - 3))}...`;
 }
 
 // Unknown paths can contain opaque credentials that pattern matching cannot identify.

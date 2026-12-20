@@ -6,6 +6,10 @@ import {
   type LureScenarioTemplate,
 } from "./catalog/schema.js";
 import { DecoyEngine } from "./engine.js";
+import {
+  OPENMETRICS_CONTENT_TYPE,
+  PROMETHEUS_CONTENT_TYPE,
+} from "./observability/metrics.js";
 import { SYNTHETIC_ARCHIVES } from "./scenarios/archived-export.js";
 import { handleScenarioRequest } from "./engines/runtime.js";
 import {
@@ -15,7 +19,7 @@ import {
   isPublicProxyRequest,
   type RedactedRequestLogEntry,
 } from "./redaction.js";
-import type { DecoyAlertPayload } from "./types.js";
+import type { DecoyAlertPayload, DeliveryFailureEvent } from "./types.js";
 
 export interface DecoyServerOptions {
   onLog?: (entry: RedactedRequestLogEntry) => void;
@@ -108,17 +112,39 @@ function renderNoticeHtml(releaseVersion: string): string {
 </html>`;
 }
 
-function renderInboxHtml(alerts: readonly DecoyAlertPayload[], testAlerts: readonly DecoyAlertPayload[]): string {
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInboxHtml(
+  alerts: readonly DecoyAlertPayload[],
+  testAlerts: readonly DecoyAlertPayload[],
+  recentFailures: readonly DeliveryFailureEvent[] = [],
+): string {
   const renderCard = (a: DecoyAlertPayload) => `
     <div class="card">
       <div class="row">
-        <span class="pill ${a.status === "exercise" ? "ok" : "lure"}">◈ ${a.status.toUpperCase()} · ${a.scenario}</span>
-        <span class="mono muted">${a.environment} · v${a.releaseVersion} · #${a.journeyId}</span>
+        <span class="pill ${a.status === "exercise" ? "ok" : "lure"}">◈ ${escapeHtml(a.status.toUpperCase())} · ${escapeHtml(a.scenario)}</span>
+        <span class="mono muted">${escapeHtml(a.environment)} · v${escapeHtml(a.releaseVersion)} · #${escapeHtml(a.journeyId)}</span>
       </div>
-      <div style="margin-top:10px; font-size:13px;">${a.note}</div>
+      <div style="margin-top:10px; font-size:13px;">${escapeHtml(a.note)}</div>
       <div class="timeline mono">
-        ${a.timeline.map((e) => `<div><span class="muted">${e.timestamp}</span> ${e.stage}</div>`).join("")}
+        ${a.timeline.map((e) => `<div><span class="muted">${escapeHtml(e.timestamp)}</span> ${escapeHtml(e.stage)}</div>`).join("")}
       </div>
+    </div>`;
+
+  const renderFailure = (f: DeliveryFailureEvent) => `
+    <div class="card">
+      <div class="row">
+        <span class="pill lure">! ${escapeHtml(f.target.toUpperCase())} · ${escapeHtml(f.scenario)}</span>
+        <span class="mono muted">${escapeHtml(f.timestamp)} · #${escapeHtml(f.journeyId)} · attempts=${f.attempts}${f.statusCode !== undefined ? ` · HTTP ${f.statusCode}` : ""}</span>
+      </div>
+      <div class="mono muted" style="margin-top:8px;">${escapeHtml(f.error)}</div>
     </div>`;
 
   return `<!DOCTYPE html>
@@ -150,6 +176,8 @@ function renderInboxHtml(alerts: readonly DecoyAlertPayload[], testAlerts: reado
     ${alerts.length ? alerts.map(renderCard).join("") : '<p class="muted">No operational alerts.</p>'}
     <h3>CI self-tests (${testAlerts.length})</h3>
     ${testAlerts.length ? testAlerts.map(renderCard).join("") : '<p class="muted">No self-tests recorded.</p>'}
+    <h3>Recent delivery failures (${recentFailures.length})</h3>
+    ${recentFailures.length ? recentFailures.map(renderFailure).join("") : '<p class="muted">No delivery failures recorded.</p>'}
   </div>
 </body>
 </html>`;
@@ -219,37 +247,39 @@ export function createDecoyServer(engine: DecoyEngine, options: DecoyServerOptio
 
     if (options.onLog) {
       res.once("finish", () => {
-        const cfgSummary = engine.getConfigSummary();
         options.onLog?.(
           buildRedactedRequestLogEntry({
             method,
             url: rawUrl,
             statusCode: res.statusCode,
             durationMs: Date.now() - startedAt,
-            extraSecrets: [
-              cfgSummary.testSecret,
-              cfgSummary.operationalWebhookUrl,
-              cfgSummary.testWebhookUrl,
-            ],
+            extraSecrets: engine.getSecretsToRedact(),
           }),
         );
       });
     }
 
-    // Defense-in-depth: refuse private control/health routes when marked as public proxy ingress.
+    // Defense-in-depth: refuse private control/health/metrics routes when marked as public proxy ingress.
     if (isPublicProxyRequest(req.headers) && isPrivateControlPath(pathname)) {
       sendJson(res, 403, { error: "Control route is private and unavailable on public ingress." });
       return;
     }
 
     if (method === "GET" && pathname === "/health") {
-      const stats = engine.getStats();
+      const reliability = engine.getReliabilitySnapshot();
       sendJson(res, 200, {
         service: "luregate-decoy",
-        enabled: stats.enabled,
-        environment: stats.environment,
-        releaseVersion: stats.releaseVersion,
-        activeScenarioCount: stats.activeScenarioCount,
+        enabled: reliability.stats.enabled,
+        environment: reliability.stats.environment,
+        releaseVersion: reliability.stats.releaseVersion,
+        activeScenarioCount: reliability.stats.activeScenarioCount,
+        reliability: {
+          rateLimited: reliability.stats.rateLimited,
+          storageErrors: reliability.stats.storageErrors,
+          delivery: reliability.delivery.channels,
+          recentFailureCount: reliability.delivery.recentFailures.length,
+          observability: reliability.observability,
+        },
       });
       return;
     }
@@ -261,16 +291,46 @@ export function createDecoyServer(engine: DecoyEngine, options: DecoyServerOptio
         return;
       }
       const wantsJson = (req.headers.accept ?? "").includes("application/json");
+      const reliability = engine.getReliabilitySnapshot();
       if (wantsJson) {
         sendJson(res, 200, {
-          stats: engine.getStats(),
+          stats: reliability.stats,
           operational: engine.getOperationalInbox(),
           test: engine.getTestInbox(),
           deliveries: engine.getDeliveryLog(),
+          reliability,
         });
       } else {
-        sendHtml(res, 200, renderInboxHtml(engine.getOperationalInbox(), engine.getTestInbox()));
+        sendHtml(
+          res,
+          200,
+          renderInboxHtml(
+            engine.getOperationalInbox(),
+            engine.getTestInbox(),
+            reliability.delivery.recentFailures,
+          ),
+        );
       }
+      return;
+    }
+
+    if (method === "GET" && pathname === engine.getMetricsPath()) {
+      if (!engine.isMetricsEnabled()) {
+        sendJson(res, 404, { error: "Not found." });
+        return;
+      }
+      if (!isPrivateRemoteAddress(req.socket.remoteAddress)) {
+        sendJson(res, 403, { error: "Metrics endpoint is restricted to private network access." });
+        return;
+      }
+      const openMetrics = (req.headers.accept ?? "").includes("application/openmetrics-text");
+      const metricsBody = engine.formatMetrics({ openMetrics });
+      res.writeHead(200, {
+        "content-type": openMetrics ? OPENMETRICS_CONTENT_TYPE : PROMETHEUS_CONTENT_TYPE,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      res.end(metricsBody);
       return;
     }
 
