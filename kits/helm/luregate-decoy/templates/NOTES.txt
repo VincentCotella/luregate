@@ -8,8 +8,9 @@ WARNING: image.digest is empty. Pin the container image by SHA256 digest in prod
 {{- if .Values.ingress.enabled }}
 
 WARNING: Ingress is enabled with ingress-nginx-specific annotations. Verify your controller
-denies /decoy/self-test and /decoy/exercise, never routes /health or /inbox, strips sensitive
-request headers, enforces Cache-Control: no-store, strips Set-Cookie, and disables access logs.
+denies /decoy/self-test, /decoy/exercise, /decoy/metrics, and /metrics with 403 and
+Cache-Control: no-store, never routes /health, /inbox, or /metrics to Decoy, strips sensitive
+request headers, strips Set-Cookie, and disables access logs.
 {{- end }}
 
 Verify over port-forward (keeps control routes off public ingress):

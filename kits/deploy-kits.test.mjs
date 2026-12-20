@@ -54,20 +54,121 @@ function hasCommand(cmd) {
   return res.status === 0;
 }
 
-function assertIngressNginxParity(content, label) {
-  // Control-route blocking (case-insensitive, trailing slash, subpaths)
-  assert.match(
-    content,
-    /location\s+~\*\s+\^\/decoy\/\(self-test\|exercise\)\(\/\|\$\)/,
-    `${label}: must block /decoy/(self-test|exercise) case-insensitively`,
-  );
-  assert.match(content, /return\s+403;/, `${label}: must return 403 for private control routes`);
+const PRIVATE_ROUTES = [
+  "/decoy/self-test",
+  "/decoy/self-test/",
+  "/decoy/self-test/extra",
+  "/decoy/SELF-TEST",
+  "/decoy/SELF-TEST/",
+  "/decoy/exercise",
+  "/decoy/exercise/",
+  "/decoy/EXERCISE/run",
+  "/decoy/metrics",
+  "/decoy/metrics/",
+  "/decoy/METRICS",
+  "/decoy/METRICS/",
+  "/decoy/metrics/sub",
+  "/metrics",
+  "/metrics/",
+  "/METRICS",
+  "/METRICS/",
+  "/metrics/prometheus",
+];
 
-  // Must never route /health or /inbox publicly
+const PUBLIC_DECOY_ROUTES = [
+  "/decoy/",
+  "/decoy/export-archive",
+  "/decoy/export-archive/request",
+  "/decoy/export-archive/redeem",
+  "/decoy/export-archive/metrics-note",
+  "/decoy/metrics-x",
+  "/decoy/self-test-notes",
+  "/decoy/exercise-info",
+];
+
+const UNROUTED_NON_DECOY_ROUTES = [
+  "/",
+  "/health",
+  "/inbox",
+  "/metrics-api",
+  "/api/metrics",
+];
+
+function compileGoCaseInsensitiveRegex(pattern, label) {
+  assert.ok(
+    pattern.startsWith("(?i)"),
+    `${label}: expected case-insensitive (?i) regex, got: ${pattern}`,
+  );
+  return new RegExp(pattern.slice(4), "i");
+}
+
+function parseNginxDenyLocations(content, label) {
+  const blocks = [];
+  const locRe = /location\s+~\*\s+(\S+)\s*\{([^}]*)\}/g;
+  for (const match of content.matchAll(locRe)) {
+    const [, pattern, body] = match;
+    blocks.push({
+      pattern,
+      regex: new RegExp(pattern, "i"),
+      accessLogOff: /\baccess_log\s+off;/.test(body),
+      noStore: /add_header\s+Cache-Control\s+"no-store"\s+always;/.test(body),
+      status: /\breturn\s+403;/.test(body) ? 403 : null,
+    });
+  }
+  assert.ok(blocks.length >= 3, `${label}: expected at least 3 regex deny location blocks`);
+  return blocks;
+}
+
+function assertIngressNginxParity(content, label) {
+  // Control and metrics route blocking (case-insensitive, trailing slash, subpaths)
+  const expectedDenyPatterns = [
+    "^/decoy/(self-test|exercise)(/|$)",
+    "^/decoy/metrics(/|$)",
+    "^/metrics(/|$)",
+  ];
+  const denyLocations = parseNginxDenyLocations(content, label);
+  for (const expected of expectedDenyPatterns) {
+    const loc = denyLocations.find((item) => item.pattern === expected);
+    assert.ok(loc, `${label}: missing location ~* ${expected}`);
+    assert.equal(loc.status, 403, `${label}: ${expected} must return 403`);
+    assert.equal(loc.accessLogOff, true, `${label}: ${expected} must disable access_log`);
+    assert.equal(
+      loc.noStore,
+      true,
+      `${label}: ${expected} must add Cache-Control "no-store" always`,
+    );
+  }
+
+  // Routing simulation: private control/metrics routes denied, public decoy routes preserved
+  for (const path of PRIVATE_ROUTES) {
+    assert.equal(
+      denyLocations.some((loc) => loc.regex.test(path)),
+      true,
+      `${label}: must deny private route ${path}`,
+    );
+  }
+  for (const path of PUBLIC_DECOY_ROUTES) {
+    assert.equal(
+      denyLocations.some((loc) => loc.regex.test(path)),
+      false,
+      `${label}: must not deny public decoy route ${path}`,
+    );
+    assert.equal(path.startsWith("/decoy/"), true, `${label}: expected /decoy/ prefix for ${path}`);
+  }
+  for (const path of UNROUTED_NON_DECOY_ROUTES) {
+    assert.equal(
+      denyLocations.some((loc) => loc.regex.test(path)),
+      false,
+      `${label}: must not false-match non-private route ${path}`,
+    );
+    assert.equal(path.startsWith("/decoy/"), false, `${label}: must not proxy ${path} to Decoy`);
+  }
+
+  // Must never route /health, /inbox, or /metrics publicly
   assert.doesNotMatch(
     content,
-    /path:\s*\/(health|inbox)\b/,
-    `${label}: must never route /health or /inbox publicly`,
+    /path:\s*\/(health|inbox|metrics)\b/,
+    `${label}: must never route /health, /inbox, or /metrics publicly`,
   );
 
   // Public proxy marker
@@ -132,12 +233,58 @@ describe("Caddy kit security parity", () => {
   const caddy = readRepoFile("kits/caddy/Caddyfile.decoy");
   const readme = readRepoFile("kits/caddy/README.md");
 
-  test("blocks private control routes and excludes /health and /inbox", () => {
-    assert.match(caddy, /path_regexp\s+\(\?i\)\^\/decoy\/\(self-test\|exercise\)\(\/\|\$\)/);
-    assert.match(caddy, /respond\s+"Forbidden"\s+403/);
+  test("blocks private control and metrics routes, preserves public /decoy/ routing, and excludes /health and /inbox", () => {
+    const denyMatch = caddy.match(/@luregate_private_control\s+path_regexp\s+(\S+)/);
+    assert.ok(denyMatch, "missing @luregate_private_control path_regexp");
+    const denyRegex = compileGoCaseInsensitiveRegex(denyMatch[1], "Caddy deny");
+
+    const handleBlockMatch = caddy.match(/handle\s+@luregate_private_control\s*\{([^}]*)\}/);
+    assert.ok(handleBlockMatch, "missing handle @luregate_private_control block");
+    assert.match(handleBlockMatch[1], /\blog_skip\b/);
+    assert.match(handleBlockMatch[1], /\bheader\s+Cache-Control\s+"no-store"/);
+    assert.match(handleBlockMatch[1], /\brespond\s+"Forbidden"\s+403\b/);
+
+    const excludeMatch = caddy.match(/not\s+path_regexp\s+(\S+)/);
+    assert.ok(excludeMatch, "missing not path_regexp exclusion on @luregate_public_decoy");
+    const excludeRegex = compileGoCaseInsensitiveRegex(excludeMatch[1], "Caddy public exclude");
     assert.match(caddy, /path\s+\/decoy\/\*/);
-    assert.match(caddy, /not\s+path_regexp\s+\(\?i\)\^\/decoy\/\(self-test\|exercise\)\(\/\|\$\)/);
-    assert.doesNotMatch(caddy, /^\s*(?:path|handle)\s+\/(health|inbox)\b/m);
+    assert.doesNotMatch(caddy, /^\s*(?:path|handle)\s+\/(health|inbox|metrics)\b/m);
+
+    // Caddy `path /decoy/*` matches case-insensitively in Caddy v2.
+    const matchesPublicDecoy = (p) => /^\/decoy\//i.test(p) && !excludeRegex.test(p);
+
+    for (const path of PRIVATE_ROUTES) {
+      assert.equal(denyRegex.test(path), true, `Caddy must deny private route ${path}`);
+      if (path.toLowerCase().startsWith("/decoy/")) {
+        assert.equal(
+          excludeRegex.test(path),
+          true,
+          `Caddy public matcher must exclude private decoy route ${path}`,
+        );
+      }
+      assert.equal(matchesPublicDecoy(path), false, `Caddy must never proxy private route ${path}`);
+    }
+
+    for (const path of PUBLIC_DECOY_ROUTES) {
+      assert.equal(denyRegex.test(path), false, `Caddy must not deny public decoy route ${path}`);
+      assert.equal(
+        matchesPublicDecoy(path),
+        true,
+        `Caddy must preserve public decoy route ${path}`,
+      );
+    }
+
+    for (const path of UNROUTED_NON_DECOY_ROUTES) {
+      assert.equal(denyRegex.test(path), false, `Caddy must not false-match ${path}`);
+      assert.equal(matchesPublicDecoy(path), false, `Caddy must not proxy ${path} to Decoy`);
+    }
+
+    // Documented limitation: single-slash regex does not collapse duplicate slashes.
+    assert.equal(
+      denyRegex.test("/decoy//metrics"),
+      false,
+      "regression marker: duplicate-slash limit is documented, not hidden",
+    );
   });
 
   test("sets X-Luregate-Public-Proxy and strips all 8 sensitive request headers", () => {
@@ -157,10 +304,14 @@ describe("Caddy kit security parity", () => {
     assert.match(caddy, /\blog_skip\b/);
   });
 
-  test("README documents install, verification, kill-switch, and clean removal", () => {
+  test("README documents install, verification, limitations, kill-switch, and clean removal", () => {
     assert.match(readme, /caddy validate/);
     assert.match(readme, /systemctl reload caddy/);
     assert.match(readme, /curl\s+-sS/);
+    assert.match(readme, /\/decoy\/metrics/);
+    assert.match(readme, /\/metrics/);
+    assert.match(readme, /## Limitations/);
+    assert.match(readme, /duplicate slashes/i);
     assert.match(readme, /DISABLE/);
     assert.match(readme, /rm\s+-f\s+\/etc\/caddy\/Caddyfile\.decoy/);
   });
@@ -267,9 +418,14 @@ describe("Kubernetes kit invariants and security parity", () => {
     assert.doesNotMatch(kustomization, /^\s*-\s*secret\.example\.yaml/m);
   });
 
-  test("README documents deploy, verification, kill-switch, and clean removal", () => {
+  test("README documents deploy, verification, limitations, kill-switch, and clean removal", () => {
     assert.match(readme, /kubectl apply -k/);
     assert.match(readme, /self-test/);
+    assert.match(readme, /\/decoy\/metrics/);
+    assert.match(readme, /\/metrics/);
+    assert.match(readme, /## Limitations/);
+    assert.match(readme, /allow-snippet-annotations/);
+    assert.match(readme, /merge_slashes/);
     assert.match(readme, /touch \/run\/luregate\/DISABLE/);
     assert.match(readme, /kubectl delete -k/);
     assert.match(readme, /kubectl delete namespace luregate-decoy/);
@@ -331,12 +487,20 @@ describe("Helm chart invariants and security parity", () => {
     assertIngressNginxParity(ingress, "kits/helm/luregate-decoy/templates/ingress.yaml");
   });
 
-  test("README documents install, verification, kill-switch, and clean uninstall", () => {
+  test("README and NOTES document install, verification, limitations, kill-switch, and clean uninstall", () => {
+    const notes = readRepoFile("kits/helm/luregate-decoy/templates/NOTES.txt");
     assert.match(readme, /helm upgrade --install/);
     assert.match(readme, /helm template/);
     assert.match(readme, /self-test/);
+    assert.match(readme, /\/decoy\/metrics/);
+    assert.match(readme, /\/metrics/);
+    assert.match(readme, /## Limitations/);
+    assert.match(readme, /allow-snippet-annotations/);
+    assert.match(readme, /merge_slashes/);
     assert.match(readme, /touch \/run\/luregate\/DISABLE/);
     assert.match(readme, /helm uninstall/);
+    assert.match(notes, /\/decoy\/metrics/);
+    assert.match(notes, /\/metrics/);
   });
 });
 

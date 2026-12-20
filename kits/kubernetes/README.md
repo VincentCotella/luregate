@@ -48,15 +48,27 @@ Public Ingress checks (once `ingress.yaml` is enabled):
 # Public decoy route should NOT return 403 and must set Cache-Control: no-store
 curl -sS -D - -o /dev/null https://decoy.example.invalid/decoy/
 
-# Private control routes must return 403 (exact, trailing slash, subpaths, case variants)
+# Private control and metrics routes must return 403 (exact, trailing slash, subpaths, case variants)
 curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/decoy/self-test
 curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/decoy/SELF-TEST/
 curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/decoy/exercise
+curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/decoy/metrics
+curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/decoy/METRICS/
+curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/metrics
+curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/METRICS/
 
 # Internal routes must never be routed publicly to Decoy
 curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/health
 curl -sS -o /dev/null -w "%{http_code}\n" https://decoy.example.invalid/inbox
 ```
+
+## Limitations
+
+- **Shared-host `/metrics` conflict:** `nginx.ingress.kubernetes.io/server-snippet` applies to the entire `server` block for `host`. If another Ingress on the same host exposes a business `/metrics` endpoint, remove or narrow the `^/metrics(/|$)` location block in [`ingress.yaml`](./ingress.yaml) (`spec.rules` never routes `/metrics` to Decoy).
+- **Snippet annotations required:** `ingress-nginx` disables `server-snippet` and `configuration-snippet` by default unless `allow-snippet-annotations` is enabled. If snippets are disabled or ignored (or another controller is used), the `403` deny rules and header stripping will not take effect.
+- **Path normalization edge cases:** Nginx `location ~*` relies on default `merge_slashes on` to collapse duplicate slashes (such as `/decoy//metrics`). `@luregate/decoy` also refuses private routes when `X-Luregate-Public-Proxy: 1` is set as defense in depth.
+- **Private metrics scraping:** keep `/metrics` off public Ingress. The default [`networkpolicy.yaml`](./networkpolicy.yaml) only allows TCP `4040` from namespaces labeled `luregate.dev/ingress-allowed: "true"`; scrape over `port-forward` or an explicit internal scraper policy.
+- **Static verification only without `kubectl`:** `kits/deploy-kits.test.mjs` skips `kubectl kustomize` when `kubectl` is absent; run it and validate against your target controller before applying.
 
 ## 3. Instant kill-switch
 

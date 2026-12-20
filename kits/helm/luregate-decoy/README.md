@@ -50,7 +50,15 @@ curl -sf http://127.0.0.1:4040/health
 luregate self-test --url http://127.0.0.1:4040 --secret "$LUREGATE_TEST_SECRET" --expect-version "0.1.0"
 ```
 
-When Ingress is enabled, also verify `/decoy/self-test` and `/decoy/exercise` return `403`, `/health` and `/inbox` are not routed publicly, and `/decoy/` returns `Cache-Control: no-store`.
+When Ingress is enabled, also verify `/decoy/self-test`, `/decoy/exercise`, `/decoy/metrics`, and `/metrics` (exact, trailing slash, subpaths, case variants) return `403` with `Cache-Control: no-store`, `/health` and `/inbox` are not routed publicly, and `/decoy/` returns `Cache-Control: no-store`.
+
+## Limitations
+
+- **Shared-host `/metrics` conflict:** `nginx.ingress.kubernetes.io/server-snippet` applies to the entire `server` block for the Ingress host. If another Ingress on the same host exposes a business `/metrics` endpoint, remove or narrow the `^/metrics(/|$)` block (`spec.rules` never routes `/metrics` to Decoy).
+- **Snippet annotations required and override hazard:** `ingress-nginx` disables `server-snippet` and `configuration-snippet` by default unless `allow-snippet-annotations` is enabled. If snippets are disabled or ignored (or another controller is used), the `403` deny rules and header stripping will not take effect. In addition, setting `nginx.ingress.kubernetes.io/server-snippet` in `ingress.annotations` duplicates/overrides the default annotation key rather than merging it—preserve all private deny rules if customizing it.
+- **Path normalization edge cases:** Nginx `location ~*` relies on default `merge_slashes on` to collapse duplicate slashes (such as `/decoy//metrics`). `@luregate/decoy` also refuses private routes when `X-Luregate-Public-Proxy: 1` is set as defense in depth.
+- **Private metrics scraping:** keep `/metrics` off public Ingress. The default `NetworkPolicy` only allows TCP `4040` from namespaces matching `networkPolicy.ingressNamespaceLabels`; scrape over `port-forward` or an explicit internal scraper policy.
+- **Static verification only without `helm`:** `kits/deploy-kits.test.mjs` skips `helm template` when `helm` is absent; run `helm template` and validate against your target controller before installing.
 
 ## 3. Instant kill-switch
 

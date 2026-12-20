@@ -2,12 +2,24 @@
 # WARNING: The annotations below are controller-specific to ingress-nginx and require
 # allow-snippet-annotations to be enabled on the controller. If you use Traefik, Cilium,
 # Envoy Gateway, or another controller, translate every rule before exposing /decoy/:
-# - Deny /decoy/self-test and /decoy/exercise (case-insensitive, trailing slash, subpaths).
-# - Never route /health or /inbox publicly.
+# - Deny /decoy/self-test, /decoy/exercise, /decoy/metrics, and /metrics
+#   (case-insensitive, trailing slash, subpaths) with HTTP 403 and Cache-Control: no-store.
+# - Never route /health, /inbox, or /metrics publicly.
 # - Set X-Luregate-Public-Proxy: 1 and strip all 8 sensitive request headers.
 # - Set Cache-Control: no-store and strip Set-Cookie on responses.
 # - Bound upstream timeouts to 5s.
 # - Disable or strictly redact access logs.
+#
+# Limitations:
+# - `server-snippet` applies to the entire `server` block for the Ingress host. If another
+#   Ingress on the same host serves a business `/metrics` endpoint, remove or narrow the
+#   `^/metrics(/|$)` location block below (`spec.rules` never routes `/metrics` to Decoy).
+# - `server-snippet` and `configuration-snippet` are disabled by default in modern
+#   ingress-nginx releases unless `allow-snippet-annotations` is enabled. If disabled or
+#   ignored, the 403 deny rules and header stripping will NOT run; do not expose `/decoy/`
+#   until equivalent rules are enforced by your controller.
+# - Nginx regex matching assumes default `merge_slashes on` to collapse duplicate slashes
+#   (e.g. `/decoy//metrics`). Decoy also rejects `X-Luregate-Public-Proxy: 1` as defense in depth.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -24,6 +36,17 @@ metadata:
     nginx.ingress.kubernetes.io/server-snippet: |
       location ~* ^/decoy/(self-test|exercise)(/|$) {
           access_log off;
+          add_header Cache-Control "no-store" always;
+          return 403;
+      }
+      location ~* ^/decoy/metrics(/|$) {
+          access_log off;
+          add_header Cache-Control "no-store" always;
+          return 403;
+      }
+      location ~* ^/metrics(/|$) {
+          access_log off;
+          add_header Cache-Control "no-store" always;
           return 403;
       }
     nginx.ingress.kubernetes.io/configuration-snippet: |

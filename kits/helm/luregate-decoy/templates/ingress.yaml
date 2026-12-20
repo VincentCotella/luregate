@@ -2,6 +2,14 @@
 # WARNING: Default annotations target ingress-nginx and require allow-snippet-annotations.
 # If you use another ingress controller (Traefik, Cilium, Envoy Gateway), translate all rules
 # before exposing /decoy/ publicly.
+# Limitations:
+# - `server-snippet` applies to the entire `server` block for the Ingress host; if a business
+#   application exposes `/metrics` on the same host, remove or narrow the `^/metrics(/|$)` block.
+# - Overriding `nginx.ingress.kubernetes.io/server-snippet` via `.Values.ingress.annotations`
+#   produces duplicate YAML keys/overrides the default deny blocks; preserve all private deny
+#   rules (/decoy/self-test, /decoy/exercise, /decoy/metrics, /metrics) if you customize it.
+# - Nginx regex matching assumes default `merge_slashes on` for duplicate slashes (e.g.
+#   `/decoy//metrics`). Decoy also rejects `X-Luregate-Public-Proxy: 1` as defense in depth.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -17,6 +25,17 @@ metadata:
     nginx.ingress.kubernetes.io/server-snippet: |
       location ~* ^/decoy/(self-test|exercise)(/|$) {
           access_log off;
+          add_header Cache-Control "no-store" always;
+          return 403;
+      }
+      location ~* ^/decoy/metrics(/|$) {
+          access_log off;
+          add_header Cache-Control "no-store" always;
+          return 403;
+      }
+      location ~* ^/metrics(/|$) {
+          access_log off;
+          add_header Cache-Control "no-store" always;
           return 403;
       }
     nginx.ingress.kubernetes.io/configuration-snippet: |
