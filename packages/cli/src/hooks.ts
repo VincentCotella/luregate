@@ -47,7 +47,7 @@ const HOOKS_USAGE = [
   "  luregate hooks install [dir] [--native] [--pre-commit] [--husky] [--lefthook] [--agents] [--claude] [--cursor] [--all-guidance] [--apply] [--json]",
   "  luregate hooks uninstall [dir] [--native] [--pre-commit] [--husky] [--lefthook] [--agents] [--claude] [--cursor] [--all-guidance] [--all-hooks] [--all] [--apply] [--json]",
   "  luregate hooks status [dir] [--json]",
-  "  luregate hooks run [dir] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]",
+  "  luregate hooks run [dir] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--gitlab-sast-out <file>] [--config <path>]",
 ].join("\n");
 
 export function parseHooksArgs(args: string[]): ParsedHooksArgs {

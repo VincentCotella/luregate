@@ -51,6 +51,12 @@ const SYNTHETIC_SECRETS = Object.freeze({
   importedGitleaksSecret: ["ghp_", "agentMatrixImportToken0123456789abcd"].join(""),
 });
 
+// Keep keys in canonical order so the expected digest is independent of the CLI.
+const RELEASE_POLICY = JSON.stringify({ projectName: "agent-matrix", schemaVersion: "0.1.0", secrets: { enabled: true } });
+const POLICY_DIGEST = "sha256:" + createHash("sha256").update(RELEASE_POLICY).digest("hex");
+const ATTEST_ARGS = ["release", "attest", "--report", "report.json", "--release", "1.0.0", "--json"];
+const VERIFY_ARGS = ["release", "verify", "--manifest", "manifest.json", "--expect-release", "1.0.0", "--json"];
+
 export const USAGE = `Usage: node scripts/benchmark-agent-matrix.mjs [options]
 
 Options:
@@ -931,6 +937,95 @@ export function buildWorkflowMatrix() {
       },
     },
     {
+      id: "check-ci-exports",
+      group: "check",
+      description: "Compare SARIF and GitLab SAST fingerprints for one offline finding",
+      command: ["check", "--offline", "--json", "--sarif-out", "report.sarif", "--gitlab-sast-out", "gl-sast-report.json"],
+      fixture: "nextjs-supabase",
+      template: "nextjs-inited",
+      contract: "agent-json-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "finding",
+      expectedCommand: "check",
+      zeroWrites: false,
+      prepare(cwd) {
+        writeFileSync(join(cwd, ".env.local"), `NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=${SYNTHETIC_SECRETS.supabaseBrowserLeak}\n`);
+      },
+      verify(parsed, res, failures, cwd) {
+        assertSecretRedacted(res, SYNTHETIC_SECRETS.supabaseBrowserLeak, failures);
+        try {
+          const sarif = readFileSync(join(cwd, "report.sarif"), "utf8");
+          const sast = readFileSync(join(cwd, "gl-sast-report.json"), "utf8");
+          if ([sarif, sast].some((text) => text.includes(SYNTHETIC_SECRETS.supabaseBrowserLeak))) {
+            failures.push("Raw synthetic secret leaked in an exported report.");
+          }
+          const results = JSON.parse(sarif).runs[0].results;
+          const vulns = JSON.parse(sast).vulnerabilities;
+          const id = results[0]?.partialFingerprints?.["luregate/v1"];
+          if (parsed.summary?.failed !== 1 || results.length !== 1 || vulns.length !== 1 ||
+              results[0].ruleId !== "SEC-01" || !id || id !== vulns[0].cve) {
+            failures.push("Expected one SEC-01 finding with matching SARIF and GitLab fingerprints.");
+          }
+        } catch {
+          failures.push("Missing or malformed SARIF or GitLab SAST report.");
+        }
+      },
+    },
+    {
+      id: "release-attest",
+      group: "release",
+      description: "Preview an unsigned manifest from a passing offline report",
+      command: ATTEST_ARGS,
+      fixture: "nextjs-supabase",
+      template: "release-report",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "release attest",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.policyDigest !== POLICY_DIGEST || parsed.releaseVersion !== "1.0.0" ||
+            parsed.overallStatus !== "pass" || parsed.signature !== undefined) {
+          failures.push("Unexpected unsigned release manifest or policy digest.");
+        }
+      },
+    },
+    {
+      id: "release-verify",
+      group: "release",
+      description: "Verify the expected release and independently pinned fixture policy",
+      command: [...VERIFY_ARGS, "--expect-policy-digest", POLICY_DIGEST],
+      fixture: "nextjs-supabase",
+      template: "release-manifest",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "release verify",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.verified !== true || parsed.checks?.policyDigestMatches !== true ||
+            parsed.checks?.releaseMatches !== true) failures.push("Release or policy verification failed.");
+      },
+    },
+    {
+      id: "release-verify-missing-policy",
+      group: "release",
+      description: "Reject verification without an expected policy digest",
+      command: VERIFY_ARGS,
+      fixture: "nextjs-supabase",
+      template: "release-manifest",
+      contract: "agent-json-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "finding",
+      expectedCommand: "release verify",
+      zeroWrites: true,
+      verify(parsed, _res, failures) {
+        if (parsed.verified !== false || !parsed.diagnostics?.some((d) => d.code === "POLICY_DIGEST_EXPECTATION_MISSING")) {
+          failures.push("Expected rejection for missing policy digest.");
+        }
+      },
+    },
+    {
       id: "check-staged-clean",
       group: "check",
       description: "Run offline staged Git index check on clean staged change",
@@ -1139,7 +1234,8 @@ function prepareTemplates(workDir, fixturesDir, cliPath, env, neededTemplates) {
   mkdirSync(templatesDir, { recursive: true });
   const paths = {};
 
-  const needNextjsFresh =
+  const needRelease = neededTemplates.has("release-report") || neededTemplates.has("release-manifest");
+  const needNextjsFresh = needRelease ||
     neededTemplates.has("nextjs-fresh") ||
     neededTemplates.has("nextjs-inited") ||
     neededTemplates.has("nextjs-hooked");
@@ -1153,6 +1249,24 @@ function prepareTemplates(workDir, fixturesDir, cliPath, env, neededTemplates) {
     cpSync(src, dir, { recursive: true });
     initGitRepo(dir, env);
     paths["nextjs-fresh"] = dir;
+  }
+
+  if (needRelease) {
+    const dir = join(templatesDir, "release-report");
+    cpSync(paths["nextjs-fresh"], dir, { recursive: true });
+    writeFileSync(join(dir, "luregate.config.json"), RELEASE_POLICY);
+    const setup = { cwd: dir, env, timeoutMs: SETUP_TIMEOUT_MS };
+    const check = runCli(cliPath, ["check", "--offline", "--json"], setup);
+    if (check.status !== 0) throw new Error("Release fixture offline check failed.");
+    writeFileSync(join(dir, "report.json"), check.stdout);
+    paths["release-report"] = dir;
+    if (neededTemplates.has("release-manifest")) {
+      const manifestDir = join(templatesDir, "release-manifest");
+      cpSync(dir, manifestDir, { recursive: true });
+      const result = runCli(cliPath, [...ATTEST_ARGS, "--out", "manifest.json"], { ...setup, cwd: manifestDir });
+      if (result.status !== 0) throw new Error("Release fixture attestation failed.");
+      paths["release-manifest"] = manifestDir;
+    }
   }
 
   if (needNextjsInited) {

@@ -94,7 +94,7 @@ Passing checks (`SEC-OK`, `RLS-OK`) remain in `findings[]` and are omitted from 
 | `CLI_INVALID_OVERRIDE` | Invalid `--override` syntax, unknown capability, escaping root path, or conflicting enable/disable override. |
 | `CLI_OVERRIDES_FILE_ERROR` | `--overrides-file` missing, non-regular file, oversized (> 256 KiB), invalid JSON, or wrong top-level shape. |
 | `CLI_UNSAFE_PATH` | Target or Git hooks path (e.g. external `core.hooksPath`) escapes the repository boundary. |
-| `CLI_EXPORT_ERROR` | Failed to write `--json-out`, `--markdown-out`, or `--sarif-out`. |
+| `CLI_EXPORT_ERROR` | Failed to render or write `--json-out`, `--markdown-out`, `--sarif-out` or `--gitlab-sast-out`. |
 | `CLI_EXECUTION_ERROR` | Unexpected local execution or filesystem error. |
 
 ## CLI Error Envelope
@@ -132,7 +132,7 @@ For `config validate|explain|migrate --json`, file-level errors (`CFG_FILE_NOT_F
 When `luregate check` (or `check --staged` / `hooks run`) writes `--json-out <file>`:
 
 - The file written to `--json-out` uses the exact same stabilized JSON schema as `--json` stdout.
-- When both `--json` and `--json-out <file>` are passed, the file content matches `stdout` byte for byte (with a trailing newline), including any `CLI_EXPORT_ERROR` diagnostics if another export (`--sarif-out`, `--markdown-out`) fails.
+- When both `--json` and `--json-out <file>` are passed, the file content matches `stdout` byte for byte (with a trailing newline), including any `CLI_EXPORT_ERROR` diagnostics if another export (`--sarif-out`, `--markdown-out`, `--gitlab-sast-out`) fails.
 - Argument parsing errors exit `2` before running checks and before creating any export files.
 
 ## Confidentiality, Non-Truncation, and Determinism

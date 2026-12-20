@@ -81,7 +81,7 @@ Emitted by `formatGitLabSecurityReport(report)` / `buildGitLabSecurityReport(rep
 | Redaction | `name`, `description`, `solution`, and `scan.messages[].value` are redacted via `redactSecretText`. |
 
 > [!NOTE]
-> `luregate check --gitlab-sast-out <path>` can be combined with `--json-out`, `--markdown-out` / `--md-out`, and `--sarif-out` in a single check execution. Conflicting formats targeting the same resolved path fail before checks run with exit code `2` (`CLI_USAGE_ERROR` under `--json`). If rendering or writing the GitLab SAST file fails, Luregate avoids creating an empty parent directory or partial file and reports `CLI_EXPORT_ERROR` under the existing error contract (exit code `2` on passing runs, preserving exit code `1` on failing runs and `2` on incomplete runs).
+> `luregate check --gitlab-sast-out <path>` can be combined with `--json-out`, `--markdown-out` / `--md-out`, and `--sarif-out` in a single check execution. Conflicting formats targeting the same resolved path fail before checks run with exit code `2` (`CLI_USAGE_ERROR` under `--json`). Luregate renders the report before creating directories. Rendering and write failures produce `CLI_EXPORT_ERROR` under the existing error contract (exit code `2` on passing runs, preserving exit code `1` on failing runs and `2` on incomplete runs).
 
 > [!NOTE]
 > `vulnerabilities[].cve` is included alongside `id` and `identifiers` because DefectDojo's GitLab SAST importer and legacy GitLab consumers rely on it for stable deduplication. If you validate reports against a strict GitLab v15 schema revision that disallows the deprecated `cve` property, verify compatibility on your target GitLab version before enabling strict schema enforcement.
@@ -116,6 +116,7 @@ node --test scripts/json-schemas.test.mjs packages/core/dist/**/*.test.js packag
 - GitLab SAST structural validity, severity enum mapping, identifiers, normalized locations, fail-closed `scan.status: "failure"` on `incomplete` and skipped-only runs, and `skipped` exclusion from `vulnerabilities`.
 - DefectDojo reimport stability across repeated runs, timestamps, checkout directories, path separator variants, evidence wording updates, cross-format SARIF/GitLab parity, non-collision on structural changes, and zero leakage of synthetic secrets.
 - Full backwards compatibility with `scripts/json-schemas.test.mjs`, `evidence-wording.test.ts`, and `report-coverage.test.ts`.
+- The [generated GitLab job](../kits/gitlab-ci/.gitlab-ci.luregate.yml) declares `gl-sast-report.json` under `artifacts.reports.sast` and exports all formats from one check.
 - CLI file-only export via `luregate check --gitlab-sast-out <path>` in [`packages/cli/src/check.test.ts`](../packages/cli/src/check.test.ts), covering single-execution multi-format generation (pass, fail, incomplete), SARIF/GitLab fingerprint parity, duplicate path deduplication, usage/path-conflict rejection, `--gitlab-sast` stdout rejection, and `CLI_EXPORT_ERROR` handling on refused rendering (with secret redaction and no orphan directory/file) and write failures.
 
 ### Not Yet Verified Against Live External Services
@@ -125,4 +126,3 @@ The following end-to-end integrations have **not** been executed against live ho
 - **Live GitHub Code Scanning upload:** Uploading a generated `.sarif` file through `github/codeql-action/upload-sarif` or GitHub's Code Scanning REST API and confirming PR alert matching across commits.
 - **Live GitLab Security Dashboard ingestion:** Ingesting `formatGitLabSecurityReport` output via GitLab CI `artifacts:reports:sast` on a live GitLab server (including checking GitLab's runtime JSON schema validator for the target GitLab release).
 - **Live DefectDojo API reimport:** Calling a live DefectDojo `/api/v2/reimport-scan/` endpoint with both SARIF and GitLab SAST parsers and confirming deduplication behavior under DefectDojo's configured `DEDUPLICATION_ALGORITHM_PER_PARSER` setting.
-- **GitLab CI template wiring for GitLab SAST:** `luregate check --gitlab-sast-out <path>` is wired for file-only export via the `gitlab-sast` reporter, but the GitLab CI template `artifacts:reports:sast` stanza has not been updated to consume it yet.

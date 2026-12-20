@@ -112,13 +112,15 @@ node packages/cli/dist/bin.js check "$app" --markdown \
   --markdown-out report.md --sarif-out luregate.sarif --json-out report.json
 ```
 
+For GitLab, add `--gitlab-sast-out gl-sast-report.json` to the same check. The [GitLab kit](kits/gitlab-ci/README.md) collects the SAST report alongside Markdown and SARIF.
+
 Gate can also run Gitleaks, Betterleaks, Trivy, Opengrep, Semgrep and Nuclei, import pre-generated scanner reports (`luregate import`), and build or verify release evidence manifests (`luregate release attest` / `luregate release verify`). See the [GitHub Actions](kits/github-actions/README.md), [GitLab CI](kits/gitlab-ci/README.md), [Bitbucket Pipelines](kits/bitbucket-pipelines/README.md), [OCI images](kits/oci/README.md) and [Git hooks](docs/hooks.md) guides.
 
 ## Optional staging alerts
 
 Decoy runs separately from Gate. It uses synthetic credentials and decoy endpoints to flag unexpected activity in staging. In the demo, ten repeated events produce one alert. An alert warrants investigation because an authorized test can also trigger it.
 
-See the [staging deployment guide](kits/staging-docker/README.md) for setup, isolation and self-tests.
+The [Decoy CLI](docs/decoy-scaling.md) uses one in-memory replica. It refuses to start if `LUREGATE_DECOY_REPLICAS` requests more. See the [staging deployment guide](kits/staging-docker/README.md) for setup, isolation and self-tests.
 
 [Architecture](docs/architecture.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
 

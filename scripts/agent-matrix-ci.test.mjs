@@ -129,11 +129,9 @@ function assertAgentMatrixJob(label, workflowText) {
     /if:\s*always\(\) && \(steps\.matrix\.outcome == 'success' \|\| steps\.matrix\.outcome == 'failure'\)/,
     `${label} summary step must run on both matrix success and failure.`,
   );
-  const summaryBlock = blocks.find((b) => b.script.includes("GITHUB_STEP_SUMMARY"));
-  assert.ok(summaryBlock, `${label} must write to GITHUB_STEP_SUMMARY.`);
-  assert.doesNotMatch(summaryBlock.script, /\$\{\{/, `${label} summary script must not interpolate GitHub expressions.`);
-
-  return summaryBlock.script;
+  assert.match(jobBlock, /run: node scripts\/agent-matrix-summary\.mjs/);
+  assert.match(jobBlock, /REPORT_PATH: .*agent-matrix-report\.json/);
+  assert.match(jobBlock, /MATRIX_OUTCOME: .*steps\.matrix\.outcome/);
 }
 
 test("CI workflow runs agent-matrix with closed stdin, default budgets, summary, and no added external actions", () => {
@@ -153,9 +151,7 @@ test("CI workflow runs agent-matrix with closed stdin, default budgets, summary,
 });
 
 test("Release workflow gates publish-sign on validate and agent-matrix without altering publishing or SHAs", () => {
-  const ciSummary = assertAgentMatrixJob("ci.yml agent-matrix", CI_WORKFLOW);
-  const releaseSummary = assertAgentMatrixJob("luregate-release-images.yml agent-matrix", RELEASE_WORKFLOW);
-  assert.equal(releaseSummary, ciSummary, "Summary scripts in ci.yml and luregate-release-images.yml must stay identical.");
+  assertAgentMatrixJob("luregate-release-images.yml agent-matrix", RELEASE_WORKFLOW);
 
   const publishBlock = extractJobBlock(RELEASE_WORKFLOW, "publish-sign");
   assert.match(
@@ -197,14 +193,8 @@ test("GitHub Actions summary script renders pass, failure with violations, and m
   const dir = mkdtempSync(join(tmpdir(), "luregate-agent-matrix-summary-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-  const ciJob = extractJobBlock(CI_WORKFLOW, "agent-matrix");
-  const summaryBlock = extractWorkflowBlockScalars(ciJob).find((b) =>
-    b.script.includes("GITHUB_STEP_SUMMARY"),
-  );
-  assert.ok(summaryBlock);
-
   const runSummary = (summaryFile, reportPath, outcome) =>
-    spawnSync("bash", ["-c", summaryBlock.script], {
+    spawnSync(process.execPath, [join(__dirname, "agent-matrix-summary.mjs")], {
       encoding: "utf8",
       env: {
         ...process.env,

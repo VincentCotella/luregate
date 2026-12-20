@@ -19,7 +19,7 @@ Every measured invocation runs under strict non-interactive conditions:
 
 ## Covered Workflow Matrix
 
-The matrix covers all **22** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning all five local command families (`init`, `hooks`, `config`, `check`, `import`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`).
+The matrix covers **26** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning six local command families (`init`, `hooks`, `config`, `check`, `import`, `release`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`).
 
 > **Note on CLI subcommands:** Discovery is implemented through `luregate init --json` (dry-run); there is no separate `detect` subcommand. `luregate doctor` (text-only), `luregate config schema` (raw Draft 2020-12 JSON Schema without `--json`), `luregate ui` (interactive local server), and network/decoy commands (`self-test`, `exercise`, `catalog`, `canary`, `demo`) are outside the local JSON workflow matrix.
 
@@ -38,6 +38,10 @@ The matrix covers all **22** local JSON workflows implemented in [`packages/cli/
 | `check` | `check-offline-clean` | `check --offline --json` | `nextjs-supabase` | `agent-json-1.0` | `0` | `ok` | yes |
 | `check` | `check-offline-with-skips` | `check --offline --json` | `go-service` | `agent-json-1.0` | `0` | `ok-with-skips` | yes |
 | `check` | `check-offline-finding` | `check --offline --json` | `nextjs-supabase` + synthetic leak | `agent-json-1.0` | `1` | `finding` | yes |
+| `check` | `check-ci-exports` | `check --offline --json --sarif-out report.sarif --gitlab-sast-out gl-sast-report.json` | synthetic finding, matching fingerprints | `agent-json-1.0` | `1` | `finding` | no |
+| `release` | `release-attest` | `release attest --report report.json --release 1.0.0 --json` | passing offline report | `agent-json-1.0` | `0` | `ok` | yes |
+| `release` | `release-verify` | `release verify --manifest manifest.json --expect-release 1.0.0 --expect-policy-digest <digest> --json` | unsigned fixture manifest, independent policy digest | `agent-json-1.0` | `0` | `ok` | yes |
+| `release` | `release-verify-missing-policy` | `release verify --manifest manifest.json --expect-release 1.0.0 --json` | same manifest, missing expected digest | `agent-json-1.0` | `1` | `finding` | yes |
 | `check` | `check-staged-clean` | `check --staged --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
 | `check` | `check-staged-finding` | `check --staged --json` | `nextjs-supabase` (staged secret) | `agent-json-1.0` | `1` | `finding` | yes |
 | `hooks` | `hooks-run-clean` | `hooks run --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
@@ -52,7 +56,7 @@ The matrix covers all **22** local JSON workflows implemented in [`packages/cli/
 
 To keep coding-agent feedback fast and context-window friendly, each workflow is gated on both **tail latency (`elapsedMs.p95`)** and **maximum total output size (`stdout + stderr` bytes)**.
 
-### Reference observations (`v0.1.0`, Node v26.13.1, `linux/x64`, `samples=3`)
+### Historical observations for the original 22 workflows (`v0.1.0`, Node v26.13.1, `linux/x64`, `samples=3`)
 
 - **Elapsed time (`p95`)**: `151 ms – 404 ms` across all 22 workflows.
 - **Output size (`stdout`)**: `666 B – 10,913 B` (`init --json` is the largest payload at ~10.9 KiB; all `check`, `config`, `hooks`, and `import` responses stay below 3.7 KiB).

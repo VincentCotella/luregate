@@ -330,7 +330,7 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
   assert.equal(report.coverage.passedWorkflows, expectedTotal);
   assert.equal(report.coverage.failedWorkflows, 0);
   assert.equal(report.coverage.coveragePct, 100);
-  assert.deepEqual(report.coverage.commandFamilies, ["check", "config", "hooks", "import", "init"]);
+  assert.deepEqual(report.coverage.commandFamilies, ["check", "config", "hooks", "import", "init", "release"]);
   assert.deepEqual(report.coverage.agentStatesCovered, ["error", "finding", "incomplete", "ok", "ok-with-skips"]);
   assert.deepEqual(report.coverage.exitCodesCovered, [0, 1, 2]);
   assert.equal(report.budgets.ok, true);
