@@ -27,6 +27,8 @@ export * from "./guidance.js";
 export * from "./staged.js";
 export * from "./hooks.js";
 export * from "./init.js";
+export * from "./mcp-server.js";
+export * from "./checks/scanner-db-age.js";
 export { runRlsChecks, generatePgTapSql } from "./checks/rls.js";
 export {
   runSecretChecks,

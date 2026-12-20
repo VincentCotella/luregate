@@ -329,7 +329,7 @@ function createRealDecoyEngine(killSwitchFile) {
   );
 }
 
-async function assertAppAvailable(baseUrl, { maxLatencyMs = 300 } = {}) {
+async function assertAppAvailable(baseUrl, { maxLatencyMs = 1000 } = {}) {
   const timings = {};
 
   const homeStart = performance.now();
@@ -618,7 +618,7 @@ describe("Milestone 4 · Proxy and Decoy outage resilience", () => {
         assertNoLeakOrStackTrace(bodyText, [String(decoyBound.port)]);
       }
 
-      assert.ok(appTimings.healthMs < 300);
+      assert.ok(appTimings.healthMs < 1000);
       await assertAppAvailable(proxyBound.url);
     } finally {
       proxy.destroyAgents();

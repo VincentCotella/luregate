@@ -53,6 +53,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 
 - [x] **Milestone 1** — Extend the [offline onboarding benchmark](docs/practical-benchmark.md) to measure repeat checks and staged-file hook latency across repository sizes. Report cold and warm runs separately and verify the expected verdict before counting a run as successful.
 - [ ] **Milestone 2** — Compare the same fix-and-recheck tasks with Luregate and with the same scanners run directly. Measure completion rate, time to a verified fix, commands, retries and human interventions. Report developer and agent trials separately, recording agent model, prompt and token use.
+  - The reproducible harness [`scripts/benchmark-comparison.mjs`](scripts/benchmark-comparison.mjs) (`template`, `validate-trials`, `run-local`) and protocol [`docs/comparison-benchmark.md`](docs/comparison-benchmark.md) are implemented and tested; real developer/agent trial data and live runs against installed OSS scanners remain pending.
 - [x] **Milestone 2** — Use [labeled clean and seeded fixtures](docs/accuracy.md) to publish false positives, missed findings and duplicate reports per native check. Report incomplete runs separately.
 - [ ] **Milestone 5** — Publish scripts, sanitized raw results, environment, versions, sample counts, median and p95 timings. Compare releases against a pinned baseline and flag regressions against published budgets.
   - [`scripts/benchmark-agent-matrix.mjs`](scripts/benchmark-agent-matrix.mjs) provides sanitized JSON results, environment/version metadata, median/p95 stats and baseline/budget comparison; published CI baselines remain pending.
@@ -90,12 +91,13 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 ## 3 · Ship portable CI
 
 - [ ] Publish signed core, full and Decoy OCI images with SBOMs and immutable references.
+  - Multi-variant Dockerfiles and fail-closed tests live in [`kits/oci/`](kits/oci/), with release workflow [`.github/workflows/luregate-release-images.yml`](.github/workflows/luregate-release-images.yml) and [`docs/oci-images.md`](docs/oci-images.md). Replacing the six external action SHA placeholders, live image builds, SBOM generation (`syft`), Cosign keyless signing and registry pushes remain pending.
 - [x] Ship reusable GitHub Actions, GitLab CI and Bitbucket examples.
   - Added [`kits/bitbucket-pipelines/`](kits/bitbucket-pipelines/) matching the pinned Node.js digest, `@luregate/cli` `0.1.0` verification, and single-execution SARIF/Markdown export contract. All four distributed CI kits are now generated and drift-checked by `scripts/generate-workflows.mjs` (`npm run check:workflows`). Bitbucket Cloud execution has only been validated statically/structurally.
 - [ ] Validate SARIF upload, GitLab security ingestion and DefectDojo reimport with stable fingerprints.
   - SARIF 2.1.0 now emits deterministic `partialFingerprints` (`luregate/v1`) with normalized artifact URIs and secret redaction; [`packages/core/src/ci-ingestion.ts`](packages/core/src/ci-ingestion.ts) adds a fail-closed GitLab Security/SAST formatter and pure ingestion/reimport validators (see [`docs/ci-ingestion.md`](docs/ci-ingestion.md)). Live uploads against GitHub, GitLab and DefectDojo instances remain pending.
 - [x] Document scanner updates, database age, redistribution rights and disconnected operation.
-  - See [`docs/scanner-operations.md`](docs/scanner-operations.md). Automated database max-age enforcement is not yet implemented.
+  - See [`docs/scanner-operations.md`](docs/scanner-operations.md). The pure fail-closed age enforcement module [`packages/core/src/checks/scanner-db-age.ts`](packages/core/src/checks/scanner-db-age.ts) and [`docs/scanner-db-age.md`](docs/scanner-db-age.md) are now implemented and tested; wiring into `runExternalScanners` and CLI flags remains pending.
 
 ## 4 · Operate Decoy independently
 
@@ -112,12 +114,12 @@ Decoy is optional. Gate must remain usable without a running service or a hosted
 - [x] Verify notification retries, test-channel isolation and failure visibility. Add opt-in metrics, OpenTelemetry and Syslog.
   - Added bounded injectable retry backoff, per-channel reliability counters and a redacted failure ring buffer in [`packages/decoy/src/delivery.ts`](packages/decoy/src/delivery.ts) and [`engine.ts`](packages/decoy/src/engine.ts), plus zero-dependency opt-in Prometheus/OpenMetrics (`/metrics`, private-only), OTLP/HTTP JSON and RFC 5424 Syslog exporters in [`packages/decoy/src/observability/`](packages/decoy/src/observability/) (see [`docs/decoy-observability.md`](docs/decoy-observability.md)). Validated with local unit/HTTP/UDP/TCP loopback tests; live external collectors remain untested.
 - [x] Exercise proxy and Decoy outages while checking application availability.
-  - [`kits/staging-docker/outage-resilience.test.mjs`](kits/staging-docker/outage-resilience.test.mjs) exercises kill-switch, Decoy crash, timeout, misrouted target and recovery behind a local reverse proxy while asserting continuous app availability (see [`docs/decoy-outages.md`](docs/decoy-outages.md) for noted Nginx/Traefik hardening gaps). Real proxy binaries, L3/L4 container network partitions and sustained load tests remain pending.
+  - [`kits/staging-docker/outage-resilience.test.mjs`](kits/staging-docker/outage-resilience.test.mjs) exercises kill-switch, Decoy crash, timeout, misrouted target and recovery behind a local reverse proxy while asserting continuous app availability (see [`docs/decoy-outages.md`](docs/decoy-outages.md)). `nginx-decoy.conf`, `traefik-decoy.yml` and `docker-compose.yml` are now hardened (`Cache-Control: no-store always`, `proxy_buffering off`, `proxy_next_upstream off`, explicit `403` denial including `/metrics` and `/decoy/metrics`, `inFlightReq: 20`, resource limits) and verified in `packages/decoy/src/proxy-security.test.ts`. Real proxy binaries, L3/L4 container network partitions and sustained load tests remain pending.
 
 ## 5 · Verify each release
 
 - [ ] Bind Gate evidence to the release and policy digest through a trusted artifact.
-  - [`packages/core/src/release-evidence.ts`](packages/core/src/release-evidence.ts), [`schemas/luregate.release-evidence.0.1.0.schema.json`](schemas/luregate.release-evidence.0.1.0.schema.json) and [`docs/release-verification.md`](docs/release-verification.md) implement canonical policy/report digests, manifest `0.1.0`, fail-closed verification and optional local HMAC-SHA256 signing. CLI integration and keyless CI attestation (e.g. Sigstore/Cosign) remain pending.
+  - [`packages/core/src/release-evidence.ts`](packages/core/src/release-evidence.ts), [`schemas/luregate.release-evidence.0.1.0.schema.json`](schemas/luregate.release-evidence.0.1.0.schema.json) (registered in `scripts/json-schemas.test.mjs`), CLI commands `luregate release attest` / `luregate release verify` ([`packages/cli/src/release.ts`](packages/cli/src/release.ts)) and [`docs/release-verification.md`](docs/release-verification.md) implement canonical policy/report digests, manifest `0.1.0`, fail-closed verification and optional local HMAC-SHA256 signing. Keyless CI attestation (e.g. Sigstore/Cosign) and CI workflow wiring remain pending.
 - [ ] For deployments using Decoy, compare deployed release and required scenarios with the manifest.
   - Local fail-closed comparison (`deployedReleaseVersion`, `requiredScenarios`, verified operational channel) is implemented in `verifyReleaseEvidence()`; live CI/CD wiring remains pending.
 - [ ] Verify test notification receipt independently of event creation.
@@ -127,10 +129,13 @@ Decoy is optional. Gate must remain usable without a running service or a hosted
 
 ## 6 · Open the extension ecosystem
 
-- [ ] Publish an adapter guide, compatibility matrix, governance rules and security reporting process.
-- [ ] Define official, verified, community and experimental support levels.
+- [x] Publish an adapter guide, compatibility matrix, governance rules and security reporting process.
+  - See [`docs/adapter-guide.md`](docs/adapter-guide.md), [`docs/governance.md`](docs/governance.md) and [`SECURITY.md`](SECURITY.md). Proposed security response timelines in `governance.md` are labeled as proposed until adopted in `SECURITY.md`.
+- [x] Define official, verified, community and experimental support levels.
+  - See [`docs/support-levels.md`](docs/support-levels.md).
 - [ ] Pilot a versioned external adapter protocol before committing to a public SDK.
 - [ ] Offer an optional local MCP server and Edge routing kits. Require separate runtime compatibility tests for native Edge support.
+  - A zero-dependency, offline, read-only local MCP server core module ([`packages/core/src/mcp-server.ts`](packages/core/src/mcp-server.ts), [`docs/local-mcp.md`](docs/local-mcp.md)) is now implemented and tested with `allowedRoots` confinement. Optional CLI wiring (`luregate mcp`), live external MCP client tests and Edge routing kits remain pending.
 
 ## Contribution expectations
 

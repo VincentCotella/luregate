@@ -256,7 +256,7 @@ Minimal finding (one JSON object per line):
 4. **Opengrep / Semgrep non-0/1 process exit codes**: Subprocess exit codes other than `0` or `1` (such as fatal exit `2` or `--strict` exit `3`) are treated as `EXT-<TOOL>-ERR` (`incomplete`) without parsing any partial report file.
 5. **Gitleaks / Betterleaks threshold**: Both secret scanners always map every entry to `severity: "critical"` regardless of `minSeverity`.
 6. **Nuclei minimal line check**: `parseNucleiJsonl` requires each non-empty line to be a JSON object with a non-empty string `template-id` or an object `info`; it does not validate full Nuclei template metadata.
-7. **External report import CLI and SARIF ingestion**: This milestone establishes the pure parsing layer inside `@luregate/core`. CLI commands for importing pre-generated reports and generic SARIF ingestion remain separate work items on the roadmap.
+7. **External report import CLI and SARIF ingestion**: Offline report importing is now available in `@luregate/cli` via `luregate import` (backed by `packages/core/src/import-report.ts`). Generic SARIF ingestion remains a separate work item on the roadmap.
 
 ## Updating fixtures
 
