@@ -249,26 +249,57 @@ function isConcludedAndVerified(trial) {
   return trial.completed === true && trial.verifiedLegitimateAndForbiddenAccess === true;
 }
 
-function buildTaskCounts(trials) {
+function compareStringsLex(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+function buildDistributionCounts(trials, getEntry, compareMeta) {
   const counts = new Map();
+  const metaByKey = new Map();
   for (const trial of trials) {
-    const taskId = trial.taskId.trim();
-    counts.set(taskId, (counts.get(taskId) ?? 0) + 1);
+    const { key, meta } = getEntry(trial);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    if (!metaByKey.has(key)) metaByKey.set(key, meta);
   }
-  const sortedIds = [...counts.keys()].sort();
-  const countsObject = Object.fromEntries(sortedIds.map((id) => [id, counts.get(id)]));
+  const sortedKeys = [...counts.keys()].sort((a, b) => compareMeta(metaByKey.get(a), metaByKey.get(b)));
   return {
     total: trials.length,
     map: counts,
-    sortedIds,
+    metaByKey,
+    sortedKeys,
+  };
+}
+
+function buildTaskCounts(trials) {
+  const dist = buildDistributionCounts(
+    trials,
+    (trial) => {
+      const taskId = trial.taskId.trim();
+      return { key: taskId, meta: taskId };
+    },
+    compareStringsLex,
+  );
+  const countsObject = Object.fromEntries(dist.sortedKeys.map((id) => [id, dist.map.get(id)]));
+  return {
+    total: dist.total,
+    map: dist.map,
+    sortedIds: dist.sortedKeys,
     countsObject,
   };
 }
 
-function compareTaskDistributions(luregateTrials, directTrials, options = {}) {
-  const insufficientLabel = options.insufficientLabel ?? null;
-  const lg = buildTaskCounts(luregateTrials);
-  const ds = buildTaskCounts(directTrials);
+function compareDistribution({
+  luregateTrials,
+  directTrials,
+  getEntry,
+  compareMeta,
+  labels,
+  insufficientLabel = null,
+}) {
+  const lg = buildDistributionCounts(luregateTrials, getEntry, compareMeta);
+  const ds = buildDistributionCounts(directTrials, getEntry, compareMeta);
 
   if (lg.total === 0 && ds.total === 0) {
     return {
@@ -277,14 +308,13 @@ function compareTaskDistributions(luregateTrials, directTrials, options = {}) {
       exactCountsMatch: false,
       distributionsMatch: false,
       reasons: [insufficientLabel ? "no-verified-trials" : "no-trials"],
-      luregateTaskIds: [],
-      directScannersTaskIds: [],
-      sharedTaskIds: [],
-      luregateOnlyTaskIds: [],
-      directScannersOnlyTaskIds: [],
-      luregateTaskCounts: {},
-      directScannersTaskCounts: {},
-      mismatchedTasks: [],
+      lg,
+      ds,
+      sharedKeys: [],
+      luregateOnlyKeys: [],
+      directScannersOnlyKeys: [],
+      mismatchedEntries: [],
+      metaByKey: new Map(),
     };
   }
 
@@ -292,40 +322,42 @@ function compareTaskDistributions(luregateTrials, directTrials, options = {}) {
     const missingReason = insufficientLabel
       ? (lg.total === 0 ? "missing-verified-luregate-trials" : "missing-verified-direct-scanners-trials")
       : (lg.total === 0 ? "missing-luregate-trials" : "missing-direct-scanners-trials");
+    const metaByKey = new Map([...lg.metaByKey, ...ds.metaByKey]);
     return {
       status: insufficientLabel ?? "partial",
       comparable: false,
       exactCountsMatch: false,
       distributionsMatch: false,
       reasons: [missingReason],
-      luregateTaskIds: lg.sortedIds,
-      directScannersTaskIds: ds.sortedIds,
-      sharedTaskIds: [],
-      luregateOnlyTaskIds: lg.sortedIds,
-      directScannersOnlyTaskIds: ds.sortedIds,
-      luregateTaskCounts: lg.countsObject,
-      directScannersTaskCounts: ds.countsObject,
-      mismatchedTasks: [],
+      lg,
+      ds,
+      sharedKeys: [],
+      luregateOnlyKeys: lg.sortedKeys,
+      directScannersOnlyKeys: ds.sortedKeys,
+      mismatchedEntries: [],
+      metaByKey,
     };
   }
 
-  const allTaskIds = [...new Set([...lg.sortedIds, ...ds.sortedIds])].sort();
-  const sharedTaskIds = allTaskIds.filter((id) => lg.map.has(id) && ds.map.has(id));
-  const luregateOnlyTaskIds = allTaskIds.filter((id) => lg.map.has(id) && !ds.map.has(id));
-  const directScannersOnlyTaskIds = allTaskIds.filter((id) => !lg.map.has(id) && ds.map.has(id));
+  const metaByKey = new Map([...lg.metaByKey, ...ds.metaByKey]);
+  const allKeys = [...new Set([...lg.sortedKeys, ...ds.sortedKeys])]
+    .sort((a, b) => compareMeta(metaByKey.get(a), metaByKey.get(b)));
+  const sharedKeys = allKeys.filter((key) => lg.map.has(key) && ds.map.has(key));
+  const luregateOnlyKeys = allKeys.filter((key) => lg.map.has(key) && !ds.map.has(key));
+  const directScannersOnlyKeys = allKeys.filter((key) => !lg.map.has(key) && ds.map.has(key));
 
-  const mismatchedTasks = [];
+  const mismatchedEntries = [];
   let exactCountsMatch = true;
   let sharedShareMismatch = false;
-  for (const taskId of allTaskIds) {
-    const lgCount = lg.map.get(taskId) ?? 0;
-    const dsCount = ds.map.get(taskId) ?? 0;
+  for (const key of allKeys) {
+    const lgCount = lg.map.get(key) ?? 0;
+    const dsCount = ds.map.get(key) ?? 0;
     if (lgCount !== dsCount) exactCountsMatch = false;
     // Exact integer cross-multiplication avoids floating-point rounding drift.
     if (lgCount * ds.total !== dsCount * lg.total) {
       if (lgCount > 0 && dsCount > 0) sharedShareMismatch = true;
-      mismatchedTasks.push({
-        taskId,
+      mismatchedEntries.push({
+        meta: metaByKey.get(key),
         luregateCount: lgCount,
         directScannersCount: dsCount,
         luregateShare: round(lgCount / lg.total, 4),
@@ -334,20 +366,20 @@ function compareTaskDistributions(luregateTrials, directTrials, options = {}) {
     }
   }
 
-  const hasUnmatched = luregateOnlyTaskIds.length > 0 || directScannersOnlyTaskIds.length > 0;
-  const distributionsMatch = mismatchedTasks.length === 0;
+  const hasUnmatched = luregateOnlyKeys.length > 0 || directScannersOnlyKeys.length > 0;
+  const distributionsMatch = mismatchedEntries.length === 0;
   const reasons = [];
   let status;
-  if (sharedTaskIds.length === 0) {
-    status = "disjoint-tasks";
-    reasons.push("disjoint-tasks");
+  if (sharedKeys.length === 0) {
+    status = labels.disjoint;
+    reasons.push(labels.disjoint);
   } else if (hasUnmatched) {
-    status = "unmatched-tasks";
-    reasons.push("unmatched-tasks");
-    if (sharedShareMismatch) reasons.push("task-distribution-mismatch");
+    status = labels.unmatched;
+    reasons.push(labels.unmatched);
+    if (sharedShareMismatch) reasons.push(labels.mismatch);
   } else if (!distributionsMatch) {
-    status = "task-distribution-mismatch";
-    reasons.push("task-distribution-mismatch");
+    status = labels.mismatch;
+    reasons.push(labels.mismatch);
   } else {
     status = "comparable";
   }
@@ -358,14 +390,186 @@ function compareTaskDistributions(luregateTrials, directTrials, options = {}) {
     exactCountsMatch,
     distributionsMatch,
     reasons,
-    luregateTaskIds: lg.sortedIds,
-    directScannersTaskIds: ds.sortedIds,
-    sharedTaskIds,
-    luregateOnlyTaskIds,
-    directScannersOnlyTaskIds,
-    luregateTaskCounts: lg.countsObject,
-    directScannersTaskCounts: ds.countsObject,
-    mismatchedTasks,
+    lg,
+    ds,
+    sharedKeys,
+    luregateOnlyKeys,
+    directScannersOnlyKeys,
+    mismatchedEntries,
+    metaByKey,
+  };
+}
+
+function compareTaskDistributions(luregateTrials, directTrials, options = {}) {
+  const result = compareDistribution({
+    luregateTrials,
+    directTrials,
+    getEntry: (trial) => {
+      const taskId = trial.taskId.trim();
+      return { key: taskId, meta: taskId };
+    },
+    compareMeta: compareStringsLex,
+    labels: {
+      disjoint: "disjoint-tasks",
+      unmatched: "unmatched-tasks",
+      mismatch: "task-distribution-mismatch",
+    },
+    insufficientLabel: options.insufficientLabel ?? null,
+  });
+
+  return {
+    status: result.status,
+    comparable: result.comparable,
+    exactCountsMatch: result.exactCountsMatch,
+    distributionsMatch: result.distributionsMatch,
+    reasons: result.reasons,
+    luregateTaskIds: result.lg.sortedKeys,
+    directScannersTaskIds: result.ds.sortedKeys,
+    sharedTaskIds: result.sharedKeys,
+    luregateOnlyTaskIds: result.luregateOnlyKeys,
+    directScannersOnlyTaskIds: result.directScannersOnlyKeys,
+    luregateTaskCounts: Object.fromEntries(result.lg.sortedKeys.map((id) => [id, result.lg.map.get(id)])),
+    directScannersTaskCounts: Object.fromEntries(result.ds.sortedKeys.map((id) => [id, result.ds.map.get(id)])),
+    mismatchedTasks: result.mismatchedEntries.map(({ meta, ...rest }) => ({
+      taskId: meta,
+      ...rest,
+    })),
+  };
+}
+
+function compareModelDistributions(luregateTrials, directTrials, options = {}) {
+  const result = compareDistribution({
+    luregateTrials,
+    directTrials,
+    getEntry: (trial) => {
+      const model = trial.model.trim();
+      return { key: model, meta: model };
+    },
+    compareMeta: compareStringsLex,
+    labels: {
+      disjoint: "disjoint-models",
+      unmatched: "unmatched-models",
+      mismatch: "model-distribution-mismatch",
+    },
+    insufficientLabel: options.insufficientLabel ?? null,
+  });
+
+  return {
+    status: result.status,
+    comparable: result.comparable,
+    exactCountsMatch: result.exactCountsMatch,
+    distributionsMatch: result.distributionsMatch,
+    reasons: result.reasons,
+    luregateModels: result.lg.sortedKeys,
+    directScannersModels: result.ds.sortedKeys,
+    sharedModels: result.sharedKeys,
+    luregateOnlyModels: result.luregateOnlyKeys,
+    directScannersOnlyModels: result.directScannersOnlyKeys,
+    luregateModelCounts: Object.fromEntries(result.lg.sortedKeys.map((m) => [m, result.lg.map.get(m)])),
+    directScannersModelCounts: Object.fromEntries(result.ds.sortedKeys.map((m) => [m, result.ds.map.get(m)])),
+    mismatchedModels: result.mismatchedEntries.map(({ meta, ...rest }) => ({
+      model: meta,
+      ...rest,
+    })),
+  };
+}
+
+function compareTaskModelDistributions(luregateTrials, directTrials, options = {}) {
+  const result = compareDistribution({
+    luregateTrials,
+    directTrials,
+    getEntry: (trial) => {
+      const taskId = trial.taskId.trim();
+      const model = trial.model.trim();
+      return {
+        key: JSON.stringify([taskId, model]),
+        meta: { taskId, model },
+      };
+    },
+    compareMeta: (a, b) => {
+      const taskDiff = compareStringsLex(a.taskId, b.taskId);
+      return taskDiff !== 0 ? taskDiff : compareStringsLex(a.model, b.model);
+    },
+    labels: {
+      disjoint: "disjoint-task-model-pairs",
+      unmatched: "unmatched-task-model-pairs",
+      mismatch: "task-model-distribution-mismatch",
+    },
+    insufficientLabel: options.insufficientLabel ?? null,
+  });
+
+  return {
+    status: result.status,
+    comparable: result.comparable,
+    exactCountsMatch: result.exactCountsMatch,
+    distributionsMatch: result.distributionsMatch,
+    reasons: result.reasons,
+    luregatePairs: result.lg.sortedKeys.map((key) => ({
+      ...result.lg.metaByKey.get(key),
+      count: result.lg.map.get(key),
+    })),
+    directScannersPairs: result.ds.sortedKeys.map((key) => ({
+      ...result.ds.metaByKey.get(key),
+      count: result.ds.map.get(key),
+    })),
+    sharedPairs: result.sharedKeys.map((key) => ({ ...result.metaByKey.get(key) })),
+    luregateOnlyPairs: result.luregateOnlyKeys.map((key) => ({ ...result.metaByKey.get(key) })),
+    directScannersOnlyPairs: result.directScannersOnlyKeys.map((key) => ({ ...result.metaByKey.get(key) })),
+    mismatchedPairs: result.mismatchedEntries.map(({ meta, ...rest }) => ({
+      ...meta,
+      ...rest,
+    })),
+  };
+}
+
+const EMPTY_OR_MISSING_REASONS = new Set([
+  "no-trials",
+  "no-verified-trials",
+  "missing-luregate-trials",
+  "missing-direct-scanners-trials",
+  "missing-verified-luregate-trials",
+  "missing-verified-direct-scanners-trials",
+]);
+
+function combineAgentComparability(taskComp, modelComp, taskModelComp) {
+  if (taskComp.comparable && taskModelComp.comparable) {
+    return {
+      status: "comparable",
+      comparable: true,
+      reasons: [],
+    };
+  }
+
+  if (taskComp.reasons.some((reason) => EMPTY_OR_MISSING_REASONS.has(reason))) {
+    return {
+      status: taskComp.status,
+      comparable: false,
+      reasons: [...taskComp.reasons],
+    };
+  }
+
+  const reasons = [...taskComp.reasons];
+  if (!modelComp.comparable) {
+    for (const reason of modelComp.reasons) {
+      if (!reasons.includes(reason)) reasons.push(reason);
+    }
+  }
+  const singleSharedModel = modelComp.comparable && modelComp.sharedModels.length === 1;
+  if (!taskModelComp.comparable && !singleSharedModel) {
+    for (const reason of taskModelComp.reasons) {
+      if (!reasons.includes(reason)) reasons.push(reason);
+    }
+  }
+
+  let status = taskComp.status;
+  if (status === "comparable") {
+    status = !modelComp.comparable ? modelComp.status : taskModelComp.status;
+  }
+
+  return {
+    status,
+    comparable: false,
+    reasons,
   };
 }
 
@@ -578,19 +782,63 @@ function compareWorkflowsWithinCohort(trials, trialType) {
   const cohortTrials = trials.filter((trial) => trial && typeof trial === "object" && trial.trialType === trialType);
   const luregateTrials = cohortTrials.filter((trial) => trial.workflow === "luregate");
   const directTrials = cohortTrials.filter((trial) => trial.workflow === "direct-scanners");
+  const verifiedLuregateTrials = luregateTrials.filter(isConcludedAndVerified);
+  const verifiedDirectTrials = directTrials.filter(isConcludedAndVerified);
 
   const luregate = summarizeTrialCohort(luregateTrials, trialType);
   const directScanners = summarizeTrialCohort(directTrials, trialType);
   const taskComparison = compareTaskDistributions(luregateTrials, directTrials);
-  const timeToVerifiedFixComparability = compareTaskDistributions(
-    luregateTrials.filter(isConcludedAndVerified),
-    directTrials.filter(isConcludedAndVerified),
+  const verifiedTaskComparability = compareTaskDistributions(
+    verifiedLuregateTrials,
+    verifiedDirectTrials,
     { insufficientLabel: "insufficient-verified-trials" },
   );
 
+  let modelComparison = null;
+  let taskModelComparison = null;
+  let overallComparable = taskComparison.comparable;
+  let comparabilityReasons = [...taskComparison.reasons];
+  let timeToVerifiedFixComparability = verifiedTaskComparability;
+
+  if (trialType === "agent") {
+    modelComparison = compareModelDistributions(luregateTrials, directTrials);
+    taskModelComparison = compareTaskModelDistributions(luregateTrials, directTrials);
+    const overallAgentCheck = combineAgentComparability(
+      taskComparison,
+      modelComparison,
+      taskModelComparison,
+    );
+    overallComparable = overallAgentCheck.comparable;
+    comparabilityReasons = overallAgentCheck.reasons;
+
+    const verifiedModelComparison = compareModelDistributions(
+      verifiedLuregateTrials,
+      verifiedDirectTrials,
+      { insufficientLabel: "insufficient-verified-trials" },
+    );
+    const verifiedTaskModelComparison = compareTaskModelDistributions(
+      verifiedLuregateTrials,
+      verifiedDirectTrials,
+      { insufficientLabel: "insufficient-verified-trials" },
+    );
+    const verifiedAgentCheck = combineAgentComparability(
+      verifiedTaskComparability,
+      verifiedModelComparison,
+      verifiedTaskModelComparison,
+    );
+    timeToVerifiedFixComparability = {
+      ...verifiedTaskComparability,
+      status: verifiedAgentCheck.status,
+      comparable: verifiedAgentCheck.comparable,
+      reasons: verifiedAgentCheck.reasons,
+      modelComparison: verifiedModelComparison,
+      taskModelComparison: verifiedTaskModelComparison,
+    };
+  }
+
   let status = "no-trials";
   if (luregate.count > 0 && directScanners.count > 0) {
-    status = taskComparison.comparable ? "comparable" : "non-comparable";
+    status = overallComparable ? "comparable" : "non-comparable";
   } else if (luregate.count > 0 || directScanners.count > 0) {
     status = "partial";
   }
@@ -653,8 +901,14 @@ function compareWorkflowsWithinCohort(trials, trialType) {
     trialType,
     status,
     comparable: status === "comparable",
-    comparabilityReasons: [...taskComparison.reasons],
+    comparabilityReasons,
     taskComparison,
+    ...(trialType === "agent"
+      ? {
+          modelComparison,
+          taskModelComparison,
+        }
+      : {}),
     timeToVerifiedFixComparability,
     luregate,
     directScanners,
