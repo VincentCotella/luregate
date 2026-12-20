@@ -1,0 +1,139 @@
+# Offline CLI Isolation Check (Linux)
+
+**Milestone 2 · Verification harness** · [Agent Guide](agent-guide.md) · [Configuration](configuration.md) · [Agent JSON Contract](agent-json.md)
+
+This document describes the reproducible Linux offline verification runner ([`scripts/test-offline-isolated.mjs`](../scripts/test-offline-isolated.mjs) and [`scripts/offline-cli-isolated-inner.mjs`](../scripts/offline-cli-isolated-inner.mjs)). It executes the existing offline CLI fixture workflows (`agent-workflow`, `agent-json`, and `fixtures`) plus untrusted-fixture sentinel checks inside an unprivileged Linux network namespace with outbound traffic denied by the OS for the runner and all descendant processes.
+
+`npm test` remains portable and unchanged.
+
+## Command
+
+```bash
+# Prepare dependencies and build before isolation
+npm ci --ignore-scripts
+npm run test:offline-isolated
+```
+
+`npm run test:offline-isolated` runs `npm run build` first (outside isolation), then launches `node scripts/test-offline-isolated.mjs`. To re-run only the isolated runner after an existing build:
+
+```bash
+node scripts/test-offline-isolated.mjs
+```
+
+## Prerequisites
+
+- **Linux kernel** with `/proc/self/ns/net` and unprivileged user + network namespaces allowed (`unshare --user --map-root-user --net`).
+- **`unshare`** (`util-linux`), **`git`**, and **`sh`** available on `PATH`.
+- **Node.js >= 22** (matching `package.json`).
+- **Build and dependencies prepared before isolation** (`npm ci --ignore-scripts` and `npm run build`). The runner fails immediately if `packages/cli/dist/bin.js` or any target compiled test file is missing; it never installs packages or downloads anything inside the namespace.
+
+No `sudo`, root privilege, real scanner binary, external target, or real secret is used.
+
+## Fail-Closed Behavior
+
+If isolation is unavailable, the runner exits `1` with an explicit error and prints `No fallback was attempted.`:
+
+- Non-Linux platform (`process.platform !== "linux"`).
+- Missing `unshare`, `git`, or `sh` on `PATH` (no fallback directory search).
+- Missing `/proc/self/ns/net` or missing build artifacts.
+- `unshare --user --map-root-user --net` rejected by kernel policy, seccomp, or AppArmor.
+- Inner runner ([`scripts/offline-cli-isolated-inner.mjs`](../scripts/offline-cli-isolated-inner.mjs)) invoked directly outside an isolated network namespace.
+- Any unexpected environment variable, interface, route, probe connection/send, or outer loopback sentinel hit.
+
+There is no silent skip, no proxy-only fallback, and no simulated pass.
+
+## How Isolation and Proof Work
+
+1. **Pre-isolation setup**: The outer launcher verifies required build artifacts and executables, records the outer `/proc/self/ns/net` inode, creates a temporary sandbox (`bin/`, `home/`, `tmp/`, `state/`), and verifies that `unshare --user --map-root-user --net` succeeds.
+2. **Strict environment allowlist**: Both `unshare` and the isolated Node runner receive a freshly constructed environment containing only:
+   - `GIT_CONFIG_GLOBAL=/dev/null`
+   - `GIT_CONFIG_NOSYSTEM=1`
+   - `HOME=<sandbox>/home`
+   - `LANG=C.UTF-8`
+   - `LC_ALL=C.UTF-8`
+   - `NO_COLOR=1`
+   - `PATH=<sandbox>/bin` (symlinks to `node`, `git`, and `sh` only — no external scanners or network tools)
+   - `TMPDIR=<sandbox>/tmp`
+
+   Ambient caller variables are never inherited. Direct `node` child processes assert exact key equality with these eight variables; the `sh -> node` grandchild check additionally permits POSIX shell-populated `PWD` and `SHLVL` while rejecting any other key.
+3. **Deterministic OS blocking proof (zero external traffic)**:
+   - The outer launcher binds an ephemeral HTTP server on `127.0.0.1:0` in the **outer** network namespace and counts all TCP connections and HTTP requests.
+   - Inside `unshare --user --map-root-user --net` (with `lo` left down), the inner runner verifies:
+     - `/proc/self/ns/net` differs from the outer namespace inode.
+     - `os.networkInterfaces()` is empty (`0` interfaces up, including `lo`).
+     - `/proc/net/route` has `0` IPv4 routes and `/proc/net/ipv6_route` has `0` non-reject IPv6 routes (only kernel `RTF_REJECT` entries on `lo`, if any).
+     - Real sockets and unmodified native `fetch()` fail at the OS level:
+       - IPv4 TCP `192.0.2.1:80` (RFC 5737 TEST-NET-1) -> `ENETUNREACH`
+       - IPv4 UDP `192.0.2.1:53` -> `ENETUNREACH`
+       - IPv6 TCP `2001:db8::1:80` (RFC 3849) -> `EADDRNOTAVAIL` or `ENETUNREACH`
+       - Outer-namespace loopback TCP `127.0.0.1:<port>` -> `ENETUNREACH`
+       - Outer-namespace loopback `fetch("http://127.0.0.1:<port>/...")` -> `ENETUNREACH`
+   - The same namespace, interface, route, TCP, UDP, and `fetch()` checks are repeated from both a direct `node` child and a `sh -> node` grandchild to prove descendant inheritance.
+   - After the run completes, the outer launcher verifies `tcpConnections === 0` and `httpRequests === 0` on the outer loopback server.
+
+No `fetch` mock, fake proxy, or `PATH` stub is used to simulate network blocking.
+
+## Coverage
+
+### Untrusted fixture and dummy sentinel checks (8 cases)
+
+Fresh temporary copies of repository fixtures are created under `TMPDIR` (shared `fixtures/` are never modified), and synthetic runtime-generated sentinels are used (never real secrets):
+
+1. `0.1.0` `apiAuth` referencing stripped protected env var names (`*Env`) -> `luregate check --json` exits `2` (`incomplete`, `AUTH-00`, `needsConfiguration: true`), zero sentinel leak, zero outer requests.
+2. `0.1.0` `apiAuth` with literal `baseUrl` targeting the outer loopback sentinel server and synthetic inline tokens -> `luregate check --json` exits `2` (`incomplete`, `AUTH-00`, `fetch failed`, never `AUTH-OK`), zero token/env sentinel leak, zero outer requests.
+3. `0.1.0` `scanners` with `nuclei` referencing a stripped protected URL env var -> `luregate check --json` exits `2` (`incomplete`, `EXT-NUCLEI-MISSING`), zero sentinel leak, zero outer requests.
+4. `1.0` config attempting root-level `network: true` and `permissions` elevation -> `luregate config validate --json` exits `1` (`finding`, `CFG_PERMISSION_ELEVATION`).
+5. `1.0` config listing network modules (`api-auth`, `nuclei`, `decoy-self-test`) inside a `network: false` profile -> `luregate config validate --json` exits `1` (`finding`, `CFG_NETWORK_MODULE_IN_OFFLINE_PROFILE`).
+6. `1.0` config declaring `profiles.staging` with `network: true` and protected `*Env` references -> `config validate --json` exits `0` (`valid: true`), `config explain --profile staging --json` reports `network.requested: true` and `network.runnerBoundRequired: true` with zero sentinel leaks, and `luregate check --json` exits `2` (`incomplete`, `CFG-01`).
+7. `luregate self-test` and `luregate exercise` without flags when the caller held dummy `LUREGATE_DECOY_URL` / `LUREGATE_TEST_SECRET` -> both exit `2` (missing required URL/secret); direct `self-test --url http://127.0.0.1:<port>` exits `1` (network unreachable), zero secret leak, zero outer requests.
+8. `luregate check --staged --json` on a repo with an untrusted `0.1.0` `apiAuth` config pointing at the outer sentinel server -> exits `0` (`ok`, `staged.offline: true`, `staged.projectCodeExecuted: false`), zero sentinel leak, zero outer requests.
+
+### Offline CLI test suites run inside the isolated namespace
+
+- `packages/cli/dist/agent-workflow.test.js` (5 fixtures x 10 steps = 50/50 workflow matrix, plus removal/RLS/uninitialized checks)
+- `packages/cli/dist/agent-json.test.js` (5-state exit/JSON matrix, error envelopes, redaction, `--json-out` parity, large piped JSON)
+- `packages/cli/dist/fixtures.test.js` (`init --json` detection checks across the 5 fixtures)
+
+## Test Runner Guarantee vs. Product State
+
+It is important to separate what this **verification harness** enforces from what the **Luregate CLI product** currently enforces on its own:
+
+### Enforced by this test runner
+
+- OS-level outbound network denial for the runner and all descendants via `unshare --user --map-root-user --net` (`lo` down, zero routes).
+- Strict caller environment stripping to the eight allowlisted variables.
+- Minimal `PATH` containing only `node`, `git`, and `sh`.
+- Closed stdin / non-TTY execution.
+
+### Enforced by the current product
+
+- `schemaVersion: "1.0"` validation rejects root-level `network`/`permissions`/`capabilities`/`secrets` (`CFG_PERMISSION_ELEVATION`), rejects network modules in `network: false` profiles (`CFG_NETWORK_MODULE_IN_OFFLINE_PROFILE`), and rejects inline secrets (`CFG_INLINE_SECRET_FORBIDDEN`).
+- `luregate config validate|explain|migrate` run offline, read-only, and without executing scanners or reading referenced env var values.
+- `luregate check` refuses to execute `schemaVersion: "1.0"` configurations directly (`CFG-01`, exit `2`).
+- `luregate check --staged` (`hooks run`) executes only local staged secret inspection (`offline: true`, `projectCodeExecuted: false`).
+- Missing optional scanners report `skipped`, and missing required scanners or missing `apiAuth` prerequisites report `incomplete` (never `pass`).
+
+### Remaining product gaps (not modified by this harness)
+
+- `luregate check` (`0.1.0`) has no built-in `--offline` / `--no-network` enforcement flag and no env var allowlist: `apiAuthNativeCheck` and the `nuclei` adapter receive a copy of `process.env`, so an untrusted `0.1.0` config can point `*Env` fields at arbitrary environment variable names or specify literal `baseUrl` / `targetUrl` values when invoked outside an isolated runner.
+- `defaultScannerCommandRunner` spawns configured external scanner binaries via `spawnSync` without filtering `env` or imposing an OS sandbox (`capabilities.network` is metadata, not a sandbox).
+- `schemaVersion: "1.0"` validation allows profiles with `network: true` and arbitrary valid `*Env` identifiers; enforcing whether a protected environment or variable may actually be accessed remains the trusted runner's responsibility.
+- `luregate self-test` and `luregate exercise` read `process.env.LUREGATE_DECOY_URL` and `process.env.LUREGATE_TEST_SECRET` directly and issue `fetch()` calls when set.
+
+## CI Integration Decision
+
+`.github/workflows/ci.yml` was intentionally left unchanged (permissions remain `contents: read`).
+
+Unprivileged `unshare --user --map-root-user --net` was verified locally (`util-linux 2.42.4`, `unprivileged_userns_clone=1`), but GitHub-hosted `ubuntu-latest` (Ubuntu 24.04+) runners may restrict unprivileged user namespaces via AppArmor (`kernel.apparmor_restrict_unprivileged_userns`). Because this task cannot execute against the live GitHub runner and the check must fail closed with no silent skip or fallback, wiring it blindly could break CI. Once unprivileged `unshare --user --map-root-user --net` is confirmed on the target Linux runner, add the step without expanding `permissions:`:
+
+```yaml
+- run: npm run test:offline-isolated
+```
+
+## Limits
+
+- Linux only (`unshare --user --map-root-user --net`). Not supported on macOS, Windows, or Linux kernels/containers that disable unprivileged user namespaces.
+- Network namespace isolation does not sandbox filesystem reads, CPU, or memory.
+- `packages/cli/dist/check.test.js` is not included in the isolated runner because one test binds a local HTTP mock server on `127.0.0.1:0`, which intentionally cannot be reached with `lo` down.
+- `agent-workflow.test.js` and `agent-json.test.js` keep their own internal `PATH` and proxy setup on top of the runner's allowlist and OS namespace.
+- Other CLI suites (`config.test.js`, `init.test.js`, `hooks.test.js`) and real external scanners (`gitleaks`, `trivy`, `opengrep`, `semgrep`, `nuclei`, `betterleaks`) are outside the scope of this runner.
