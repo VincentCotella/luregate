@@ -32,9 +32,9 @@ Defaults that apply to every scenario unless overridden by environment ([`bin.ts
 | Retention | 7 days (clamped 1–7) | — | journeys and dedup entries are pruned |
 | Journeys in memory | 10,000 (clamped 100–100,000) | — | oldest journeys are evicted first |
 | Tarpit sockets | 32 concurrent (clamped 1–256) | — | labyrinth requests above the cap get `429` |
-| Storage | one in-memory replica | — | a restart loses journeys and dedup state |
+| Storage | one in-memory replica (`LUREGATE_DECOY_REPLICAS=1`) | `LUREGATE_DECOY_REPLICAS` | a restart loses journeys and dedup state; `replicas > 1` is refused fail-closed without a shared store ([`decoy-scaling.md`](decoy-scaling.md)) |
 
-The dedup hash is `sha256("<scenario>:<test|op>:<dedupKey>")`, so the `test` and `operational` channels never suppress each other. Delivery goes through [`WebhookDeliveryService`](../packages/decoy/src/delivery.ts): two attempts, five-second timeout, JSON by default, Slack or Discord formatting when the URL matches those providers. A failed delivery keeps the dedup claim, so a replay does not retry the webhook; the redacted result is kept in the delivery log.
+For catalog scenarios, the dedup hash is `sha256("<scenario>:<test|op>:<dedupKey>")`, so the `test` and `operational` channels never suppress each other; `archived-export` claims the receipt's SHA-256 hash directly, which is unique per issued receipt and inherits its `isTestChannel` flag. Delivery goes through [`WebhookDeliveryService`](../packages/decoy/src/delivery.ts): 2 attempts by default (`LUREGATE_DELIVERY_MAX_ATTEMPTS`, clamped 1–5) with bounded exponential backoff (`LUREGATE_DELIVERY_RETRY_BASE_MS`, default 50 ms; `LUREGATE_DELIVERY_RETRY_MAX_MS`, default 2,000 ms), five-second timeout, JSON by default, Slack or Discord formatting when the URL matches those providers. A failed delivery keeps the dedup claim, so a replay does not retry the webhook; the redacted result is kept in the delivery log and bounded `delivery.recentFailures` buffer (`LUREGATE_DELIVERY_MAX_FAILURE_EVENTS`, default 50; see [`decoy-observability.md`](decoy-observability.md)).
 
 ## What the binary serves
 
@@ -42,8 +42,9 @@ The dedup hash is `sha256("<scenario>:<test|op>:<dedupKey>")`, so the `test` and
 
 | Route | Trigger | Response | Alert |
 | --- | --- | --- | --- |
-| `GET /health` | any request, even when disabled | `200` with `service`, `enabled`, `environment`, `releaseVersion`, `activeScenarioCount` | none |
-| `GET /inbox` | only when `LUREGATE_LOCAL_INBOX=true` and the peer is loopback or a private or link-local address | HTML, or JSON with `stats`, `operational`, `test`, `deliveries` when `Accept` includes `application/json` | none |
+| `GET /health` | any request, even when disabled | `200` with `service`, `enabled`, `environment`, `releaseVersion`, `activeScenarioCount`, `reliability` | none |
+| `GET /inbox` | only when `LUREGATE_LOCAL_INBOX=true` and the peer is loopback or a private or link-local address | HTML (with recent redacted delivery failures), or JSON with `stats`, `operational`, `test`, `deliveries`, `reliability` when `Accept` includes `application/json` | none |
+| `GET /metrics` (or `LUREGATE_METRICS_PATH`) | only when `LUREGATE_METRICS_ENABLED=true` and the peer is loopback or a private or link-local address | `200` Prometheus or OpenMetrics text (`404` when disabled, `403` from non-private peer) | none |
 | `GET /` or `GET /decoy/export-archive` | any request | HTML notice, or JSON with the two synthetic archives when `Accept` includes `application/json` | none (`noticeViews` counter) |
 | `POST /decoy/export-archive/request` | JSON body `{ "archiveId": "Q3-2026-invoices-archive" }` | `200` with `receiptToken`, `expiresInSeconds`; `400` for an unknown archive with `availableArchives`; `503` on storage failure | none (`receiptsIssued` counter) |
 | `POST /decoy/export-archive/redeem` | JSON body `{ "receiptToken": "..." }` or `Authorization: Bearer` | `403` `manual_verification_required`; `400` `invalid_or_expired`; `503` `storage_error` | one per receipt per window, `operational` channel |
@@ -51,7 +52,7 @@ The dedup hash is `sha256("<scenario>:<test|op>:<dedupKey>")`, so the `test` and
 | `POST /decoy/exercise` | same header | `401` without the secret; otherwise `200` with `status: "exercise"` and `delivery` | one on the `operational` channel, status `exercise` |
 | any other path | — | `404` | none |
 
-The kill-switch file (`LUREGATE_KILL_SWITCH_FILE`) turns every route except `/health` and `/inbox` into `503` without a restart. Requests marked `X-Luregate-Public-Proxy` get `403` on `/health`, `/inbox`, `/decoy/self-test` and `/decoy/exercise`, and the test secret is ignored on scenario routes, so a public caller cannot turn an operational alert into a self-test. The shipped proxy kits set that marker and strip `X-Luregate-Test-Secret` before forwarding.
+The kill-switch file (`LUREGATE_KILL_SWITCH_FILE`) turns every route except `/health`, `/inbox` and the configured metrics path (`/metrics` by default) into `503` without a restart. Requests marked `X-Luregate-Public-Proxy` get `403` on `/health`, `/inbox`, `/metrics`, `/decoy/metrics`, `/decoy/self-test` and `/decoy/exercise`, and the test secret is ignored on scenario routes, so a public caller cannot turn an operational alert into a self-test. The shipped proxy kits set that marker and strip `X-Luregate-Test-Secret` before forwarding.
 
 The `archived-export` scenario behind these routes is implemented in [`scenarios/archived-export.ts`](../packages/decoy/src/scenarios/archived-export.ts) and in `recordNoticeView`, `issueReceipt` and `redeemReceipt` on the engine. Its two archives (`Q3-2026-invoices-archive`, `Q4-2026-audit-bundle`) are synthetic labels with a record count; no file is ever served.
 
@@ -187,7 +188,7 @@ Expected alert: `intentSignal: "service_trap:docker:container_create"` (or `imag
 | `POST /decoy/self-test` | `server.ts` | one `self_test` alert on the `test` channel, `0` operational alerts |
 | `POST /decoy/exercise` | `triggerExercise` | one `exercise` alert on the `operational` channel, by design |
 | Missing or wrong `X-Luregate-Test-Secret` | `verifyTestSecret` | `401`, no alert |
-| Kill-switch present | `isEnabled` | `503` on every route except `/health` and `/inbox`, no alert |
+| Kill-switch present | `isEnabled` | `503` on every route except `/health`, `/inbox` and the configured metrics path, no alert |
 | Public proxy marker on a control route | `isPublicProxyRequest`, `isPrivateControlPath` | `403`, no alert |
 | Rate limit exceeded | `checkRateLimit` | `429`, no alert, no probe counted |
 | Storage failure | `DecoyStateStore` errors caught in the engine | `503` on HTTP, `storage_error` outcome, `0` alerts, `storageErrors` counter |
@@ -208,6 +209,7 @@ All rows come from `node:test` files under [`packages/decoy/src/`](../packages/d
 
 | Measurement | Test | Result |
 | --- | --- | --- |
+| Deterministic local `archived-export` benchmark (benign, repetitions, test-channel isolation, TTL & dedup-window expiry; **local synthetic only, not staging**) | [`scripts/benchmark-decoy-accuracy.mjs`](../scripts/benchmark-decoy-accuracy.mjs), [`scripts/benchmark-decoy-accuracy.test.mjs`](../scripts/benchmark-decoy-accuracy.test.mjs) | 5/5 cases pass; `missedAlerts = 0`, `falseAlerts = 0`, `observedDuplicateSuppressions = 15/15` (rate `0.7143`), `testChannelIsolationViolations = 0`, `unexpectedOutcomes = 0`; exits non-zero on failure |
 | All 64 built-in templates: T0 silent, exactly one test alert, zero operational | [`catalog.test.ts`](../packages/decoy/src/catalog.test.ts) | 64/64 pass; `testAlertsEmitted = 64`, `operationalAlertsEmitted = 0` |
 | Catalog validation: distinct paths, thresholds, no reserved path, no bare `GET /` trap | `catalog.test.ts` | `validateCatalog` returns `ok` for 64 templates; noisy templates are rejected |
 | Ten redemptions of one receipt | [`decoy.test.ts`](../packages/decoy/src/decoy.test.ts) | 1 emitted, 9 `dedupSuppressed`, 1 transport call |
@@ -242,9 +244,11 @@ Use Node.js 22 or later. From the repository root:
 npm ci --ignore-scripts
 npm run build
 node --test packages/decoy/dist/**/*.test.js packages/catalog/dist/**/*.test.js
+node scripts/benchmark-decoy-accuracy.mjs
+node --test scripts/benchmark-decoy-accuracy.test.mjs
 ```
 
-`npm test` runs these suites together with the Gate suites. The wire-engine tests open loopback TCP and UDP sockets; nothing leaves the machine.
+`npm test` runs the Decoy and Catalog suites together with the Gate suites (it does not currently include `scripts/benchmark-decoy-accuracy.test.mjs`). The wire-engine tests open loopback TCP and UDP sockets; nothing leaves the machine. The `archived-export` benchmark runs purely in-process with a controlled clock, in-memory store and mock transport, and prints aggregated JSON without journey IDs, tokens, hashes, archive IDs or webhook URLs (exits `2` on any mismatch).
 
 ### Protocol for a new scenario
 
@@ -261,7 +265,7 @@ node --test packages/decoy/dist/**/*.test.js packages/catalog/dist/**/*.test.js
 - **Everything above is synthetic and local.** No row measures a shared staging host, real crawler traffic, a real Slack or Discord endpoint, or a restart under load. The false-alarm rate caused by authorized QA runs, red-team exercises and internal scanners is unknown; the alert `note` and `actionChecklist` ask the operator to check for those before escalating.
 - **Shipped proxies route only `/decoy/`.** [`nginx-decoy.conf`](../kits/staging-docker/nginx-decoy.conf), [`traefik-decoy.yml`](../kits/staging-docker/traefik-decoy.yml), [`Caddyfile.decoy`](../kits/caddy/Caddyfile.decoy), [`ingress.yaml`](../kits/kubernetes/ingress.yaml) and the [Helm chart](../kits/helm/luregate-decoy/values.yaml) forward the `/decoy/` prefix only. Built-in catalog paths such as `/actuator`, `/mcp` or `/.env.staging.bak` are reachable on the loopback port (`127.0.0.1:4040` in [`docker-compose.yml`](../kits/staging-docker/docker-compose.yml)) but not through these snippets. A custom template mounted under `/decoy/...` is the way to expose a lure publicly with the shipped kits; [`proxy-security.test.ts`](../packages/decoy/src/proxy-security.test.ts) does exactly that with `proxy-defense-in-depth-check`.
 - **Clients share a socket address behind the proxy.** Dedup keys for MCP, LLM, service-emulator and labyrinth scenarios use `req.socket.remoteAddress`, and the rate limit is per socket address. Behind the staging proxy every public client is the proxy, so all public traffic shares one 60-request-per-minute bucket and one dedup seed. A noisy scanner can therefore silence everyone else for a minute (`429`, no alert), and per-attacker dedup is not possible there. Decoy stores no forwarded client IP by design.
-- **Memory storage.** A restart drops journeys, dedup entries and the labyrinth HMAC secret. A receipt redeemed after a restart is `expired_or_unknown`, a replay after a restart alerts again, and old cursors are rejected. None of this is measured on a deployed host.
-- **Delivery.** Two attempts with a five-second timeout; a failed delivery is visible in the `delivery` object of the self-test and exercise responses, in `GET /inbox` (`deliveries`) and in the redacted log. Human receipt of the operational channel is verified by `luregate exercise`, not by the engine.
+- **Memory storage.** A restart drops journeys, dedup entries and the labyrinth HMAC secret. A receipt redeemed after a restart is `expired_or_unknown`, a replay after a restart alerts again, and old cursors are rejected. `validateDecoyScaleConfig` refuses `replicas > 1` fail-closed unless an injected `DecoyStateStore` explicitly declares `shared === true` (see [`decoy-scaling.md`](decoy-scaling.md)). None of this is measured on a deployed host.
+- **Delivery.** Two attempts by default (configurable 1–5 with bounded exponential backoff) and a five-second timeout; a failed delivery is visible in the `delivery` object of the self-test and exercise responses, in `GET /health` (`reliability`), in `GET /inbox` (`deliveries`, `reliability`), and in the redacted log. Human receipt of the operational channel is verified by `luregate exercise`, not by the engine.
 - **Labyrinth depth.** The dedup key omits the depth, so a client that keeps crawling after page 4 produces one alert per window, not one per page.
-- **Not present.** No out-of-band collector, SIEM export, metrics, shared store or TCP/UDP listener from the binary. Those remain open items in the [roadmap](../ROADMAP.md#4--operate-decoy-independently).
+- **Observability vs. not present.** Opt-in Prometheus/OpenMetrics (`/metrics`), OpenTelemetry OTLP/HTTP JSON (`LUREGATE_OTEL_ENABLED`), and Syslog RFC 5424 (`LUREGATE_SYSLOG_ENABLED`, UDP or TCP) are implemented in `@luregate/decoy` and disabled by default (see [`decoy-observability.md`](decoy-observability.md)). Still not present: an out-of-band collector, a real shared store driver (such as Redis or PostgreSQL), or TCP/UDP decoy listeners from the binary. Those remain open items in the [roadmap](../ROADMAP.md#4--operate-decoy-independently).
