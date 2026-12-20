@@ -15,6 +15,7 @@ import {
   meetsSeverityThreshold,
   normalizeScannerSeverity,
   parseBetterleaksJson,
+  parseBetterleaksV2Json,
   parseGitleaksJson,
   parseNucleiJsonl,
   parseOpengrepJson,
@@ -662,16 +663,69 @@ function formatScannerErrorFinding(toolId: string, err: unknown): Finding {
   };
 }
 
+const BETTERLEAKS_VERSION_RE =
+  /^(?:betterleaks(?:\s+version)?\s+)?v?(\d+)\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9.-]+)?$/i;
+
+type BetterleaksCliMode = "legacy" | "v2";
+
+function resolveBetterleaksCliMode(
+  versionOutput: string,
+): { ok: true; mode: BetterleaksCliMode } | { ok: false; detail: string } {
+  const match = BETTERLEAKS_VERSION_RE.exec(versionOutput.trim());
+  if (!match) {
+    return {
+      ok: false,
+      detail:
+        'Command "betterleaks --version" returned an unrecognized version string (raw output omitted). Supported major versions: 0/1 (legacy JSON array) and 2 (schema_version "1" envelope).',
+    };
+  }
+  const major = Number(match[1]);
+  if (!Number.isSafeInteger(major)) {
+    return {
+      ok: false,
+      detail:
+        'Command "betterleaks --version" returned an unrecognized version string (raw output omitted). Supported major versions: 0/1 (legacy JSON array) and 2 (schema_version "1" envelope).',
+    };
+  }
+  if (major === 2) {
+    return { ok: true, mode: "v2" };
+  }
+  if (major === 0 || major === 1) {
+    return { ok: true, mode: "legacy" };
+  }
+  return {
+    ok: false,
+    detail: `Detected Betterleaks major version ${major} is not supported. Supported major versions: 0/1 (legacy JSON array) and 2 (schema_version "1" envelope).`,
+  };
+}
+
+function buildBetterleaksV2Args(
+  config: Readonly<ExternalScannerConfig>,
+  outPath: string,
+  targetDir: string,
+): string[] {
+  return [
+    "--output",
+    outPath,
+    ...(config.extraArgs ?? []),
+    targetDir,
+  ];
+}
+
 function probeScannerBinary(
   command: string,
   runCommand: ScannerCommandRunner,
-): { available: true } | { available: false; timedOut: boolean; detail: string } {
+):
+  | { available: true; versionOutput: string }
+  | { available: false; timedOut: boolean; detail: string } {
   const probe = runCommand(command, ["--version"], {
     encoding: "utf8",
     timeout: PROBE_TIMEOUT_MS,
   });
   if (!probe.error && !probe.signal && probe.status === 0) {
-    return { available: true };
+    const stdoutText = (probe.stdout ?? "").trim();
+    const stderrText = (probe.stderr ?? "").trim();
+    return { available: true, versionOutput: stdoutText || stderrText };
   }
   if (isTimeoutResult(probe)) {
     return {
@@ -867,6 +921,27 @@ export function executeExternalScanners(
       continue;
     }
 
+    const isBuiltinBetterleaks =
+      adapter.id === betterleaksScannerAdapter.id &&
+      adapter.buildArgs === betterleaksScannerAdapter.buildArgs &&
+      adapter.parseReport === betterleaksScannerAdapter.parseReport;
+    const betterleaksMode = isBuiltinBetterleaks
+      ? resolveBetterleaksCliMode(probe.versionOutput)
+      : undefined;
+    if (betterleaksMode && !betterleaksMode.ok) {
+      findings.push({
+        ruleId: `EXT-${upperTool}-ERR`,
+        category: "scanner",
+        status: "incomplete",
+        severity: "high",
+        sourceTool: toolId,
+        title: `Scanner "${toolId}" version is unsupported or unrecognized`,
+        summary: betterleaksMode.detail,
+        evidence: "An unsupported or unrecognized scanner version never counts as passing.",
+      });
+      continue;
+    }
+
     let prepared: unknown = undefined;
     if (adapter.prepare) {
       const prepareContext = buildPrepareContext(adapter.capabilities, targetDir, deps?.env);
@@ -914,7 +989,10 @@ export function executeExternalScanners(
         outPath,
         targetDir,
       );
-      const args = adapter.buildArgs(argsContext);
+      const args =
+        betterleaksMode?.ok && betterleaksMode.mode === "v2"
+          ? buildBetterleaksV2Args(frozenConfig, outPath, targetDir)
+          : adapter.buildArgs(argsContext);
       if (isThenable(args)) {
         throw new ScannerAdapterContractError(
           `External scanner adapter "${toolId}" buildArgs() returned a Promise; scanner adapters must be synchronous.`,
@@ -938,7 +1016,11 @@ export function executeExternalScanners(
       const parseContext: Readonly<ExternalScannerParseContext<unknown>> = Object.freeze(
         adapter.usesMinSeverity ? { minSeverity, prepared } : { prepared },
       );
-      const parsed = adapter.parseReport(rawReport, parseContext);
+      const parsed = betterleaksMode?.ok
+        ? betterleaksMode.mode === "v2"
+          ? parseBetterleaksV2Json(rawReport)
+          : parseGitleaksJson(rawReport, "betterleaks")
+        : adapter.parseReport(rawReport, parseContext);
       if (isThenable(parsed)) {
         throw new ScannerAdapterContractError(
           `External scanner adapter "${toolId}" parseReport() returned a Promise; scanner adapters must be synchronous.`,

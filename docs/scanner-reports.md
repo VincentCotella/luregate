@@ -22,7 +22,7 @@ All live captures ran inside `bwrap --unshare-net --clearenv` with an isolated t
 | Tool | Format | Parser entry points | Verified binary version | Compatibility status | Uses `minSeverity` | Valid empty payload(s) |
 | --- | --- | --- | --- | --- | --- | --- |
 | `gitleaks` | JSON array | `parseGitleaksJson(raw, "gitleaks")`, `parseScannerReport("gitleaks", raw)` | `v8.30.1` (`gitleaks --version`: `gitleaks version 8.30.1`, exit `0`) | Compatible (parser + default adapter CLI) | No (always `critical`) | `[]`, `null` (Go nil slice; `v8.30.1` emitted `[]`) |
-| `betterleaks` | Gitleaks-compatible JSON array (expected) | `parseBetterleaksJson(raw)`, `parseGitleaksJson(raw, "betterleaks")`, `parseScannerReport("betterleaks", raw)` | `v2.0.3` (`betterleaks --version`: `2.0.3`, exit `0`) | **Incompatible** with `v2.0.3` (CLI & JSON schema; fails closed) | No (always `critical`) | `[]`, `null` (expected; `v2.0.3` emits object envelope) |
+| `betterleaks` | Legacy JSON array (`0.x`/`1.x`) or `schema_version: "1"` object envelope (`2.x`) | `parseBetterleaksJson(raw)`, `parseScannerReport("betterleaks", raw)` (plus internal `parseBetterleaksV2Json(raw)` and legacy `parseGitleaksJson(raw, "betterleaks")`) | `v2.0.3` (`betterleaks --version`: `2.0.3`, exit `0`) | Compatible with `v2.0.3` captures (version-aware CLI & parser; live re-execution untested) | No (always `critical`) | `[]`, `null` (legacy); `{"schema_version":"1","findings":[],"scan":{"state":"complete","num_findings":0}}` (`v2.x`) |
 | `trivy` | JSON object (`trivy fs --format json`) | `parseTrivyJson(raw, minSeverity)`, `parseScannerReport("trivy", raw, opts)` | `v0.77.0` (`trivy --version`: `Version: 0.77.0`, exit `0`) | Parser compatible (offline `misconfig` only; see limits) | Yes (default `high`) | `{"Results":[]}`, `{"SchemaVersion":2}` (observed in `v0.77.0`), `{"SchemaVersion":2,"Results":null}` |
 | `opengrep` | JSON object (`opengrep scan --json`) | `parseOpengrepJson(raw, "opengrep", minSeverity)`, `parseScannerReport("opengrep", raw, opts)` | `v2.2.0` (`opengrep --version`: `2.2.0`, exit `0`) | Parser compatible (requires `--config` offline; see limits) | Yes (default `high`) | `{"results":[]}` (optional `"errors":[]`) |
 | `semgrep` | JSON object (`semgrep scan --json`) | `parseSemgrepJson(raw, minSeverity)`, `parseOpengrepJson(raw, "semgrep", minSeverity)`, `parseScannerReport("semgrep", raw, opts)` | `1.190.0` (`semgrep --version`: `1.190.0`, exit `0`) | Parser compatible (requires `--config` offline; see limits) | Yes (default `high`) | `{"results":[]}` (optional `"errors":[]`) |
@@ -35,14 +35,14 @@ Every archive/binary digest below was verified before execution using `sha256sum
 | Tool & version | Official distribution & SHA-256 | Captured fixture(s) | Exact capture command (run offline in `bwrap --unshare-net`) | Exit code | Sanitization applied |
 | --- | --- | --- | --- | --- | --- |
 | `gitleaks` `v8.30.1` | GitHub `gitleaks/gitleaks` release `v8.30.1`: `gitleaks_8.30.1_linux_x64.tar.gz` (`551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb`, matches `gitleaks_8.30.1_checksums.txt`); binary `88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509` | `captured/gitleaks/empty.json`, `captured/gitleaks/findings.json` | Empty: `gitleaks detect --source <empty_dir> --no-git --report-format json --report-path <out>` (default adapter args). Findings: same flags + `--config <gitleaks-compat.toml>` on 2-line benign marker file. | `0` (empty), `1` (findings) | Temp prefix replaced with `compat-sample` in `File` and `Fingerprint`. |
-| `betterleaks` `v2.0.3` | GitHub `betterleaks/betterleaks` release `v2.0.3`: `betterleaks_2.0.3_linux_x64.tar.gz` (`08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac`, matches `checksums.txt`); binary `180e4c18aa5f556b4b8e25c900840370bced8b6775105de9b84b20ef7f96b171` | `captured/betterleaks/empty.json`, `captured/betterleaks/findings.json` | Empty: `betterleaks --output <out> <empty_dir>`. Findings: `betterleaks --config <betterleaks-v2-compat2.toml> --output <out> <gitleaks_dir>`. Default adapter args failed with exit `126` (`unknown flag --source`). | `0` (empty), `1` (findings), `126` (default adapter args) | Temp prefix replaced with `compat-sample`; `scan.started`/`scan.finished` set to `2026-01-01T00:00:00Z`. JSON formatted with standard indentation (raw output had a newline before `,` after `]`). |
+| `betterleaks` `v2.0.3` | GitHub `betterleaks/betterleaks` release `v2.0.3`: `betterleaks_2.0.3_linux_x64.tar.gz` (`08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac`, matches `checksums.txt`); binary `180e4c18aa5f556b4b8e25c900840370bced8b6775105de9b84b20ef7f96b171` | `captured/betterleaks/empty.json`, `captured/betterleaks/findings.json` | Empty: `betterleaks --output <out> <empty_dir>`. Findings: `betterleaks --config <betterleaks-v2-compat2.toml> --output <out> <gitleaks_dir>`. Previous legacy adapter args failed with exit `126` (`unknown flag --source`). | `0` (empty), `1` (findings), `126` (previous legacy adapter args) | Temp prefix replaced with `compat-sample`; `scan.started`/`scan.finished` set to `2026-01-01T00:00:00Z`. JSON formatted with standard indentation (raw output had a newline before `,` after `]`). |
 | `trivy` `v0.77.0` | GitHub `aquasecurity/trivy` release `v0.77.0`: `trivy_0.77.0_Linux-64bit.tar.gz` (`c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6`, matches `trivy_0.77.0_checksums.txt`); binary `ced1c210b96d6c27142c6d08b2abcd5a818cc3248c9d98deb23e8f93ed39ac37` | `captured/trivy/empty.json`, `captured/trivy/findings.json` | Empty: `trivy fs --scanners misconfig --format json --output <out> --offline-scan --skip-check-update --cache-dir <cache> <empty_dir>`. Findings: same + `--include-non-failures --misconfig-scanners json --config-check <trivy_rego> --check-namespaces user <trivy_data>` (custom benign Rego markers: `HIGH`/`FAIL`, `MEDIUM`/`FAIL`, `CRITICAL`/`PASS`). | `0` (empty & findings), `1` (default `--scanners vuln,misconfig` offline without DB) | Temp prefix replaced with `compat-sample`; `ReportID` zeroed to `00000000-0000-0000-0000-000000000000`; `CreatedAt` set to `2026-01-01T00:00:00Z`. |
 | `opengrep` `v2.2.0` | GitHub `opengrep/opengrep` release `v2.2.0`: `opengrep_linux_x86` (`c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74`, matches GitHub release asset digest) | `captured/opengrep/empty.json`, `captured/opengrep/findings.json`, `captured/opengrep/partial-errors.json` | Empty/Findings: `opengrep scan --json --output <out> --config <sast-compat-rules.yml> <dir>` (3 benign JS marker rules: `ERROR`, `WARNING`, `INFO`). Partial: `--config <sast-real-err-rules.yml>` on `<sast_real_err>` with valid JS marker + invalid JSON file (`code: 3`, `level: "warn"`, `type: "Syntax error"`). | `0` (empty, findings, partial), `2` (without `--config` offline, or with `--metrics=off`) | Temp prefix replaced with `compat-sample` in `path`, `paths.scanned`, and `errors[].message`/`path`. |
 | `semgrep` `1.190.0` | PyPI `semgrep==1.190.0` (`semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl`, PyPI metadata SHA-256 `6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb`; installed via `uv pip install semgrep==1.190.0` into isolated Python 3.14.10 venv; confirmed via `dist-info/METADATA`) | `captured/semgrep/empty.json`, `captured/semgrep/findings.json`, `captured/semgrep/partial-errors.json` | Empty/Findings: `semgrep scan --json --output <out> --config <sast-compat-rules.yml> --metrics=off --disable-version-check <dir>`. Partial: `--config <sast-real-err-rules.yml>` on `<sast_real_err>` (1 valid JS finding + `errors[]` `code: 3`, `level: "warn"`, `type: "Syntax error"`). | `0` (empty, findings, partial), `2` (without `--config` when `SEMGREP_SEND_METRICS=off`) | Temp prefix replaced with `compat-sample`; numeric profiling fields under `time` zeroed while keeping all keys/types intact. |
 | `nuclei` `v3.11.1` | GitHub `projectdiscovery/nuclei` release `v3.11.1`: `nuclei_3.11.1_linux_amd64.zip` (`ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6`, matches `nuclei_3.11.1_checksums.txt`); binary `c49588140f357cbdddd5436dec11201953a4c5390faeec90777f9ee2cfd70251` | `captured/nuclei/empty.jsonl`, `captured/nuclei/findings.jsonl` | Empty: `nuclei -u <clean.txt> -file -t <compat-marker.yaml> -jsonl -o <out> -duc -ni`. Findings: `nuclei -u <sample.txt> -file -t <nuclei_multi> -jsonl -o <out> -duc -ni` (3 local inert `file`-protocol literal word matchers: `high`, `medium`, `info`). | `0` (empty 0-byte & findings), `1` (`-l <empty-targets> -t <empty-dir>`: no templates) | Temp prefix replaced with `compat-sample`; `timestamp` set to `2026-01-01T00:00:00Z`; lines sorted by `template-id` for determinism. |
 
-> [!WARNING]
-> **Betterleaks `v2.0.3` breaking incompatibility**: Luregate's current `betterleaks` adapter and parser target the Gitleaks-compatible CLI (`detect --source ... --no-git --report-format json --report-path ...`) and JSON array output. Betterleaks `v2.0.3` rejects `--source` (exit `126`, no output file), rejects `rules.secretGroup` / `rules.secret_group` in strict config parsing, and writes a JSON object envelope (`schema_version: "1"`, `findings: [...]`, `scan: {...}`). Luregate fails closed (`EXT-BETTERLEAKS-ERR` on exit `126`, `EXT-BETTERLEAKS-INVALID-REPORT` on `v2.0.3` JSON). Betterleaks `v1.10.1` appears in GitHub releases metadata as the last `v1.x` tag, but it was not executed or verified in this batch.
+> [!NOTE]
+> **Betterleaks version-aware compatibility**: The `betterleaks` adapter inspects the existing `--version` probe output once without spawning a second probe or retrying after errors. When the probed major version is `2` (for example `v2.0.3`), it runs `betterleaks --output <out> [extraArgs...] <targetDir>` and strictly expects a `schema_version: "1"` JSON object envelope (`findings[]`, `scan.state`, `scan.num_findings`). When the probed major version is `0` or `1`, it keeps the legacy Gitleaks-compatible `detect --source <targetDir> --no-git --report-format json --report-path <out> [extraArgs...]` CLI and strictly expects a JSON array (`[]`, `null`, or finding objects). Unsupported major versions or unrecognized version strings fail closed as `EXT-BETTERLEAKS-ERR` (`incomplete`) without running a scan. Standalone `parseBetterleaksJson` accepts both formats while `parseGitleaksJson` continues to accept arrays/`null` only. Compatibility with `v2.0.3` was verified offline against the historical captures above using runner doubles; Betterleaks `v2.0.3` was not re-executed live after this change, and `v1.10.1` remains untested.
 
 ## Explicit failure, severity, and redaction rules
 
@@ -59,7 +59,8 @@ Every archive/binary digest below was verified before execution using `sha256sum
   - Missing Nuclei target URL: `EXT-NUCLEI-NOURL` with `needsConfiguration: true` (`skipped` when optional, `incomplete` when required).
   - Timeout (`ETIMEDOUT`) during `--version` probe or scan execution: `EXT-<TOOL>-TIMEOUT` (`incomplete`), even if a partial or empty report file was written before termination.
   - Signal termination, spawn error, or fatal exit code: `EXT-<TOOL>-ERR` (`incomplete`).
-  - Partial/incomplete scan reports (non-benign Opengrep/Semgrep `errors[]`, non-empty Trivy `Results[].Secrets`): `EXT-<TOOL>-PARTIAL-REPORT` (`incomplete`, `severity: "high"`) emitted alongside any valid `fail` findings, never suppressed by `minSeverity` and never producing `EXT-<TOOL>-OK`.
+  - Partial/incomplete scan reports (non-benign Opengrep/Semgrep `errors[]`, non-empty Trivy `Results[].Secrets`, Betterleaks `schema_version: "1"` with `scan.state !== "complete"`): `EXT-<TOOL>-PARTIAL-REPORT` (`incomplete`, `severity: "high"`) emitted alongside any valid `fail` findings, never suppressed by `minSeverity` and never producing `EXT-<TOOL>-OK`.
+  - Betterleaks `schema_version: "1"` inconsistency or unknown format (unsupported `schema_version`, missing/invalid `scan` or `scan.state`, `scan.num_findings !== findings.length`, or payload contradicting the probed major version): `EXT-BETTERLEAKS-INVALID-REPORT` (`incomplete`). Unsupported or unrecognized `--version` output: `EXT-BETTERLEAKS-ERR` (`incomplete`) without executing a scan.
   - Contradictory exit `1` with zero parsed findings: `EXT-<TOOL>-INVALID-REPORT` for `gitleaks`/`betterleaks`, `EXT-<TOOL>-ERR` for `trivy`/`opengrep`/`semgrep`/`nuclei`.
   - Only a clean execution with a verified, complete report and zero blocking or incomplete findings emits `EXT-<TOOL>-OK` (`status: "pass"`).
 
@@ -102,7 +103,8 @@ Every archive/binary digest below was verified before execution using `sha256sum
 
 ### Sensitive data handling and redaction
 
-- **Gitleaks / Betterleaks**: `Secret` is masked with `redactScannerSecret` (`***` for values up to 10 characters; `first8***last3` for longer values). `Match`, `Commit`, `Author`, `Email`, and `Message` are never copied into findings.
+- **Gitleaks / Betterleaks (legacy JSON array)**: `Secret` is masked with `redactScannerSecret` (`***` for values up to 10 characters; `first8***last3` for longer values). `Match`, `Commit`, `Author`, `Email`, and `Message` are never copied into findings.
+- **Betterleaks (`schema_version: "1"` envelope)**: `match` (`full`, `value`, `entropy`, `fingerprint`), `rule_hash`, `confidence`, `attributes`, `scan.config_hash`, and `scan.source` are never copied into findings; evidence records only the redacted file path, line number, and `redacted ***`. Non-`"complete"` `scan.state` values and invalid `schema_version` / `--version` outputs are omitted from diagnostics. `rule_id`, `description`, and `location.path` pass through redaction (`redactSecretText` / `sanitizeScannerLocation`).
 - **Trivy**: `CauseMetadata.Code.Lines` is ignored and never copied into findings. Non-empty `Results[].Secrets` triggers `EXT-TRIVY-PARTIAL-REPORT` with aggregate counts only (no `Match`, `RuleID`, `Title`, or secret content). Invalid `Misconfigurations[].Status` errors omit the raw status string.
 - **Opengrep / Semgrep**: `extra.lines` and `extra.metavars` are ignored and never copied into findings. Non-benign `errors[]` entries trigger `EXT-<TOOL>-PARTIAL-REPORT` with aggregate counts, canonical level buckets, and integer error codes only (no raw `message`, `path`, `type`, or credentials).
 - **Nuclei**: `request`, `response`, `extracted-results`, and `curl-command` are ignored. `matched-at` URLs with embedded userinfo credentials or sensitive query parameters (`token`, `api_key`, `password`, etc.) are sanitized via `inspectUrlSafety`, while clean URLs remain unchanged.
@@ -110,7 +112,7 @@ Every archive/binary digest below was verified before execution using `sha256sum
 
 ## Minimal format examples
 
-### Gitleaks / Betterleaks (`gitleaks-json`)
+### Gitleaks / Betterleaks legacy (`gitleaks-json`)
 
 Valid empty:
 ```json
@@ -129,6 +131,37 @@ Minimal finding:
     "Secret": "lgt-sentinel-gitleaks-secret-0123456789"
   }
 ]
+```
+
+### Betterleaks v2 (`schema_version: "1"` envelope)
+
+Valid empty:
+```json
+{
+  "schema_version": "1",
+  "findings": [],
+  "scan": { "state": "complete", "num_findings": 0 }
+}
+```
+
+Minimal finding:
+```json
+{
+  "schema_version": "1",
+  "findings": [
+    {
+      "rule_id": "lgt-compat-marker",
+      "description": "Synthetic inert marker",
+      "match": {
+        "full": "MARKER_LONG=lgt-compat-marker-0123456789",
+        "value": "MARKER_LONG=lgt-compat-marker-0123456789",
+        "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "location": { "path": "compat-sample/sample.txt", "start_line": 1 }
+    }
+  ],
+  "scan": { "state": "complete", "betterleaks_version": "2.0.3", "num_findings": 1 }
+}
 ```
 
 ### Trivy (`trivy-json`)
@@ -210,7 +243,7 @@ Minimal finding (one JSON object per line):
 ## Known limitations
 
 1. **Divergences between default adapter flags and offline captures**:
-   - **Betterleaks `v2.0.3`**: Both CLI (`detect --source ... --no-git --report-format json --report-path ...` exits `126`) and JSON schema (`schema_version: "1"` object envelope) are incompatible with the current adapter and parser. Production code was intentionally left unchanged pending a dedicated fix.
+   - **Betterleaks `v2.0.3`**: The version-aware adapter and parser support the captured `v2.0.3` CLI (`--output <out> [extraArgs...] <targetDir>`) and `schema_version: "1"` envelope while preserving the legacy JSON array contract for `0.x`/`1.x` without retry or fallback. Verification used the historical offline captures and runner doubles only; live re-execution of `v2.0.3` with the updated adapter args, git-repository scans, built-in ruleset detections, non-`complete` `scan.state` outputs from a real binary, and `v1.10.1` execution were not run. Betterleaks `v2.0.3` also rejects `rules.secretGroup` / `rules.secret_group` in strict custom TOML configs.
    - **Trivy `v0.77.0`**: Default adapter arguments (`--scanners vuln,misconfig`) fail offline without a pre-seeded vulnerability DB (attempting to pull `mirror.gcr.io/aquasec/trivy-db:2`, or exiting `1` with `--skip-db-update cannot be specified on the first run`). Captured fixtures cover `--scanners misconfig` with custom inert Rego checks (`FAIL` and `PASS`); `Vulnerabilities[]`, `Results[].Secrets[]`, `EXCEPTION` status, and `CauseMetadata.StartLine` were not captured offline.
    - **Opengrep `v2.2.0` / Semgrep `1.190.0`**: Default adapter arguments omit `--config`; offline execution fails with exit `2` unless a local `--config` is passed via `extraArgs`. Opengrep `v2.2.0` rejects `--metrics=off` (`unknown option '--metrics'`), while Semgrep `1.190.0` accepts `--metrics=off --disable-version-check` and emits `"requires login"` for `extra.fingerprint` and `extra.lines` when unauthenticated. Both tools exit `0` on findings by default (not `1`).
    - **Gitleaks `v8.30.1`**: Empty capture used the exact default adapter flags; finding capture added `--config` for benign literal marker rules under `--no-git`. Git-history output and built-in ruleset detections were not exercised.

@@ -763,3 +763,176 @@ test("explicitly benign warnings and PASS/EXCEPTION Trivy misconfigs pass on exi
     assert.equal(invalidSerialized.includes("SENTINEL_RUNNER_PASS"), false);
   });
 });
+
+test("betterleaks adapter selects CLI arguments and report reader by probed version without retries or fallback", () => {
+  withTempDir("luregate-betterleaks-versions-", (dir) => {
+    const v2Empty = JSON.stringify({
+      schema_version: "1",
+      findings: [],
+      scan: { state: "complete", betterleaks_version: "2.0.3", num_findings: 0 },
+    });
+    const v2PartialEmpty = JSON.stringify({
+      schema_version: "1",
+      findings: [],
+      scan: { state: "partial", betterleaks_version: "2.0.3", num_findings: 0 },
+    });
+    const legacyEmpty = "[]";
+
+    // 1. All recognized Betterleaks v2 version formats (stdout or stderr) use v2 CLI args and forward extraArgs before targetDir.
+    for (const probeResult of [
+      { status: 0, stdout: "2.0.3\n" },
+      { status: 0, stdout: "v2.0.3\n" },
+      { status: 0, stdout: "betterleaks 2.0.3\n" },
+      { status: 0, stdout: "betterleaks version 2.0.3\n" },
+      { status: 0, stdout: "", stderr: "2.0.3\n" },
+    ]) {
+      const calls: string[][] = [];
+      const runner: ScannerCommandRunner = (_cmd, args) => {
+        calls.push(args);
+        if (args[0] === "--version") return probeResult;
+        const outPath = findOutputPath(args);
+        assert.ok(outPath);
+        writeFileSync(outPath, v2Empty, "utf8");
+        return { status: 0 };
+      };
+
+      const findings = runExternalScanners(
+        dir,
+        [{ tool: "betterleaks", extraArgs: ["--config", "local.toml"] }],
+        { runCommand: runner },
+      );
+      assert.deepEqual(
+        findings.map((f) => [f.ruleId, f.status, f.sourceTool]),
+        [["EXT-BETTERLEAKS-OK", "pass", "betterleaks"]],
+      );
+      assert.equal(calls.length, 2);
+      assert.deepEqual(calls[0], ["--version"]);
+      assert.equal(calls[1]?.[0], "--output");
+      assert.deepEqual(calls[1]?.slice(2), ["--config", "local.toml", dir]);
+      for (const forbiddenFlag of ["detect", "--source", "--no-git", "--report-format", "--report-path"]) {
+        assert.equal(calls[1]?.includes(forbiddenFlag), false, `v2 args must not contain ${forbiddenFlag}`);
+      }
+    }
+
+    // 2. Under a v2 probe, legacy array payloads fail closed as INVALID-REPORT, and partial scan.state never passes.
+    for (const tc of [
+      { body: "[]", exit: 0, expectedRuleId: "EXT-BETTERLEAKS-INVALID-REPORT" },
+      { body: "null", exit: 0, expectedRuleId: "EXT-BETTERLEAKS-INVALID-REPORT" },
+      { body: v2PartialEmpty, exit: 0, expectedRuleId: "EXT-BETTERLEAKS-PARTIAL-REPORT" },
+      { body: v2PartialEmpty, exit: 1, expectedRuleId: "EXT-BETTERLEAKS-PARTIAL-REPORT" },
+      { body: v2Empty, exit: 1, expectedRuleId: "EXT-BETTERLEAKS-INVALID-REPORT" },
+    ]) {
+      const calls: string[][] = [];
+      const runner: ScannerCommandRunner = (_cmd, args) => {
+        calls.push(args);
+        if (args[0] === "--version") return { status: 0, stdout: "2.0.3\n" };
+        const outPath = findOutputPath(args);
+        assert.ok(outPath);
+        writeFileSync(outPath, tc.body, "utf8");
+        return { status: tc.exit };
+      };
+
+      const findings = runExternalScanners(dir, [{ tool: "betterleaks" }], { runCommand: runner });
+      assert.deepEqual(
+        findings.map((f) => [f.ruleId, f.status]),
+        [[tc.expectedRuleId, "incomplete"]],
+      );
+      assert.equal(calls.length, 2);
+    }
+
+    // 3. Under a legacy v1 probe, legacy args are used and a v2 envelope fails closed as INVALID-REPORT.
+    const legacyCalls: string[][] = [];
+    const legacyOkRunner: ScannerCommandRunner = (_cmd, args) => {
+      legacyCalls.push(args);
+      if (args[0] === "--version") return { status: 0, stdout: "betterleaks version 1.10.1\n" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      writeFileSync(outPath, legacyEmpty, "utf8");
+      return { status: 0 };
+    };
+    const legacyOk = runExternalScanners(
+      dir,
+      [{ tool: "betterleaks", extraArgs: ["--redact"] }],
+      { runCommand: legacyOkRunner },
+    );
+    assert.deepEqual(
+      legacyOk.map((f) => [f.ruleId, f.status]),
+      [["EXT-BETTERLEAKS-OK", "pass"]],
+    );
+    assert.equal(legacyCalls.length, 2);
+    assert.equal(legacyCalls[1]?.[0], "detect");
+    assert.ok(legacyCalls[1]?.includes("--source"));
+    assert.ok(legacyCalls[1]?.includes("--no-git"));
+    assert.ok(legacyCalls[1]?.includes("--report-format"));
+    assert.ok(legacyCalls[1]?.includes("--report-path"));
+    assert.equal(legacyCalls[1]?.at(-1), "--redact");
+
+    const legacyMismatchRunner: ScannerCommandRunner = (_cmd, args) => {
+      if (args[0] === "--version") return { status: 0, stdout: "1.10.1\n" };
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      writeFileSync(outPath, v2Empty, "utf8");
+      return { status: 0 };
+    };
+    const legacyMismatch = runExternalScanners(dir, [{ tool: "betterleaks" }], {
+      runCommand: legacyMismatchRunner,
+    });
+    assert.deepEqual(
+      legacyMismatch.map((f) => [f.ruleId, f.status]),
+      [["EXT-BETTERLEAKS-INVALID-REPORT", "incomplete"]],
+    );
+
+    // 4. Unsupported major version or unrecognized version string fails closed without executing a scan or echoing raw output.
+    const synthToken = ["sk-proj-", "SENTINEL_BL_PROBE_1234567890abcdef"].join("");
+    for (const badProbe of ["3.0.0\n", "", "betterleaks dev\n", "2.0.3\nextra\n", `${synthToken}\n`]) {
+      const calls: string[][] = [];
+      const badProbeRunner: ScannerCommandRunner = (_cmd, args) => {
+        calls.push(args);
+        return { status: 0, stdout: badProbe };
+      };
+      const findings = runExternalScanners(dir, [{ tool: "betterleaks", required: false }], {
+        runCommand: badProbeRunner,
+      });
+      assert.deepEqual(
+        findings.map((f) => [f.ruleId, f.status, f.sourceTool]),
+        [["EXT-BETTERLEAKS-ERR", "incomplete", "betterleaks"]],
+      );
+      assert.equal(calls.length, 1, `Expected probe-only execution for version ${JSON.stringify(badProbe)}`);
+      assert.equal(JSON.stringify(findings).includes(synthToken), false);
+    }
+
+    // 5. Errors on v2 (exit 126, exit 2, timeout) never retry or fall back to legacy CLI arguments, and clean up temp dir.
+    const createdDirs: string[] = [];
+    for (const failure of [
+      { result: { status: 126, stderr: "unknown flag" }, expectedRuleId: "EXT-BETTERLEAKS-ERR" },
+      { result: { status: 2, stderr: "config error" }, expectedRuleId: "EXT-BETTERLEAKS-ERR" },
+      {
+        result: { status: null, signal: "SIGTERM" as const, error: makeErrnoError("timed out", "ETIMEDOUT") },
+        expectedRuleId: "EXT-BETTERLEAKS-TIMEOUT",
+      },
+    ]) {
+      const calls: string[][] = [];
+      const failRunner: ScannerCommandRunner = (_cmd, args) => {
+        calls.push(args);
+        if (args[0] === "--version") return { status: 0, stdout: "2.0.3\n" };
+        const outPath = findOutputPath(args);
+        assert.ok(outPath);
+        createdDirs.push(dirname(outPath));
+        return failure.result;
+      };
+      const findings = runExternalScanners(dir, [{ tool: "betterleaks", timeoutMs: 2500 }], {
+        runCommand: failRunner,
+      });
+      assert.deepEqual(
+        findings.map((f) => [f.ruleId, f.status]),
+        [[failure.expectedRuleId, "incomplete"]],
+      );
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1]?.[0], "--output");
+      assert.equal(calls[1]?.includes("--source"), false);
+    }
+    for (const tmpDir of createdDirs) {
+      assert.equal(existsSync(tmpDir), false, `Expected temp dir ${tmpDir} to be cleaned up`);
+    }
+  });
+});

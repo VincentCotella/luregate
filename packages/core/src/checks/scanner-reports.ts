@@ -43,7 +43,11 @@ export const SCANNER_REPORT_SPECS: Readonly<Record<ExternalScannerTool, ScannerR
       tool: "betterleaks",
       format: "gitleaks-json",
       usesMinSeverity: false,
-      emptyReportBehaviors: Object.freeze(["[]", "null"]),
+      emptyReportBehaviors: Object.freeze([
+        "[]",
+        "null",
+        '{"schema_version":"1","findings":[],"scan":{"state":"complete","num_findings":0}}',
+      ]),
     }),
     trivy: Object.freeze({
       tool: "trivy",
@@ -362,11 +366,229 @@ export function parseGitleaksJson(
   return findings;
 }
 
+function parseBetterleaksV2Envelope(parsed: Record<string, unknown>): Finding[] {
+  if (parsed.schema_version !== "1") {
+    throw new ScannerInvalidReportError(
+      'betterleaks report has unsupported schema_version (expected "1").',
+      "betterleaks",
+    );
+  }
+  if (!Array.isArray(parsed.findings)) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report must contain a "findings" array.',
+      "betterleaks",
+    );
+  }
+  if (!isPlainObject(parsed.scan)) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report must contain a "scan" object.',
+      "betterleaks",
+    );
+  }
+
+  const scan = parsed.scan as {
+    state?: unknown;
+    num_findings?: unknown;
+    betterleaks_version?: unknown;
+  };
+  if (typeof scan.state !== "string" || scan.state.trim() === "") {
+    throw new ScannerInvalidReportError(
+      'betterleaks report field "scan.state" must be a non-empty string.',
+      "betterleaks",
+    );
+  }
+  if (
+    scan.betterleaks_version !== undefined &&
+    (typeof scan.betterleaks_version !== "string" || scan.betterleaks_version.trim() === "")
+  ) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report field "scan.betterleaks_version" must be a non-empty string when provided.',
+      "betterleaks",
+    );
+  }
+  if (
+    typeof scan.num_findings !== "number" ||
+    !Number.isSafeInteger(scan.num_findings) ||
+    scan.num_findings < 0
+  ) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report field "scan.num_findings" must be a non-negative integer.',
+      "betterleaks",
+    );
+  }
+  if (scan.num_findings !== parsed.findings.length) {
+    throw new ScannerInvalidReportError(
+      `betterleaks report is inconsistent: scan.num_findings (${scan.num_findings}) does not match findings.length (${parsed.findings.length}).`,
+      "betterleaks",
+    );
+  }
+
+  const findings: Finding[] = [];
+  for (const [idx, rawItem] of parsed.findings.entries()) {
+    if (!isPlainObject(rawItem)) {
+      throw new ScannerInvalidReportError(
+        `betterleaks report findings[${idx}] must be an object.`,
+        "betterleaks",
+      );
+    }
+    if (rawItem.rule_id !== undefined && rawItem.rule_id !== null && typeof rawItem.rule_id !== "string") {
+      throw new ScannerInvalidReportError(
+        `betterleaks report findings[${idx}].rule_id must be a string when provided.`,
+        "betterleaks",
+      );
+    }
+    if (
+      rawItem.description !== undefined &&
+      rawItem.description !== null &&
+      typeof rawItem.description !== "string"
+    ) {
+      throw new ScannerInvalidReportError(
+        `betterleaks report findings[${idx}].description must be a string when provided.`,
+        "betterleaks",
+      );
+    }
+    if (rawItem.location !== undefined && rawItem.location !== null && !isPlainObject(rawItem.location)) {
+      throw new ScannerInvalidReportError(
+        `betterleaks report findings[${idx}].location must be an object when provided.`,
+        "betterleaks",
+      );
+    }
+    if (rawItem.match !== undefined && rawItem.match !== null && !isPlainObject(rawItem.match)) {
+      throw new ScannerInvalidReportError(
+        `betterleaks report findings[${idx}].match must be an object when provided.`,
+        "betterleaks",
+      );
+    }
+
+    const location = isPlainObject(rawItem.location) ? rawItem.location : undefined;
+    if (location) {
+      if (location.path !== undefined && location.path !== null && typeof location.path !== "string") {
+        throw new ScannerInvalidReportError(
+          `betterleaks report findings[${idx}].location.path must be a string when provided.`,
+          "betterleaks",
+        );
+      }
+      if (
+        location.start_line !== undefined &&
+        location.start_line !== null &&
+        (typeof location.start_line !== "number" ||
+          !Number.isSafeInteger(location.start_line) ||
+          location.start_line < 0)
+      ) {
+        throw new ScannerInvalidReportError(
+          `betterleaks report findings[${idx}].location.start_line must be a non-negative integer when provided.`,
+          "betterleaks",
+        );
+      }
+    }
+
+    const trimmedRuleId =
+      typeof rawItem.rule_id === "string" && rawItem.rule_id.trim() !== ""
+        ? redactSecretText(rawItem.rule_id.trim())
+        : undefined;
+    const ruleIdSuffix = trimmedRuleId ?? "SECRET";
+    const description =
+      typeof rawItem.description === "string" && rawItem.description.trim() !== ""
+        ? redactSecretText(rawItem.description)
+        : undefined;
+    const file =
+      typeof location?.path === "string" ? sanitizeScannerLocation(location.path) : undefined;
+    const startLine =
+      typeof location?.start_line === "number" && location.start_line > 0
+        ? location.start_line
+        : undefined;
+
+    // Never copy raw match content, value, fingerprint, entropy, rule_hash, or config_hash.
+    findings.push({
+      ruleId: `EXT-BETTERLEAKS-${ruleIdSuffix}`,
+      category: "scanner",
+      status: "fail",
+      severity: "critical",
+      sourceTool: "betterleaks",
+      title: `betterleaks: ${description ?? trimmedRuleId ?? "Secret detected"}`,
+      summary: "External secret scanner (betterleaks) flagged a potential credential leak.",
+      evidence: `${file ?? "unknown"}:${startLine ?? 1} -> redacted ***`,
+      file,
+      line: startLine,
+      assistantPrompt: `Remove the secret flagged by betterleaks in "${file ?? "the repository"}" (line ${startLine ?? 1}), move it to a server environment variable, and revoke it if live.`,
+    });
+  }
+
+  if (scan.state !== "complete") {
+    findings.push(
+      buildPartialScannerReportFinding("betterleaks", {
+        title: 'Scanner "betterleaks" reported an incomplete scan state',
+        summary:
+          'External scanner "betterleaks" did not report scan.state "complete"; the scan is incomplete and cannot count as a clean pass.',
+        evidence:
+          'scan.state is not "complete" (raw state value omitted; findings preserved when valid).',
+        assistantPrompt:
+          "Inspect why Betterleaks did not finish with a complete scan state locally and re-run luregate check until it completes cleanly.",
+      }),
+    );
+  }
+
+  return findings;
+}
+
 /**
- * Parses a Betterleaks JSON report (Gitleaks-compatible JSON array schema).
+ * Parses a Betterleaks v2 JSON envelope (`schema_version: "1"`).
+ * Strictly rejects legacy arrays, unknown schema versions, missing/invalid scan metadata,
+ * and inconsistent `scan.num_findings` counts without echoing raw secret fields.
+ */
+export function parseBetterleaksV2Json(rawJson: string): Finding[] {
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report is empty (expected schema_version "1" JSON object envelope).',
+      "betterleaks",
+    );
+  }
+
+  const parsed = parseJsonStrict(trimmed, "betterleaks report", "betterleaks");
+  if (!isPlainObject(parsed)) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report must be a schema_version "1" JSON object envelope.',
+      "betterleaks",
+    );
+  }
+  if (parsed.schema_version === undefined) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report must be a schema_version "1" JSON object envelope.',
+      "betterleaks",
+    );
+  }
+
+  return parseBetterleaksV2Envelope(parsed);
+}
+
+/**
+ * Parses a Betterleaks JSON report.
+ * Supports both the legacy Gitleaks-compatible JSON array contract (`[]`, `null`, `[...]`)
+ * and the Betterleaks v2 `schema_version: "1"` object envelope.
  */
 export function parseBetterleaksJson(rawJson: string): Finding[] {
-  return parseGitleaksJson(rawJson, "betterleaks");
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report is empty (expected JSON array or schema_version "1" object envelope).',
+      "betterleaks",
+    );
+  }
+  if (trimmed === "null") return [];
+
+  const parsed = parseJsonStrict(trimmed, "betterleaks report", "betterleaks");
+  if (Array.isArray(parsed)) {
+    return parseGitleaksJson(trimmed, "betterleaks");
+  }
+  if (!isPlainObject(parsed) || parsed.schema_version === undefined) {
+    throw new ScannerInvalidReportError(
+      'betterleaks report must be a JSON array or a schema_version "1" object envelope.',
+      "betterleaks",
+    );
+  }
+
+  return parseBetterleaksV2Envelope(parsed);
 }
 
 /**
@@ -797,7 +1019,7 @@ export function parseScannerReport(
     case "gitleaks":
       return parseGitleaksJson(rawReport, "gitleaks");
     case "betterleaks":
-      return parseGitleaksJson(rawReport, "betterleaks");
+      return parseBetterleaksJson(rawReport);
     case "trivy":
       return parseTrivyJson(rawReport, minSeverity);
     case "opengrep":
