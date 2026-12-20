@@ -190,6 +190,10 @@ if (/read-(alice|bob|visitor)\\.sql$/.test(file)) {
     process.stdout.write("not-json\\n");
     process.exit(0);
   }
+  if (mode === "multi-json-documents") {
+    process.stdout.write('{"session":{},"rows":[]}\\n{"session":{},"rows":[]}\\n');
+    process.exit(0);
+  }
 
   const roleMatch = /SET LOCAL ROLE (authenticated|anon);/.exec(sql);
   const claimsMatch = /set_config\\('request\\.jwt\\.claims', '([^']*)', true\\)/.exec(sql);
@@ -223,6 +227,14 @@ if (/read-(alice|bob|visitor)\\.sql$/.test(file)) {
   if (mode === "wrong-claims") session.claims = '{"sub":"99999999-9999-9999-9999-999999999999","role":"authenticated"}';
   if (mode === "malformed-row") {
     rows = [{ id: "bad-id", user_id: "SECRET-LEAK-SENTINEL", reference: "FAC-LEAK", amount_cents: "120000" }];
+  }
+
+  if (mode === "multiline-json") {
+    const serializedRows = rows.map((row) => JSON.stringify(row)).join(", \\n ");
+    process.stdout.write(
+      \`{"session" : \${JSON.stringify(session)}, "rows" : [\${serializedRows}]}\\n\`,
+    );
+    process.exit(0);
   }
 
   process.stdout.write(JSON.stringify({ session, rows }) + "\\n");
@@ -423,6 +435,7 @@ test("[simulated PG] distinguishes missing seed, invalid roles, invalid sessions
     ["wrong-claims", "INVALID_SESSION"],
     ["empty-read-output", "INVALID_SESSION"],
     ["malformed-read-json", "INVALID_SESSION"],
+    ["multi-json-documents", "INVALID_SESSION"],
     ["malformed-row", "QUERY_FAILED"],
     ["query-fail", "QUERY_FAILED"],
   ];
@@ -445,6 +458,18 @@ test("[simulated PG] distinguishes missing seed, invalid roles, invalid sessions
     } finally {
       rmSync(stub.dir, { recursive: true, force: true });
     }
+  }
+});
+
+test("[simulated PG] parses multiline json_agg-style envelope across multiple rows", async () => {
+  const stub = createStubPgBinDir("multiline-json");
+  try {
+    await withEnv({ PG_BIN_DIR: stub.dir }, () => withInvoiceDatabase("01-broken-rls", ({ read }) => {
+      verifyInvoiceObservations("01-broken-rls", read);
+    }));
+    assertClusterCleaned(stub.traceFile);
+  } finally {
+    rmSync(stub.dir, { recursive: true, force: true });
   }
 });
 

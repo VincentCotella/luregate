@@ -320,19 +320,18 @@ function validateInvoiceRows(rows, actor) {
 }
 
 function parseActorReadOutput(stdout, actor) {
-  const lines = String(stdout ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (lines.length !== 1) {
+  const raw = String(stdout ?? "").trim();
+  if (!raw) {
     throw new InvoiceDatabaseError(
       "INVALID_SESSION",
-      `Expected one JSON envelope for actor "${actor.id}", got ${lines.length} lines.`,
+      `Expected a JSON envelope for actor "${actor.id}", got empty output.`,
     );
   }
   let payload;
   try {
-    payload = JSON.parse(lines[0]);
+    // Parse the full trimmed output so multiline json_agg() output succeeds while
+    // multiple concatenated JSON documents still fail with SyntaxError.
+    payload = JSON.parse(raw);
   } catch (error) {
     throw new InvoiceDatabaseError(
       "INVALID_SESSION",
