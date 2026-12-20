@@ -93,7 +93,20 @@ cosign verify-attestation --type cyclonedx \
 
 ## Release Workflow Action Pinning
 
-[`.github/workflows/luregate-release-images.yml`](../../.github/workflows/luregate-release-images.yml) pins `actions/checkout` and `actions/setup-node` to the verified 40-hex commit SHAs from `packages/core/src/workflows.ts`. External actions whose exact commit SHAs could not be verified offline (`docker/setup-buildx-action`, `docker/login-action`, `docker/build-push-action`, `anchore/sbom-action`, `sigstore/cosign-installer`, `actions/upload-artifact`) intentionally use `REPLACE_WITH_VERIFIED_40_HEX_SHA_*` placeholders rather than fabricated SHAs. The `publish-sign` job fails closed if any placeholder remains.
+Every action in [`.github/workflows/luregate-release-images.yml`](../../.github/workflows/luregate-release-images.yml) is pinned to a verified 40-hex commit SHA (checked read-only on `2026-12-20` via `git ls-remote`, GitHub API commit verification, and `action.yml` inspection). No placeholders or mutable tags remain.
+
+| Action | Tag | Full commit SHA | Links |
+| --- | --- | --- | --- |
+| `actions/checkout` | `v6.1.0` | `d23441a48e516b6c34aea4fa41551a30e30af803` | [Release](https://github.com/actions/checkout/releases/tag/v6.1.0) · [Commit](https://github.com/actions/checkout/commit/d23441a48e516b6c34aea4fa41551a30e30af803) |
+| `actions/setup-node` | `v6.5.0` | `249970729cb0ef3589644e2896645e5dc5ba9c38` | [Release](https://github.com/actions/setup-node/releases/tag/v6.5.0) · [Commit](https://github.com/actions/setup-node/commit/249970729cb0ef3589644e2896645e5dc5ba9c38) |
+| `docker/setup-buildx-action` | `v4.4.1` | `f87e5991a6d7451dcb8d9637bfbc97413f497069` | [Release](https://github.com/docker/setup-buildx-action/releases/tag/v4.4.1) · [Commit](https://github.com/docker/setup-buildx-action/commit/f87e5991a6d7451dcb8d9637bfbc97413f497069) |
+| `docker/login-action` | `v4.8.0` | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` | [Release](https://github.com/docker/login-action/releases/tag/v4.8.0) · [Commit](https://github.com/docker/login-action/commit/8aa5831fb8d48d8f76594c7ddde61ae58019f550) |
+| `docker/build-push-action` | `v7.4.0` | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` | [Release](https://github.com/docker/build-push-action/releases/tag/v7.4.0) · [Commit](https://github.com/docker/build-push-action/commit/c3c9e263c25d99ce0380d002d59b67737d91b0dc) |
+| `anchore/sbom-action` | `v0.24.4` | `dfcb83b97731532d72be422cbc51ee64adb6fd56` | [Release](https://github.com/anchore/sbom-action/releases/tag/v0.24.4) · [Commit](https://github.com/anchore/sbom-action/commit/dfcb83b97731532d72be422cbc51ee64adb6fd56) (dereferenced from annotated tag `cbc38865ddc58538a945a03d89c790e960422bf2`) |
+| `sigstore/cosign-installer` | `v4.1.4` | `881c63bd87e38389154debd8331404ce7ca8a3ab` | [Release](https://github.com/sigstore/cosign-installer/releases/tag/v4.1.4) · [Commit](https://github.com/sigstore/cosign-installer/commit/881c63bd87e38389154debd8331404ce7ca8a3ab) |
+| `actions/upload-artifact` | `v7.0.2` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | [Release](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) · [Commit](https://github.com/actions/upload-artifact/commit/cf430e030ddbb5b0abf93d22962f4752f3646cd9) |
+
+The `publish-sign` job includes a fail-closed Node.js check ensuring every non-comment `uses:` reference is a full 40-hex commit SHA (without matching itself). See [`docs/oci-images.md`](../../docs/oci-images.md#action-sha-pinning-requirement) for full provenance and compatibility notes (including Cosign `v3.1.5` bundle format and `anchore/sbom-action` `upload-release-assets`).
 
 ## Tests
 
