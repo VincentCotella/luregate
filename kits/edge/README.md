@@ -23,12 +23,15 @@ isolation boundary of [`nginx-decoy.conf`](../staging-docker/nginx-decoy.conf),
 | [`cloudflare-worker.mjs`](./cloudflare-worker.mjs) | Cloudflare Workers module entry (`env` bindings → config) |
 | [`vercel-edge-middleware.mjs`](./vercel-edge-middleware.mjs) | Vercel Edge Runtime middleware factory (explicit options) |
 | [`edge-kits.test.mjs`](./edge-kits.test.mjs) | Static + functional parity tests on a simulated Web-Fetch runtime |
+| [`workerd-test/`](./workerd-test/README.md) | Isolated optional compatibility suite running `cloudflare-worker.mjs` under local `workerd` |
 
-> **Test status (read this).** The only automated tests shipped here run on **Node.js** (undici
-> `Request`/`Response` with an injected `fetch`). Native runtime compatibility tests on **workerd**
-> (Wrangler / deployed Workers), the **Vercel Edge Runtime** and **Deno Deploy** have **not yet been executed**.
-> See [docs/edge-routing.md](../../docs/edge-routing.md) for the exact scope, the runtime-specific
-> risks to validate and the checklist for native runs.
+> **Test status (read this).** The default suite (`edge-kits.test.mjs`) runs on **Node.js** (undici
+> `Request`/`Response` with an injected `fetch`). A separate optional suite in
+> [`workerd-test/`](./workerd-test/README.md) executes `cloudflare-worker.mjs` verbatim under local
+> **`workerd`** (`1.20261217.1`) against mock loopback origins with no external egress. Hosted
+> Cloudflare Workers (`wrangler dev` / `wrangler deploy`), the **Vercel Edge Runtime**, and **Deno Deploy**
+> have **not yet been executed**. See [docs/edge-routing.md](../../docs/edge-routing.md) for versions,
+> exact commands, cleanup steps, and remaining risks.
 
 ## Configuration
 
@@ -146,11 +149,21 @@ Verify with the same `curl` commands as above against your deployment URL. Remov
 node --test kits/edge/edge-kits.test.mjs
 ```
 
-The suite checks statically that every kit source is a dependency-free ES module free of Node.js
+The default suite checks statically that every kit source is a dependency-free ES module free of Node.js
 APIs, then exercises both entry points on a simulated runtime: `403` for every private route variant,
 exact stripping of the 8 headers, `X-Luregate-Public-Proxy: 1`, `504` on timeout, `502` on network
 failure and on missing/malformed Decoy origin, `Set-Cookie`/`Cache-Control` hardening, application
 availability during a Decoy outage, and absence of internal URL/secret/stack-trace leaks.
+
+To run the separate isolated local `workerd` compatibility suite (without affecting the root package):
+
+```bash
+cd kits/edge/workerd-test
+npm ci --no-audit --no-fund
+npm test
+# Cleanup:
+rm -rf node_modules
+```
 
 ## Known parity gaps
 
