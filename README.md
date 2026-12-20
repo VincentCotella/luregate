@@ -28,6 +28,8 @@ Watch what happens when the developer blocks **everyone**. The check still fails
 
 The three revisions above use static SQL analysis. To see which invoices each user can actually read, [run the same three policies on local PostgreSQL with pgTAP](docs/invoice-evidence.md).
 
+To reproduce a leak where Bob gets HTTP 200 in both versions, [run the combined PostgreSQL and API demo](docs/invoice-evidence.md#verify-database-and-api-reads-together). The `api-leak` scenario shows Bob only his own invoice in PostgreSQL and both invoices through the local API.
+
 A separate HTTP example compares the status codes returned by two local routes.
 
 | Request | Broken route | Fixed route |
@@ -80,7 +82,7 @@ Using a coding assistant? Give it the suggested fix and ask it to preserve exist
 
 - **Secrets** — The built-in offline scan looks for known secret patterns in supported files, including public environment variables and MCP configuration. It can miss unfamiliar formats or files outside its scope.
 - **Database access** — For a declared Supabase/PostgreSQL table, Gate inspects migration SQL for row-level security (RLS) rules on reads. A passing static check does not establish what a deployed database allows.
-- **API access** — For configured `GET` or `HEAD` routes, Gate compares HTTP status codes for the owner, another test user and an anonymous visitor. It does not inspect response bodies or test writes.
+- **API access** — For configured `GET` or `HEAD` routes, `luregate check` compares HTTP status codes for the owner, another test user and an anonymous visitor. Only the bundled `verify --demo invoices` example checks response bodies. Neither command tests writes.
 
 The [offline benchmark](docs/accuracy.md) records the results for 24 labeled cases and the four verdicts that changed. External scanners and HTTP checks may use the network. See the [configuration guide](docs/configuration.md) and [coverage proposal](docs/coverage-map.md) for configuration details and planned work.
 

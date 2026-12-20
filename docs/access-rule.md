@@ -2,7 +2,7 @@
 
 An `AccessRule` captures **explicit, human-confirmed read access expectations** shared by PostgreSQL row-level security (RLS) checks and HTTP API checks. Version `0.1.0` covers read-only checks (`operation: "read"`, `api.method: "GET"`).
 
-The contract, strict validator and pure preview builder live in [`packages/core/src/access-rule.ts`](../packages/core/src/access-rule.ts). They are not yet exported from `@luregate/core`'s package root, wired into the CLI, or connected to a runtime verdict engine.
+The `@luregate/core` package exports the [contract, validator and preview builder](../packages/core/src/access-rule.ts) and the [verdict evaluator](../packages/core/src/access-verdict.ts). The [invoice demo](invoice-evidence.md#verify-database-and-api-reads-together) uses `evaluateAccess` to compare observed database and API reads with the bundled rule.
 
 ## Core principles
 
@@ -99,5 +99,5 @@ Do not reuse the demo identities or synthetic UUIDs as defaults for real applica
 ## Current limits
 
 - Read-only (`GET` / `SELECT`) contract only; writes and tenant/organization roles are deferred.
-- No CLI command, package root export, JSON Schema file, or runtime verdict engine is included in this module.
+- The CLI runs the bundled invoice rule only. Interactive review, saving rules and a standalone JSON Schema are still pending.
 - `previewAccessRule` consumes caller-supplied declarative metadata rather than parsing SQL or TypeScript files directly.

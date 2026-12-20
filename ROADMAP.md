@@ -8,7 +8,7 @@
 
 Start with small teams building Next.js and Supabase apps. A developer should be able to review one access rule, run it against a disposable local copy of the app and see exactly which users gained or lost access. A coding agent should be able to reproduce the failure and verify the fix without changing the rule.
 
-**First demonstration (planned).** Alice and Bob each have a private invoice. A change to the app's invoice list leaves PostgreSQL row-level security (RLS) intact. Both versions of the API return HTTP 200. Only the new version includes Alice's invoice in Bob's list.
+**First demonstration.** Alice and Bob each have a private invoice. A change to the app's invoice list leaves PostgreSQL row-level security (RLS) intact. Both versions of the API return HTTP 200. Only the new version includes Alice's invoice in Bob's list.
 
 | Check using synthetic data | Base | Pull request | Expected |
 | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ Start with small teams building Next.js and Supabase apps. A developer should be
 
 Gate should flag the API regression, show that the database check still passed, and reject a fix that empties both lists. The report should identify the failing observation and give a local replay command. It should leave the cause open until verified.
 
-**Today** Gate inspects migration SQL and [checks HTTP status codes](packages/core/src/checks/api-auth.ts). The [invoice example](docs/invoice-evidence.md) runs separate PostgreSQL assertions. The local UI compares offline runs in memory. The combined check and PR report above are planned.
+**Today** the [invoice demo](docs/invoice-evidence.md#verify-database-and-api-reads-together) verifies one scenario at a time against the same rule. Run `luregate verify --demo invoices --scenario correct` and then change the scenario to `api-leak`. General project checks still inspect migration SQL and [HTTP status codes](packages/core/src/checks/api-auth.ts). The local UI compares offline runs in memory. Automated base and PR comparison remains planned.
 
 ## How we will compare with existing tools
 
@@ -37,9 +37,11 @@ The following work is proposed. Start with one private resource and complete the
 ### A · Verify the same read through PostgreSQL and the app
 
 - [ ] Preview a rule from local schema and route information. Ask the developer to confirm the resource, owner, test identities, allowed rows and protected fields. Save it in version control only on request. Existing policies and current responses cannot define the expected result by themselves.
-- [ ] Extend the invoice example with a local app route. Use the same synthetic records and verified identities in both layers. Check Alice, Bob and a signed-out visitor. Assert exact record IDs and forbidden fields as well as HTTP status. Keep raw payloads and credentials out of reports.
-- [ ] Exercise the example above, a database-only regression, a missing owner row, an unexpected field and a correct revision. A missing seed, invalid session, unreadable response or skipped required layer must yield incomplete evidence. Never accept an empty result as proof of isolation without a successful owner read.
-- [ ] Provide one local command (proposed `luregate verify`) with a non-interactive JSON mode. Preserve `check --offline` and distinguish static analysis, observed database results and observed API results.
+  - The [rule preview](docs/access-rule.md) accepts caller-supplied metadata. Local discovery, developer review and opt-in saving remain open.
+- [x] Extend the invoice example with a local app route. Use the same synthetic records and verified identities in both layers. Check Alice, Bob and a signed-out visitor. Assert exact record IDs and forbidden fields as well as HTTP status. Keep raw payloads and credentials out of reports.
+- [x] Exercise the example above, a database-only regression, a missing owner row, an unexpected field and a correct revision. A missing seed, invalid session, unreadable response or skipped required layer must yield incomplete evidence. Never accept an empty result as proof of isolation without a successful owner read.
+- [x] Provide one local command (`luregate verify --demo invoices --json`) with a non-interactive JSON mode. Preserve `check --offline` and distinguish static analysis, observed database results and observed API results.
+  - The [CLI tests](packages/cli/src/verify.test.ts) passed all six scenarios with PostgreSQL 18.7 and the loopback API. This command requires a trusted checkout containing the demo files.
 
 ### B · Review changes and verify the fix
 
