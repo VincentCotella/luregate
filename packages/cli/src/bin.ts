@@ -21,6 +21,7 @@ import { runConfigCommand } from "./config.js";
 import { runHooksCommand } from "./hooks.js";
 import { runImportCommand } from "./import.js";
 import { runInitCommand } from "./init.js";
+import { runReleaseCommand } from "./release.js";
 import { FULL_SCENARIO_CATALOG, getCatalogSummary } from "@luregate/catalog";
 import {
   CANARY_MINT_TYPES,
@@ -56,6 +57,8 @@ Usage:
   luregate config migrate [dir] [--config <path>] [--json]
   luregate check [dir] [--offline] [--staged] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--config <path>]
   luregate import (--tool <tool> --input <file> | --from <tool>:<file>...) [--min-severity critical|high|medium] [--project <name>] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>]
+  luregate release attest --report <path> --release <version> [--config <path>] [--commit <sha>] [--decoy-file <path>] [--sign-key-env <ENV>] [--out <path>] [--json]
+  luregate release verify --manifest <path> [--expect-release <version>] [--expect-policy-digest <sha256:...>] [--expect-report-digest <sha256:...>] [--max-age-ms <n>] [--require-decoy] [--expect-decoy-scenario <id>]... [--sign-key-env <ENV>] [--json]
   luregate doctor [dir]
   luregate ui [dir]  (local web interface, built-in offline checks only)
   luregate self-test --url <url> [--expect-version <v>] [--secret <secret>]
@@ -640,6 +643,10 @@ async function dispatch(command: string | undefined, rest: string[]): Promise<nu
 
   if (command === "import") {
     return runImportCommand(rest);
+  }
+
+  if (command === "release") {
+    return runReleaseCommand(rest);
   }
 
   if (command === "self-test") {

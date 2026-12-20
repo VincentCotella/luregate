@@ -7,10 +7,12 @@ import { describe, test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import {
   buildReport,
+  computePolicyDigest,
   formatConfigJsonSchema,
   loadConfig,
   planInit,
   previewConfigMigrationObject,
+  RELEASE_EVIDENCE_SCHEMA_ID,
   runChecks,
   runChecksAsync,
   runStagedChecks,
@@ -33,6 +35,7 @@ const SCHEMA_FILES = {
   config10: "luregate.config.1.0.schema.json",
   checkReport010: "luregate.check-report.0.1.0.schema.json",
   decoyAlert010: "luregate.decoy-alert.0.1.0.schema.json",
+  releaseEvidence010: "luregate.release-evidence.0.1.0.schema.json",
 };
 
 function loadSchemaJson(filename) {
@@ -83,10 +86,10 @@ function createOfflineCliEnv() {
   };
 }
 
-function runCli(args, cwd) {
+function runCli(args, cwd, extraEnv = {}) {
   const res = spawnSync(process.execPath, [CLI_BIN, ...args], {
     cwd,
-    env: createOfflineCliEnv(),
+    env: { ...createOfflineCliEnv(), ...extraEnv },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 20_000,
@@ -117,6 +120,7 @@ const config010 = createValidator(SCHEMA_FILES.config010, { strictRequired: fals
 const config10 = createValidator(SCHEMA_FILES.config10, { strictRequired: false });
 const checkReport010 = createValidator(SCHEMA_FILES.checkReport010);
 const decoyAlert010 = createValidator(SCHEMA_FILES.decoyAlert010);
+const releaseEvidence010 = createValidator(SCHEMA_FILES.releaseEvidence010);
 
 describe("Published Draft 2020-12 JSON Schemas", () => {
   test("all published schemas are valid Draft 2020-12 with unique $id and config schemas match Core emitters byte-for-byte", () => {
@@ -127,6 +131,7 @@ describe("Published Draft 2020-12 JSON Schemas", () => {
       [SCHEMA_FILES.config10, "https://luregate.dev/schemas/luregate.config.1.0.schema.json", { strictRequired: false }],
       [SCHEMA_FILES.checkReport010, "https://luregate.dev/schemas/luregate.check-report.0.1.0.schema.json", {}],
       [SCHEMA_FILES.decoyAlert010, "https://luregate.dev/schemas/luregate.decoy-alert.0.1.0.schema.json", {}],
+      [SCHEMA_FILES.releaseEvidence010, RELEASE_EVIDENCE_SCHEMA_ID, {}],
     ];
 
     for (const [filename, expectedId, ajvOptions] of expectedIds) {
@@ -1156,6 +1161,204 @@ describe("DecoyAlertPayload 0.1.0 schema compatibility", () => {
 
     for (const [label, candidate] of invalidAlerts) {
       assertInvalid(decoyAlert010.validate, candidate, label);
+    }
+  });
+});
+
+describe("ReleaseEvidenceManifest 0.1.0 schema compatibility", () => {
+  test("validates real CLI release attest --json and --out outputs (unsigned, HMAC-signed with decoy, and incomplete)", (t) => {
+    const workDir = mkdtempSync(join(tmpdir(), "luregate-schema-release-"));
+    t.after(() => rmSync(workDir, { recursive: true, force: true }));
+
+    const config = {
+      schemaVersion: "0.1.0",
+      projectName: "release-schema-demo",
+      secrets: { enabled: true },
+    };
+    const configPath = join(workDir, "config.json");
+    writeFileSync(configPath, JSON.stringify(config, null, 2), "utf8");
+
+    const passingReport = toJson(
+      buildReport({
+        targetDir: workDir,
+        projectName: "release-schema-demo",
+        findings: [
+          {
+            ruleId: "SEC-OK",
+            category: "secrets",
+            status: "pass",
+            severity: "info",
+            title: "Clean",
+            summary: "No secrets found.",
+            evidence: "Scanned 1 file.",
+            evidenceKind: "secret-scan",
+          },
+        ],
+      }),
+    );
+    const reportPath = join(workDir, "report.json");
+    writeFileSync(reportPath, JSON.stringify(passingReport, null, 2), "utf8");
+
+    const decoy = {
+      enabled: true,
+      environment: "staging",
+      deployedReleaseVersion: "1.4.2",
+      deployedScenarios: ["archived-export"],
+      requiredScenarios: ["archived-export"],
+      notificationChannelVerified: true,
+      notificationDestinationReachable: true,
+      notificationChannelType: "operational",
+      selfTestExecuted: true,
+      notificationDestinationLabel: "ops-slack-primary",
+      verifiedAt: new Date().toISOString(),
+    };
+    const decoyPath = join(workDir, "decoy.json");
+    writeFileSync(decoyPath, JSON.stringify(decoy, null, 2), "utf8");
+
+    // 1. Unsigned CLI release attest --json
+    const unsignedRes = runCli(
+      [
+        "release",
+        "attest",
+        "--report",
+        reportPath,
+        "--release",
+        "1.4.2",
+        "--config",
+        configPath,
+        "--json",
+      ],
+      workDir,
+    );
+    assert.equal(unsignedRes.status, 0, unsignedRes.stderr);
+    const unsignedJson = JSON.parse(unsignedRes.stdout);
+    assert.equal(unsignedJson.contractVersion, "1.0");
+    assert.equal(unsignedJson.command, "release attest");
+    assert.equal(unsignedJson.outcome, "ok");
+    assertValid(releaseEvidence010.validate, unsignedJson, "CLI release attest --json (unsigned)");
+
+    // 2. Signed CLI release attest --json with --commit, --decoy-file, and --out
+    const outPath = join(workDir, "manifest.json");
+    const signingKey = ["synthetic-schema-hmac-", "0123456789abcdef"].join("");
+    const signedRes = runCli(
+      [
+        "release",
+        "attest",
+        "--report",
+        reportPath,
+        "--release",
+        "1.4.2",
+        "--config",
+        configPath,
+        "--commit",
+        "f38ef9d",
+        "--decoy-file",
+        decoyPath,
+        "--sign-key-env",
+        "LUREGATE_SCHEMA_SIGN_KEY",
+        "--out",
+        outPath,
+        "--json",
+      ],
+      workDir,
+      { LUREGATE_SCHEMA_SIGN_KEY: signingKey },
+    );
+    assert.equal(signedRes.status, 0, signedRes.stderr);
+    const signedJson = JSON.parse(signedRes.stdout);
+    assertValid(releaseEvidence010.validate, signedJson, "CLI release attest --json (signed + decoy)");
+
+    const rawManifest = JSON.parse(readFileSync(outPath, "utf8"));
+    assertValid(releaseEvidence010.validate, rawManifest, "CLI release attest --out manifest");
+
+    // Raw --out manifest passes release verify with HMAC + policy digest
+    const verifyRes = runCli(
+      [
+        "release",
+        "verify",
+        "--manifest",
+        outPath,
+        "--expect-release",
+        "1.4.2",
+        "--expect-policy-digest",
+        computePolicyDigest(config),
+        "--require-decoy",
+        "--expect-decoy-scenario",
+        "archived-export",
+        "--sign-key-env",
+        "LUREGATE_SCHEMA_SIGN_KEY",
+        "--json",
+      ],
+      workDir,
+      { LUREGATE_SCHEMA_SIGN_KEY: signingKey },
+    );
+    assert.equal(verifyRes.status, 0, verifyRes.stderr);
+    const verifyJson = JSON.parse(verifyRes.stdout);
+    assert.equal(verifyJson.verdict, "verified");
+    assertInvalid(
+      releaseEvidence010.validate,
+      verifyJson,
+      "CLI release verify --json result is not a manifest",
+    );
+
+    // 3. Incomplete report manifest still validates against schema (exit 1)
+    const incompleteReport = toJson(
+      buildReport({ targetDir: workDir, projectName: "release-schema-demo", findings: [] }),
+    );
+    const incompleteReportPath = join(workDir, "incomplete-report.json");
+    writeFileSync(incompleteReportPath, JSON.stringify(incompleteReport, null, 2), "utf8");
+    const incompleteRes = runCli(
+      [
+        "release",
+        "attest",
+        "--report",
+        incompleteReportPath,
+        "--release",
+        "1.4.2",
+        "--config",
+        configPath,
+        "--json",
+      ],
+      workDir,
+    );
+    assert.equal(incompleteRes.status, 1, incompleteRes.stderr);
+    assertValid(
+      releaseEvidence010.validate,
+      JSON.parse(incompleteRes.stdout),
+      "CLI release attest --json (incomplete)",
+    );
+
+    // 4. CLI usage error envelope must NOT validate as a manifest
+    const errRes = runCli(["release", "attest", "--json", "--unknown-flag"], workDir);
+    assert.equal(errRes.status, 2);
+    assertInvalid(
+      releaseEvidence010.validate,
+      JSON.parse(errRes.stdout),
+      "CLI release attest error envelope",
+    );
+
+    // 5. Negative schema cases
+    const invalidManifests = [
+      ["wrong schemaVersion", { ...rawManifest, schemaVersion: "0.2.0" }],
+      ["malformed policyDigest", { ...rawManifest, policyDigest: "md5:1234" }],
+      ["malformed reportDigest", { ...rawManifest, reportDigest: "sha256:ZZZZ" }],
+      ["malformed commitSha", { ...rawManifest, commitSha: "not-a-sha" }],
+      [
+        "verified coverage with null checkedAt",
+        {
+          ...rawManifest,
+          coverage: [{ domain: "secret-scan", status: "verified", checkedAt: null }],
+        },
+      ],
+      [
+        "invalid signature scope claiming sigstore",
+        {
+          ...rawManifest,
+          signature: { ...rawManifest.signature, scope: "sigstore" },
+        },
+      ],
+    ];
+    for (const [label, candidate] of invalidManifests) {
+      assertInvalid(releaseEvidence010.validate, candidate, label);
     }
   });
 });

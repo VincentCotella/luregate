@@ -6,6 +6,8 @@ services:
     container_name: luregate-decoy
     restart: unless-stopped
     read_only: true
+    mem_limit: 256m
+    cpus: 0.5
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -26,6 +28,27 @@ services:
       LUREGATE_WEBHOOK_URL: "${LUREGATE_WEBHOOK_URL:-}"
       LUREGATE_TEST_WEBHOOK_URL: "${LUREGATE_TEST_WEBHOOK_URL:-}"
       LUREGATE_LOCAL_INBOX: "${LUREGATE_LOCAL_INBOX:-false}"
+      # Opt-in observability (disabled by default; see ../../docs/decoy-observability.md).
+      # Prometheus / OpenMetrics (private control route; NEVER expose via a public proxy):
+      # LUREGATE_METRICS_ENABLED: "${LUREGATE_METRICS_ENABLED:-false}"
+      # LUREGATE_METRICS_PATH: "${LUREGATE_METRICS_PATH:-/metrics}"
+      #
+      # OpenTelemetry OTLP/HTTP JSON trace export:
+      # LUREGATE_OTEL_ENABLED: "${LUREGATE_OTEL_ENABLED:-false}"
+      # LUREGATE_OTEL_ENDPOINT: "${LUREGATE_OTEL_ENDPOINT:-}"
+      # LUREGATE_OTEL_HEADERS_JSON: "${LUREGATE_OTEL_HEADERS_JSON:-}"
+      # LUREGATE_OTEL_SERVICE_NAME: "${LUREGATE_OTEL_SERVICE_NAME:-luregate-decoy}"
+      # LUREGATE_OTEL_TIMEOUT_MS: "${LUREGATE_OTEL_TIMEOUT_MS:-3000}"
+      #
+      # Syslog RFC 5424 export (udp or tcp):
+      # LUREGATE_SYSLOG_ENABLED: "${LUREGATE_SYSLOG_ENABLED:-false}"
+      # LUREGATE_SYSLOG_PROTOCOL: "${LUREGATE_SYSLOG_PROTOCOL:-udp}"
+      # LUREGATE_SYSLOG_HOST: "${LUREGATE_SYSLOG_HOST:-}"
+      # LUREGATE_SYSLOG_PORT: "${LUREGATE_SYSLOG_PORT:-514}"
+      # LUREGATE_SYSLOG_APP_NAME: "${LUREGATE_SYSLOG_APP_NAME:-luregate-decoy}"
+      # LUREGATE_SYSLOG_HOSTNAME: "${LUREGATE_SYSLOG_HOSTNAME:-staging-decoy}"
+      # LUREGATE_SYSLOG_FACILITY: "${LUREGATE_SYSLOG_FACILITY:-16}"
+      # LUREGATE_SYSLOG_TIMEOUT_MS: "${LUREGATE_SYSLOG_TIMEOUT_MS:-2000}"
     volumes:
       - ./killswitch:/run/luregate:ro
     healthcheck:

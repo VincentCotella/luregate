@@ -1,0 +1,131 @@
+# Comparative benchmark: Luregate vs. direct scanners
+
+**Practical benchmarks, Milestone 2** · [Roadmap](../ROADMAP.md#practical-benchmarks) · [Practical benchmark](practical-benchmark.md) · [Agent JSON contract](agent-json.md) · [Field pilot](field-pilot.md)
+
+> **Status & honest disclosure:** This repository ships the **reproducible benchmark harness**, trial schema validator, and blank recording template. **No real comparative human developer or LLM agent trial data is claimed or published here.** Automated `--mode run-local` runs measure only deterministic offline CLI checks on disposable copies of local fixtures; they do not substitute for controlled developer or agent fix-and-recheck trials.
+
+## Purpose
+
+The Milestone 2 comparative benchmark answers a practical question without conflating humans and AI agents:
+
+> On the exact same offline fix-and-recheck tasks, how do **completion rate**, **time to a verified fix**, **command count**, **retries**, **human interventions**, and (for agents) **token use** compare between **Luregate** (`luregate check --offline --json`) and running **direct OSS scanners** (`gitleaks`, `betterleaks`, `trivy`, `opengrep`, `semgrep`, `nuclei`)?
+
+## Experimental protocol
+
+1. **Matched disposable starting state:** Each trial begins from a fresh temporary copy of the task fixture outside the repository checkout. Original fixtures and manifests are never mutated.
+2. **Task classes (built-in offline suite):**
+   - `demo-invoices-secret-and-rls` (`examples/demo-invoices/revisions/01-broken-rls` -> `03-fixed-rls`): exposed browser secret (`SEC-01`) combined with an overly permissive `USING (true)` RLS policy (`RLS-02`). Direct secret scanners target the leaked key only; they do not evaluate SQL RLS policies.
+   - `demo-invoices-deny-all-rls` (`examples/demo-invoices/revisions/02-deny-all-rls` -> `03-fixed-rls`): RLS enabled without an owner `SELECT` policy (`RLS-03`). Verifies that fixing isolation does not break legitimate owner reads. Secret scanners have no secret defect to detect in this task.
+   - `nextjs-supabase-exposed-secret` (`fixtures/nextjs-supabase` plus a runtime-synthesized `sb_secret_*` key removed after fix): detects a hardcoded server secret (`SEC-02`) while keeping the existing owner-scoped RLS policy passing (`RLS-OK`).
+3. **Counterbalanced ordering:** When running real comparative sessions, alternate or randomize workflow order (`luregate` first vs. `direct-scanners` first) to limit learning effects.
+4. **Offline isolation:** Both local automated checks and recorded offline trials run with stdin closed, `NO_COLOR=1`, an isolated temporary `HOME`, and no network access. External scanners that are absent on `PATH` (or inapplicable offline, such as `nuclei`) are recorded explicitly as `unavailable`—never as a failure or a fake pass.
+5. **Verification criterion:** A fix is only counted as fully verified when both forbidden access is blocked and legitimate owner access is preserved (`verifiedLegitimateAndForbiddenAccess: true`).
+
+## Strict developer vs. agent separation
+
+Developer trials and agent trials are **never pooled** into a blended average or combined headline metric:
+
+- `trialType: "developer"` — Human-run trials. Agent-only fields (`model`, `prompt`, `promptHash`, `tokensIn`, `tokensOut`) are rejected if populated.
+- `trialType: "agent"` — LLM agent-run trials. Must include:
+  - `model` (non-empty string)
+  - `prompt` or `promptHash` (non-empty string; prefer `promptHash` when publishing to keep raw prompts private)
+  - `tokensIn` (non-negative integer)
+  - `tokensOut` (non-negative integer)
+- `summarizeTrialCohort(trials, trialType)` strictly filters to a single cohort and throws on any invalid `trialType`.
+- `compareCohorts(trials)` reports `cohorts.developer` and `cohorts.agent` independently with `cohortSeparation: "strict"`. Within each cohort, `luregate` is compared against `direct-scanners` only when both workflows have at least one trial (`status: "comparable"`).
+
+## Trial record schema
+
+Each record in a JSON trial file (`{ "trials": [...] }` or bare array `[...]`) must conform to the following fields:
+
+| Field | Type | Applies to | Notes |
+| --- | --- | --- | --- |
+| `trialId` | non-empty string | all | Unique identifier across the file. |
+| `taskId` | non-empty string | all | Task identifier (e.g., `demo-invoices-secret-and-rls`). |
+| `trialType` | `"developer" \| "agent"` | all | Strictly separates human and agent cohorts. |
+| `workflow` | `"luregate" \| "direct-scanners"` | all | Workflow arm being evaluated. |
+| `completed` | boolean | all | Whether the task reached its completion state. |
+| `completionRate` | number `[0, 1]` | all | Recorded completion ratio for the trial. |
+| `timeToVerifiedFixMs` | number `>= 0` | all | Wall-clock time in milliseconds to a verified fix. |
+| `commandCount` | integer `>= 0` | all | Total CLI commands executed during the trial. |
+| `retryCount` | integer `>= 0` | all | Number of retries after an error or failed verification. |
+| `humanInterventions` | integer `>= 0` | all | Count of manual interventions/unblocks during the trial. |
+| `verifiedLegitimateAndForbiddenAccess` | boolean | all | `true` only when both legitimate and forbidden access were verified. |
+| `model` | non-empty string | `agent` only | Exact model identifier used by the agent. |
+| `prompt` or `promptHash` | non-empty string | `agent` only | Prompt text or SHA-256 hash (`sha256:...`). |
+| `tokensIn` | integer `>= 0` | `agent` only | Input tokens reported by the provider/harness. |
+| `tokensOut` | integer `>= 0` | `agent` only | Output tokens reported by the provider/harness. |
+
+### Metrics reported per cohort and workflow
+
+- **Completion rate:** `completedCount / count`, plus summary stats for per-trial `completionRate`.
+- **Verified access rate:** `verifiedAccessCount / count`.
+- **Distribution stats (`min`, `median`, `p95`, `max`, `mean`):** `timeToVerifiedFixMs`, `commandCount`, `retryCount`, and `humanInterventions` (plus `tokensIn`, `tokensOut`, and `totalTokens` for `agent` cohorts).
+- **Workflow deltas (`deltaLuregateMinusDirect`):** Computed within each cohort only when `status === "comparable"`. Negative time/command/retry/intervention/token deltas favor Luregate; positive completion/verified-access deltas favor Luregate.
+
+## Script usage (`scripts/benchmark-comparison.mjs`)
+
+Build the CLI first so `--mode run-local` can invoke `packages/cli/dist/bin.js`:
+
+```bash
+npm run build
+```
+
+The harness uses Node.js built-ins only (zero extra dependencies) and provides three modes:
+
+### 1. Emit a blank recording template (`--mode template`)
+
+Generates a JSON file with `null` placeholders for real developer and agent sessions—no fabricated human, model, or token data is included:
+
+```bash
+node scripts/benchmark-comparison.mjs --mode template --out comparison-trials.json
+```
+
+### 2. Validate and summarize recorded trials (`--mode validate-trials`)
+
+Validates every record, enforces strict developer vs. agent separation, computes cohort summaries and within-cohort deltas, strips local absolute paths, and redacts secret-like strings:
+
+```bash
+node scripts/benchmark-comparison.mjs --mode validate-trials --trials comparison-trials.json --json
+```
+
+Exit codes: `0` valid, `1` validation errors detected, `2` usage or JSON/I/O error.
+
+### 3. Run the local offline comparison suite (`--mode run-local`)
+
+Runs `luregate check --offline --json` on disposable temporary copies of each task's `before` and `after` states, verifies the expected exit codes, outcomes, and rule IDs, and checks optional direct OSS scanners on `PATH` (marking missing or offline-inapplicable tools as `unavailable`):
+
+```bash
+node scripts/benchmark-comparison.mjs --mode run-local --repeats 3 --json --out local-comparison.json
+```
+
+Useful flags:
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--only <id,id>` | all tasks | Run or emit templates only for the listed task IDs. |
+| `--repeats <n>` | `1` | Measured passes per task phase (`before` and `after`). |
+| `--timeout-ms <ms>` | `30000` | Hard kill timeout per subprocess invocation. |
+| `--cli <path>` | `packages/cli/dist/bin.js` | Path to the compiled Luregate CLI entrypoint. |
+| `--work-dir <dir>` | `os.tmpdir()` | Parent directory for disposable copies (must be outside the repo). |
+| `--out <path>` | none | Write sanitized JSON output to disk. |
+| `--json` | off | Print sanitized JSON to stdout instead of the text summary. |
+| `--keep` | off | Retain the disposable workspace after `run-local`. |
+
+## Privacy & redaction
+
+Every JSON report and error emitted by the script passes through `sanitizeComparisonReport`:
+
+- Replaces repository, home, and temporary workspace roots with `<repo>`, `<home>`, and `<work>`.
+- Masks any remaining POSIX or Windows absolute paths with `<abs-path>`.
+- Redacts recognized secret prefixes (`sb_secret_*`, `sk_live_*`, `sk_test_*`, `ghp_*`, `github_pat_*`) and `Bearer` tokens.
+
+## Tests
+
+Run the unit and integration test suite with:
+
+```bash
+npm run build && node --test scripts/benchmark-comparison.test.mjs
+```
+
+The suite covers pure helpers (`percentile`, `summarizeNumeric`, `validateTrialRecord`, `summarizeTrialCohort`, `compareCohorts`, `sanitizeComparisonReport`), strict refusal of invalid or mixed trial records, blank `--mode template` output, `--mode validate-trials` success and failure paths, explicit `unavailable` handling for missing external scanners, and a real end-to-end `runLocalComparison` run over disposable temporary copies.

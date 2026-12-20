@@ -1,0 +1,339 @@
+name: Luregate Release OCI Images
+
+# Status: structurally validated offline only.
+# External GitHub Actions whose exact 40-hex commit SHAs could not be verified
+# offline use explicit `REPLACE_WITH_VERIFIED_40_HEX_SHA_*` placeholders.
+# No fabricated SHAs are committed. Replace every placeholder with a verified
+# full commit SHA before running this workflow live (see docs/oci-images.md).
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Immutable release version without leading 'v' (e.g. 0.1.0)"
+        required: true
+        type: string
+      push:
+        description: "Opt-in: push, generate SBOMs, and keyless-sign images to GHCR"
+        required: false
+        default: false
+        type: boolean
+      include_full:
+        description: "Include the 'full' variant (requires verified scanner URL and SHA-256 repository variables)"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: luregate-release-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  LUREGATE_NODE_VERSION: "22.24.0"
+
+jobs:
+  validate:
+    name: Validate OCI kit & pinning policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.24.0"
+          package-manager-cache: false
+
+      - name: Run OCI kit structural & security tests
+        run: node --test kits/oci/oci-kit.test.mjs
+
+      - name: Verify release version format (no mutable tags)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_VERSION="$INPUT_VERSION"
+          else
+            RAW_VERSION="${REF_NAME#v}"
+          fi
+          case "$RAW_VERSION" in
+            ""|*latest*|*main*|*master*|*edge*)
+              echo "ERROR: release version '${RAW_VERSION}' must be an immutable semver string." >&2
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "$RAW_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "ERROR: invalid release version '${RAW_VERSION}' (expected e.g. 0.1.0)." >&2
+            exit 1
+          fi
+          echo "Validated immutable release version: ${RAW_VERSION}"
+
+  publish-sign:
+    name: Build, SBOM & Cosign-sign (${{ matrix.variant }})
+    needs: validate
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.push == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - variant: core
+            dockerfile: kits/oci/Dockerfile.core
+            optional: false
+          - variant: decoy
+            dockerfile: kits/oci/Dockerfile.decoy
+            optional: false
+          - variant: full
+            dockerfile: kits/oci/Dockerfile.full
+            optional: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.24.0"
+          package-manager-cache: false
+
+      - name: Fail closed if unverified action SHA placeholders remain
+        run: |
+          set -euo pipefail
+          if grep -q 'REPLACE_WITH_VERIFIED_40_HEX_SHA_' .github/workflows/luregate-release-images.yml; then
+            echo "ERROR: unresolved action SHA placeholders remain in .github/workflows/luregate-release-images.yml." >&2
+            echo "Pin every external action to its verified 40-hex commit SHA before publishing (see docs/oci-images.md)." >&2
+            exit 1
+          fi
+
+      - name: Decide whether to build variant and resolve immutable metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.release_version }}
+          INCLUDE_FULL: ${{ inputs.include_full }}
+          REPOSITORY: ${{ github.repository }}
+          VARIANT: ${{ matrix.variant }}
+          OPTIONAL: ${{ matrix.optional }}
+          GITLEAKS_URL: ${{ vars.GITLEAKS_URL }}
+          GITLEAKS_SHA256: ${{ vars.GITLEAKS_SHA256 }}
+          BETTERLEAKS_URL: ${{ vars.BETTERLEAKS_URL }}
+          BETTERLEAKS_SHA256: ${{ vars.BETTERLEAKS_SHA256 }}
+          TRIVY_URL: ${{ vars.TRIVY_URL }}
+          TRIVY_SHA256: ${{ vars.TRIVY_SHA256 }}
+          OPENGREP_URL: ${{ vars.OPENGREP_URL }}
+          OPENGREP_SHA256: ${{ vars.OPENGREP_SHA256 }}
+          NUCLEI_URL: ${{ vars.NUCLEI_URL }}
+          NUCLEI_SHA256: ${{ vars.NUCLEI_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ "$OPTIONAL" = "true" ] && [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INCLUDE_FULL" != "true" ]; then
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping optional 'full' variant because include_full is not true."
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
+          else
+            VERSION="${REF_NAME#v}"
+          fi
+
+          if [ "$VARIANT" = "full" ]; then
+            for name in GITLEAKS_URL GITLEAKS_SHA256 BETTERLEAKS_URL BETTERLEAKS_SHA256 TRIVY_URL TRIVY_SHA256 OPENGREP_URL OPENGREP_SHA256 NUCLEI_URL NUCLEI_SHA256; do
+              val="${!name:-}"
+              if [ -z "$val" ]; then
+                echo "ERROR: required repository variable '${name}' is empty for 'full' image build (fail-closed)." >&2
+                exit 1
+              fi
+            done
+          fi
+
+          REPO_LOWER="$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="${REGISTRY}/${REPO_LOWER}/luregate-${VARIANT}"
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${IMAGE}:${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        if: steps.meta.outputs.should_run == 'true'
+        uses: docker/setup-buildx-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_BUILDX
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: steps.meta.outputs.should_run == 'true'
+        uses: docker/login-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_DOCKER_LOGIN
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push OCI image (version tag only, no mutable latest tag)
+        id: build
+        if: steps.meta.outputs.should_run == 'true'
+        uses: docker/build-push-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_BUILD_PUSH
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ${{ steps.meta.outputs.release_tag }}
+          build-args: |
+            LUREGATE_VERSION=${{ steps.meta.outputs.version }}
+            VCS_REF=${{ github.sha }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+            GITLEAKS_URL=${{ vars.GITLEAKS_URL }}
+            GITLEAKS_SHA256=${{ vars.GITLEAKS_SHA256 }}
+            BETTERLEAKS_URL=${{ vars.BETTERLEAKS_URL }}
+            BETTERLEAKS_SHA256=${{ vars.BETTERLEAKS_SHA256 }}
+            TRIVY_URL=${{ vars.TRIVY_URL }}
+            TRIVY_SHA256=${{ vars.TRIVY_SHA256 }}
+            OPENGREP_URL=${{ vars.OPENGREP_URL }}
+            OPENGREP_SHA256=${{ vars.OPENGREP_SHA256 }}
+            NUCLEI_URL=${{ vars.NUCLEI_URL }}
+            NUCLEI_SHA256=${{ vars.NUCLEI_SHA256 }}
+            INCLUDE_SEMGREP=${{ vars.INCLUDE_SEMGREP || 'false' }}
+            SEMGREP_URL=${{ vars.SEMGREP_URL }}
+            SEMGREP_SHA256=${{ vars.SEMGREP_SHA256 }}
+
+      - name: Resolve and validate immutable image digest reference
+        id: ref
+        if: steps.meta.outputs.should_run == 'true'
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "ERROR: build did not produce a valid sha256 digest (got '${DIGEST}')." >&2
+            exit 1
+          fi
+          IMMUTABLE_REF="${IMAGE}@${DIGEST}"
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "immutable_ref=${IMMUTABLE_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SPDX JSON SBOM from immutable digest reference
+        if: steps.meta.outputs.should_run == 'true'
+        uses: anchore/sbom-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_SBOM_ACTION
+        with:
+          image: ${{ steps.ref.outputs.immutable_ref }}
+          format: spdx-json
+          output-file: luregate-${{ matrix.variant }}-${{ steps.meta.outputs.version }}.spdx.json
+          upload-artifact: false
+
+      - name: Generate CycloneDX JSON SBOM from immutable digest reference
+        if: steps.meta.outputs.should_run == 'true'
+        uses: anchore/sbom-action@REPLACE_WITH_VERIFIED_40_HEX_SHA_SBOM_ACTION
+        with:
+          image: ${{ steps.ref.outputs.immutable_ref }}
+          format: cyclonedx-json
+          output-file: luregate-${{ matrix.variant }}-${{ steps.meta.outputs.version }}.cyclonedx.json
+          upload-artifact: false
+
+      - name: Install Cosign (keyless Sigstore signing)
+        if: steps.meta.outputs.should_run == 'true'
+        uses: sigstore/cosign-installer@REPLACE_WITH_VERIFIED_40_HEX_SHA_COSIGN_INSTALLER
+
+      - name: Sign image and attest SBOMs keyless by immutable digest
+        if: steps.meta.outputs.should_run == 'true'
+        env:
+          IMMUTABLE_REF: ${{ steps.ref.outputs.immutable_ref }}
+          SPDX_FILE: luregate-${{ matrix.variant }}-${{ steps.meta.outputs.version }}.spdx.json
+          CDX_FILE: luregate-${{ matrix.variant }}-${{ steps.meta.outputs.version }}.cyclonedx.json
+          CERT_IDENTITY_REGEXP: ^https://github\.com/${{ github.repository }}/\.github/workflows/luregate-release-images\.yml@.*$
+          OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          cosign sign --yes "$IMMUTABLE_REF"
+          cosign attest --yes --type spdxjson --predicate "$SPDX_FILE" "$IMMUTABLE_REF"
+          cosign attest --yes --type cyclonedx --predicate "$CDX_FILE" "$IMMUTABLE_REF"
+          cosign verify \
+            --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            "$IMMUTABLE_REF" > /dev/null
+          cosign verify-attestation \
+            --type spdxjson \
+            --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            "$IMMUTABLE_REF" > /dev/null
+          cosign verify-attestation \
+            --type cyclonedx \
+            --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            "$IMMUTABLE_REF" > /dev/null
+
+      - name: Write immutable reference manifest and summary
+        if: steps.meta.outputs.should_run == 'true'
+        env:
+          VARIANT: ${{ matrix.variant }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          DIGEST: ${{ steps.ref.outputs.digest }}
+          IMMUTABLE_REF: ${{ steps.ref.outputs.immutable_ref }}
+          MANIFEST_FILE: luregate-${{ matrix.variant }}-${{ steps.meta.outputs.version }}.image-ref.json
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const manifest = {
+              schemaVersion: "0.1.0",
+              variant: process.env.VARIANT,
+              releaseVersion: process.env.VERSION,
+              digest: process.env.DIGEST,
+              immutableRef: process.env.IMMUTABLE_REF,
+              sboms: {
+                spdx: `luregate-${process.env.VARIANT}-${process.env.VERSION}.spdx.json`,
+                cyclonedx: `luregate-${process.env.VARIANT}-${process.env.VERSION}.cyclonedx.json`,
+              },
+              signature: {
+                method: "cosign-keyless",
+                oidcIssuer: "https://token.actions.githubusercontent.com",
+              },
+            };
+            writeFileSync(process.env.MANIFEST_FILE, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+          '
+          {
+            echo "### Published OCI Image (${VARIANT})"
+            echo ""
+            echo "- Immutable reference: \`${IMMUTABLE_REF}\`"
+            echo "- Digest: \`${DIGEST}\`"
+            echo "- SBOMs: SPDX JSON & CycloneDX JSON attested via Cosign keyless"
+            echo "- Do **not** consume mutable tags; always pin \`@sha256:...\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload SBOMs and immutable reference manifest
+        if: steps.meta.outputs.should_run == 'true'
+        uses: actions/upload-artifact@REPLACE_WITH_VERIFIED_40_HEX_SHA_UPLOAD_ARTIFACT
+        with:
+          name: luregate-oci-${{ matrix.variant }}-${{ steps.meta.outputs.version }}
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            luregate-${{ matrix.variant }}-${{ steps.meta.outputs.version }}.spdx.json
+            luregate-${{ matrix.variant }}-${{ steps.meta.outputs.version }}.cyclonedx.json
+            luregate-${{ matrix.variant }}-${{ steps.meta.outputs.version }}.image-ref.json

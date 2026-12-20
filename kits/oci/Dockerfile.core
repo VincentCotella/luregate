@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1
+# Luregate Core OCI image (@luregate/cli + @luregate/core and internal workspace deps)
+# - Minimal Node.js runtime pinned by SHA-256 digest (matches packages/core/src/workflows.ts)
+# - Non-root numeric UID/GID (1000:1000, built-in `node` user in bookworm-slim)
+# - Read-only root filesystem compatible (HOME=/tmp; mount target repo at /workspace)
+# - Zero external npm runtime dependencies and zero bundled external scanners
+#
+# Note: @luregate/cli declares workspace dependencies on @luregate/core,
+# @luregate/decoy, and @luregate/catalog (all zero external runtime deps).
+# Those built workspace packages are copied so `luregate` commands execute
+# without missing imports. No external scanner binaries are included.
+
+ARG NODE_BASE_IMAGE=node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+
+FROM ${NODE_BASE_IMAGE} AS build
+WORKDIR /app
+
+COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
+COPY scripts/build-ui.mjs ./scripts/build-ui.mjs
+COPY assets/favicon.svg ./assets/favicon.svg
+COPY packages/core/package.json packages/core/tsconfig.json ./packages/core/
+COPY packages/core/src ./packages/core/src
+COPY packages/decoy/package.json packages/decoy/tsconfig.json ./packages/decoy/
+COPY packages/decoy/src ./packages/decoy/src
+COPY packages/catalog/package.json packages/catalog/tsconfig.json ./packages/catalog/
+COPY packages/catalog/src ./packages/catalog/src
+COPY packages/cli/package.json packages/cli/tsconfig.json ./packages/cli/
+COPY packages/cli/src ./packages/cli/src
+COPY packages/cli/ui ./packages/cli/ui
+
+RUN npm ci --ignore-scripts \
+ && npm run build \
+ && chmod 0755 packages/cli/dist/bin.js
+
+FROM ${NODE_BASE_IMAGE} AS runtime
+
+ARG LUREGATE_VERSION=0.1.0
+ARG VCS_REF=unknown
+ARG SOURCE_URL=https://github.com/OWNER/luregate
+
+LABEL org.opencontainers.image.title="luregate-core" \
+      org.opencontainers.image.description="Minimal Luregate CLI and Core engine (zero bundled external scanners)" \
+      org.opencontainers.image.version="${LUREGATE_VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="${SOURCE_URL}" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+ENV NODE_ENV=production \
+    HOME=/tmp \
+    LUREGATE_CLI_VERSION="${LUREGATE_VERSION}"
+
+COPY --chown=0:0 LICENSE NOTICE /app/
+COPY --chown=0:0 --from=build /app/packages/core/package.json /app/node_modules/@luregate/core/package.json
+COPY --chown=0:0 --from=build /app/packages/core/dist /app/node_modules/@luregate/core/dist
+COPY --chown=0:0 --from=build /app/packages/decoy/package.json /app/node_modules/@luregate/decoy/package.json
+COPY --chown=0:0 --from=build /app/packages/decoy/dist /app/node_modules/@luregate/decoy/dist
+COPY --chown=0:0 --from=build /app/packages/catalog/package.json /app/node_modules/@luregate/catalog/package.json
+COPY --chown=0:0 --from=build /app/packages/catalog/dist /app/node_modules/@luregate/catalog/dist
+COPY --chown=0:0 --from=build /app/packages/cli/package.json /app/node_modules/@luregate/cli/package.json
+COPY --chown=0:0 --from=build /app/packages/cli/dist /app/node_modules/@luregate/cli/dist
+
+RUN ln -s /app/node_modules/@luregate/cli/dist/bin.js /usr/local/bin/luregate \
+ && chmod 0755 /app/node_modules/@luregate/cli/dist/bin.js \
+ && mkdir -p /workspace \
+ && chmod 0755 /workspace
+
+WORKDIR /workspace
+
+# Numeric UID/GID 1000:1000 matches the `node` user in bookworm-slim
+# and satisfies Kubernetes `runAsNonRoot: true` checks without username lookup.
+USER 1000:1000
+
+ENTRYPOINT ["luregate"]
+CMD ["help"]

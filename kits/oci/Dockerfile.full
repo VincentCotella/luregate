@@ -1,0 +1,196 @@
+# syntax=docker/dockerfile:1
+# Luregate Full OCI image (@luregate/cli + @luregate/core + pinned verified OSS scanners)
+#
+# FAIL-CLOSED SUPPLY-CHAIN POLICY:
+# - No `:latest` tags and no unverified `curl | sh` / `wget | sh` scripts.
+# - No fabricated SHA-256 checksums are embedded in this repository.
+# - Every scanner binary requires an explicit version, HTTPS download URL, and
+#   64-character lowercase SHA-256 digest passed via `--build-arg`. Builds fail
+#   immediately if any required argument is empty, uses `latest`, uses non-HTTPS,
+#   or fails checksum verification.
+# - Vulnerability databases (trivy-db), rulesets (opengrep/semgrep), and nuclei
+#   templates are NOT baked into this image. Mount verified, freshness-tracked
+#   data read-only at runtime (see docs/scanner-operations.md).
+# - Semgrep is opt-in (INCLUDE_SEMGREP=true) and requires SEMGREP_URL and
+#   SEMGREP_SHA256 because upstream ships primarily as a Python package;
+#   `semgrep-rules` is NOT bundled due to Semgrep Rules License v1.0.
+# - Verified compatibility baseline versions come from docs/scanner-operations.md.
+
+ARG NODE_BASE_IMAGE=node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+
+FROM ${NODE_BASE_IMAGE} AS build
+WORKDIR /app
+
+COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
+COPY scripts/build-ui.mjs ./scripts/build-ui.mjs
+COPY assets/favicon.svg ./assets/favicon.svg
+COPY packages/core/package.json packages/core/tsconfig.json ./packages/core/
+COPY packages/core/src ./packages/core/src
+COPY packages/decoy/package.json packages/decoy/tsconfig.json ./packages/decoy/
+COPY packages/decoy/src ./packages/decoy/src
+COPY packages/catalog/package.json packages/catalog/tsconfig.json ./packages/catalog/
+COPY packages/catalog/src ./packages/catalog/src
+COPY packages/cli/package.json packages/cli/tsconfig.json ./packages/cli/
+COPY packages/cli/src ./packages/cli/src
+COPY packages/cli/ui ./packages/cli/ui
+
+RUN npm ci --ignore-scripts \
+ && npm run build \
+ && chmod 0755 packages/cli/dist/bin.js
+
+# Throwaway downloader/verifier stage so curl, unzip, and apt metadata do not
+# enter the final runtime image.
+FROM ${NODE_BASE_IMAGE} AS scanners
+
+# Pinned compatibility baseline versions (must be paired with explicit URL + SHA-256)
+ARG GITLEAKS_VERSION=v8.30.1
+ARG GITLEAKS_URL=""
+ARG GITLEAKS_SHA256=""
+
+ARG BETTERLEAKS_VERSION=v2.0.3
+ARG BETTERLEAKS_URL=""
+ARG BETTERLEAKS_SHA256=""
+
+ARG TRIVY_VERSION=v0.77.0
+ARG TRIVY_URL=""
+ARG TRIVY_SHA256=""
+
+ARG OPENGREP_VERSION=v2.2.0
+ARG OPENGREP_URL=""
+ARG OPENGREP_SHA256=""
+
+ARG NUCLEI_VERSION=v3.11.1
+ARG NUCLEI_URL=""
+ARG NUCLEI_SHA256=""
+
+ARG INCLUDE_SEMGREP=false
+ARG SEMGREP_VERSION=1.190.0
+ARG SEMGREP_URL=""
+ARG SEMGREP_SHA256=""
+
+# Note: Debian apt packages are only installed in this throwaway stage; pin an
+# apt snapshot mirror in regulated builds for byte-reproducible fetcher tooling.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl tar unzip \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /out/bin /out/licenses
+
+RUN set -eu; \
+  validate_and_install() { \
+    tool="$1"; \
+    version="$2"; \
+    url="$3"; \
+    sha256="$4"; \
+    if [ -z "$version" ]; then \
+      echo "ERROR: ${tool} version ARG must not be empty." >&2; \
+      exit 1; \
+    fi; \
+    case "$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')" in \
+      *latest*|*main*|*master*|*edge*) \
+        echo "ERROR: ${tool} version '${version}' must be pinned (mutable tags are forbidden)." >&2; \
+        exit 1 ;; \
+    esac; \
+    if [ -z "$url" ]; then \
+      echo "ERROR: ${tool} URL ARG is required (fail-closed; no unpinned download allowed)." >&2; \
+      exit 1; \
+    fi; \
+    case "$url" in \
+      https://*) ;; \
+      *) \
+        echo "ERROR: ${tool} URL must use https:// (got '${url}')." >&2; \
+        exit 1 ;; \
+    esac; \
+    if [ -z "$sha256" ]; then \
+      echo "ERROR: ${tool} SHA-256 checksum ARG is required (fail-closed; supply verified upstream digest)." >&2; \
+      exit 1; \
+    fi; \
+    if ! printf '%s' "$sha256" | grep -Eq '^[0-9a-f]{64}$'; then \
+      echo "ERROR: ${tool} SHA-256 checksum must be 64 lowercase hex characters." >&2; \
+      exit 1; \
+    fi; \
+    workdir="$(mktemp -d)"; \
+    trap 'rm -rf "$workdir"' EXIT; \
+    archive="$workdir/artifact"; \
+    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+      --output "$archive" "$url"; \
+    printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --strict -; \
+    extract="$workdir/extract"; \
+    mkdir -p "$extract"; \
+    url_path="${url%%\?*}"; \
+    case "$url_path" in \
+      *.tar.gz|*.tgz) \
+        tar --no-same-owner -xzf "$archive" -C "$extract" ;; \
+      *.zip) \
+        unzip -q "$archive" -d "$extract" ;; \
+      *) \
+        cp "$archive" "$extract/$tool" ; \
+        chmod 0755 "$extract/$tool" ;; \
+    esac; \
+    bin_path="$(find "$extract" -maxdepth 3 -type f -name "$tool" | head -n 1)"; \
+    if [ -z "$bin_path" ]; then \
+      echo "ERROR: expected executable '${tool}' not found inside verified archive." >&2; \
+      exit 1; \
+    fi; \
+    install -m 0755 "$bin_path" "/out/bin/$tool"; \
+    doc_dir="/out/licenses/$tool"; \
+    mkdir -p "$doc_dir"; \
+    find "$extract" -maxdepth 3 -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' \) \
+      -exec cp {} "$doc_dir/" \; ; \
+    printf '%s version=%s sha256=%s\n' "$tool" "$version" "$sha256" >> /out/licenses/MANIFEST.txt; \
+    rm -rf "$workdir"; \
+    trap - EXIT; \
+  }; \
+  validate_and_install "gitleaks" "$GITLEAKS_VERSION" "$GITLEAKS_URL" "$GITLEAKS_SHA256"; \
+  validate_and_install "betterleaks" "$BETTERLEAKS_VERSION" "$BETTERLEAKS_URL" "$BETTERLEAKS_SHA256"; \
+  validate_and_install "trivy" "$TRIVY_VERSION" "$TRIVY_URL" "$TRIVY_SHA256"; \
+  validate_and_install "opengrep" "$OPENGREP_VERSION" "$OPENGREP_URL" "$OPENGREP_SHA256"; \
+  validate_and_install "nuclei" "$NUCLEI_VERSION" "$NUCLEI_URL" "$NUCLEI_SHA256"; \
+  if [ "$INCLUDE_SEMGREP" = "true" ]; then \
+    validate_and_install "semgrep" "$SEMGREP_VERSION" "$SEMGREP_URL" "$SEMGREP_SHA256"; \
+  fi
+
+FROM ${NODE_BASE_IMAGE} AS runtime
+
+ARG LUREGATE_VERSION=0.1.0
+ARG VCS_REF=unknown
+ARG SOURCE_URL=https://github.com/OWNER/luregate
+
+LABEL org.opencontainers.image.title="luregate-full" \
+      org.opencontainers.image.description="Luregate CLI and Core engine with pinned, SHA-256 verified OSS scanner binaries (no bundled DBs or restricted rulesets)" \
+      org.opencontainers.image.version="${LUREGATE_VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="${SOURCE_URL}" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+ENV NODE_ENV=production \
+    HOME=/tmp \
+    LUREGATE_CLI_VERSION="${LUREGATE_VERSION}" \
+    TRIVY_CACHE_DIR=/tmp/trivy-cache \
+    SEMGREP_SEND_METRICS=off
+
+COPY --chown=0:0 LICENSE NOTICE /app/
+COPY --chown=0:0 --from=build /app/packages/core/package.json /app/node_modules/@luregate/core/package.json
+COPY --chown=0:0 --from=build /app/packages/core/dist /app/node_modules/@luregate/core/dist
+COPY --chown=0:0 --from=build /app/packages/decoy/package.json /app/node_modules/@luregate/decoy/package.json
+COPY --chown=0:0 --from=build /app/packages/decoy/dist /app/node_modules/@luregate/decoy/dist
+COPY --chown=0:0 --from=build /app/packages/catalog/package.json /app/node_modules/@luregate/catalog/package.json
+COPY --chown=0:0 --from=build /app/packages/catalog/dist /app/node_modules/@luregate/catalog/dist
+COPY --chown=0:0 --from=build /app/packages/cli/package.json /app/node_modules/@luregate/cli/package.json
+COPY --chown=0:0 --from=build /app/packages/cli/dist /app/node_modules/@luregate/cli/dist
+COPY --chown=0:0 --from=scanners /out/bin/ /usr/local/bin/
+COPY --chown=0:0 --from=scanners /out/licenses/ /usr/share/doc/luregate-scanners/
+
+RUN ln -s /app/node_modules/@luregate/cli/dist/bin.js /usr/local/bin/luregate \
+ && chmod 0755 /app/node_modules/@luregate/cli/dist/bin.js \
+ && mkdir -p /workspace \
+ && chmod 0755 /workspace
+
+WORKDIR /workspace
+
+# Numeric UID/GID 1000:1000 matches the `node` user in bookworm-slim
+# and satisfies Kubernetes `runAsNonRoot: true` checks without username lookup.
+USER 1000:1000
+
+ENTRYPOINT ["luregate"]
+CMD ["help"]
