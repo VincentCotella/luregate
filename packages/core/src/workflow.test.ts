@@ -17,16 +17,19 @@ import {
   SETUP_NODE_SHA,
 } from "./init.js";
 import {
+  buildBitbucketPipelinesYaml,
   buildGithubPrWorkflowYaml,
   buildGithubStagingWorkflowYaml,
   buildGitlabCiYaml,
+  DISTRIBUTED_CI_KIT_PATHS,
   renderDistributedCiKits,
 } from "./workflows.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const GITHUB_PR_KIT_PATH = resolve(REPO_ROOT, "kits/github-actions/luregate-pr.yml");
-const GITHUB_STAGING_KIT_PATH = resolve(REPO_ROOT, "kits/github-actions/luregate-staging.yml");
-const GITLAB_KIT_PATH = resolve(REPO_ROOT, "kits/gitlab-ci/.gitlab-ci.luregate.yml");
+const GITHUB_PR_KIT_PATH = resolve(REPO_ROOT, DISTRIBUTED_CI_KIT_PATHS.githubPr);
+const GITHUB_STAGING_KIT_PATH = resolve(REPO_ROOT, DISTRIBUTED_CI_KIT_PATHS.githubStaging);
+const GITLAB_KIT_PATH = resolve(REPO_ROOT, DISTRIBUTED_CI_KIT_PATHS.gitlabCi);
+const BITBUCKET_KIT_PATH = resolve(REPO_ROOT, DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines);
 const GENERATOR_SCRIPT_PATH = resolve(REPO_ROOT, "scripts/generate-workflows.mjs");
 const CLI_PACKAGE_JSON_PATH = resolve(REPO_ROOT, "packages/cli/package.json");
 
@@ -70,12 +73,14 @@ function extractGithubStepRun(yaml: string, stepNamePattern: RegExp): string {
 }
 
 /**
- * Extracts the `&luregate_cli_helper` POSIX shell helper from the GitLab CI template.
+ * Extracts a YAML anchored block scalar (`- &<anchorName> |`) used for POSIX shell helpers.
  */
-function extractGitlabCliHelper(yaml: string): string {
+function extractAnchoredCliHelper(yaml: string, anchorName: string): string {
+  const escapedAnchor = anchorName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const anchorRe = new RegExp(`^(\\s*)-\\s+&${escapedAnchor}\\s*\\|\\s*$`);
   const lines = yaml.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
-    const anchorMatch = lines[i]!.match(/^(\s*)-\s+&luregate_cli_helper\s*\|\s*$/);
+    const anchorMatch = lines[i]!.match(anchorRe);
     if (!anchorMatch) continue;
     const baseIndent = anchorMatch[1]!.length;
     const scriptLines: string[] = [];
@@ -93,7 +98,7 @@ function extractGitlabCliHelper(yaml: string): string {
     }
     return scriptLines.join("\n").trimEnd() + "\n";
   }
-  throw new Error("Could not find &luregate_cli_helper block in GitLab CI template");
+  throw new Error(`Could not find &${anchorName} block in CI template`);
 }
 
 function git(cwd: string, args: string[]): string {
@@ -226,6 +231,43 @@ test("GitLab CI kit pins Node image digest, CLI version, and preserves single ch
   assert.match(gateSection, /-\s*luregate-report\.md/);
 });
 
+test("Bitbucket Pipelines kit pins Node image digest, CLI version, single check execution, and preserves exit codes", () => {
+  const cliVersion = readCliPackageVersion();
+  const bitbucketYaml = readFileSync(BITBUCKET_KIT_PATH, "utf8");
+
+  assert.match(
+    bitbucketYaml,
+    new RegExp(`LUREGATE_CLI_VERSION="${cliVersion.replace(/\./g, "\\.")}"`),
+    "Bitbucket Pipelines kit must pin LUREGATE_CLI_VERSION",
+  );
+  assert.doesNotMatch(bitbucketYaml, /^\s*-?\s*npx\s+--yes\b/m, "Bitbucket Pipelines kit must not execute npx --yes");
+  assert.doesNotMatch(bitbucketYaml, /image:\s*node:22-slim\s*$/m, "Bitbucket Pipelines kit must not use floating node:22-slim");
+
+  const imageLines = [...bitbucketYaml.matchAll(/^\s*image:\s*([^\s#]+)\s*$/gm)];
+  assert.ok(imageLines.length >= 3, "Expected pinned images on top-level and both Bitbucket Pipelines steps");
+  for (const m of imageLines) {
+    assert.equal(m[1], PINNED_GITLAB_NODE_IMAGE, `Expected digest-pinned Node image, got ${m[1]}`);
+    assert.match(m[1]!, /@sha256:[0-9a-f]{64}$/);
+  }
+
+  const checkCalls = [...bitbucketYaml.matchAll(/run_luregate\s+check\s+([^\n]+)/g)];
+  assert.equal(checkCalls.length, 1, "Bitbucket gate step must run check exactly once");
+  assert.equal(
+    checkCalls[0]![1],
+    ". --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md",
+    "Bitbucket gate step must export SARIF and Markdown from a single check execution",
+  );
+  assert.doesNotMatch(bitbucketYaml, /\|\|\s*true\b/, "Bitbucket Pipelines kit must not mask failures with || true");
+  assert.doesNotMatch(bitbucketYaml, /\bexit\s+0\b/, "Bitbucket Pipelines kit must not force exit 0");
+  assert.match(bitbucketYaml, /artifacts:\s*\n\s*-\s*luregate\.sarif\s*\n\s*-\s*luregate-report\.md/);
+  assert.match(bitbucketYaml, /deployment:\s*staging/);
+  assert.match(
+    bitbucketYaml,
+    /run_luregate self-test --url "\$LUREGATE_DECOY_URL" --expect-version "\$BITBUCKET_COMMIT"/,
+  );
+  assert.doesNotMatch(bitbucketYaml, /--secret\b/, "Bitbucket staging self-test must not pass secrets on the CLI");
+});
+
 test("GitHub PR control-diff guard surfaces unavailable comparison commits and flags modified controls", () => {
   const scripts = [
     {
@@ -346,21 +388,24 @@ test("GitHub PR control-diff guard surfaces unavailable comparison commits and f
   }
 });
 
-test("GitHub Actions and GitLab CI scripts enforce pinned CLI version and fail explicitly when CLI is missing or mismatched", () => {
+test("GitHub Actions, GitLab CI, and Bitbucket Pipelines scripts enforce pinned CLI version and fail explicitly when CLI is missing or mismatched", () => {
   const cliVersion = readCliPackageVersion();
   const cleanPath = buildCleanPathWithoutLuregate();
 
   const installedRunScript = extractGithubStepRun(buildPrWorkflowYaml(), /Run Luregate checks/);
   const prKitRunScript = extractGithubStepRun(readFileSync(GITHUB_PR_KIT_PATH, "utf8"), /Run Luregate checks/);
   const stagingRunScript = extractGithubStepRun(readFileSync(GITHUB_STAGING_KIT_PATH, "utf8"), /Run decoy self-test/);
-  const gitlabHelper = extractGitlabCliHelper(readFileSync(GITLAB_KIT_PATH, "utf8"));
+  const gitlabHelper = extractAnchoredCliHelper(readFileSync(GITLAB_KIT_PATH, "utf8"), "luregate_cli_helper");
   const gitlabRunScript = `set -e\n${gitlabHelper}\nrun_luregate check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md\n`;
+  const bitbucketHelper = extractAnchoredCliHelper(readFileSync(BITBUCKET_KIT_PATH, "utf8"), "luregate-cli-helper");
+  const bitbucketRunScript = `set -e\n${bitbucketHelper}\nrun_luregate check . --markdown --sarif-out luregate.sarif --markdown-out luregate-report.md\n`;
 
   const targets = [
     { label: "installed workflow", shell: "bash", script: installedRunScript, writesSummary: true, writesOutput: true },
     { label: "kits/github-actions/luregate-pr.yml", shell: "bash", script: prKitRunScript, writesSummary: true, writesOutput: true },
     { label: "kits/github-actions/luregate-staging.yml", shell: "bash", script: stagingRunScript, writesSummary: false, writesOutput: false },
     { label: "kits/gitlab-ci/.gitlab-ci.luregate.yml", shell: "sh", script: gitlabRunScript, writesSummary: false, writesOutput: false },
+    { label: "kits/bitbucket-pipelines/bitbucket-pipelines.luregate.yml", shell: "sh", script: bitbucketRunScript, writesSummary: false, writesOutput: false },
   ];
 
   const tmp = mkdtempSync(join(tmpdir(), "luregate-wf-cli-"));
@@ -460,6 +505,16 @@ process.exit(Number(process.env.STUB_EXIT_CODE ?? "0"));
           "--expect-version",
           "v1.2.3-$(echo should-not-run)",
         ]);
+      } else if (target.shell === "sh") {
+        assert.deepEqual(receivedArgs, [
+          "check",
+          ".",
+          "--markdown",
+          "--sarif-out",
+          "luregate.sarif",
+          "--markdown-out",
+          "luregate-report.md",
+        ]);
       } else {
         assert.equal(receivedArgs[0], "check");
         assert.equal(receivedArgs[1], ".");
@@ -533,14 +588,24 @@ test("installed workflow and distributed CI kits stay in exact byte-for-byte par
     const prKit = readFileSync(GITHUB_PR_KIT_PATH, "utf8");
     const stagingKit = readFileSync(GITHUB_STAGING_KIT_PATH, "utf8");
     const gitlabKit = readFileSync(GITLAB_KIT_PATH, "utf8");
+    const bitbucketKit = readFileSync(BITBUCKET_KIT_PATH, "utf8");
 
     assert.equal(installedWorkflow, prWorkflow, "Installed workflow must match buildPrWorkflowYaml()");
     assert.equal(prKit, prWorkflow, "kits/github-actions/luregate-pr.yml must match buildPrWorkflowYaml() verbatim");
     assert.equal(stagingKit, buildGithubStagingWorkflowYaml(), "kits/github-actions/luregate-staging.yml must match shared template");
     assert.equal(gitlabKit, buildGitlabCiYaml(), "kits/gitlab-ci/.gitlab-ci.luregate.yml must match shared template");
+    assert.equal(
+      bitbucketKit,
+      buildBitbucketPipelinesYaml(),
+      "kits/bitbucket-pipelines/bitbucket-pipelines.luregate.yml must match shared template",
+    );
 
     const rendered = renderDistributedCiKits();
-    assert.equal(rendered.length, 3);
+    assert.equal(rendered.length, 4);
+    assert.ok(
+      rendered.some((kit) => kit.relativePath === DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines),
+      "renderDistributedCiKits() must include Bitbucket Pipelines kit",
+    );
     for (const kit of rendered) {
       const diskPath = resolve(REPO_ROOT, kit.relativePath);
       assert.equal(
@@ -596,25 +661,30 @@ test("workflow generation script is deterministic, passes --check on repo, and d
     assert.equal(cleanCheck.status, 0, cleanCheck.stderr);
 
     // Introducing drift causes --check to fail without mutating the file
-    const prPath = join(tmp, "kits/github-actions/luregate-pr.yml");
-    const driftedContent = `${firstSnapshot.get("kits/github-actions/luregate-pr.yml")!}# drift\n`;
-    writeFileSync(prPath, driftedContent, "utf8");
+    for (const relPath of [
+      DISTRIBUTED_CI_KIT_PATHS.githubPr,
+      DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines,
+    ]) {
+      const targetPath = join(tmp, relPath);
+      const driftedContent = `${firstSnapshot.get(relPath)!}# drift\n`;
+      writeFileSync(targetPath, driftedContent, "utf8");
 
-    const driftCheck = spawnSync(process.execPath, [GENERATOR_SCRIPT_PATH, "--check", "--out-dir", tmp], {
-      cwd: REPO_ROOT,
-      encoding: "utf8",
-    });
-    assert.equal(driftCheck.status, 1, "Expected --check to exit 1 on drifted kit");
-    assert.match(driftCheck.stderr, /kits\/github-actions\/luregate-pr\.yml/);
-    assert.equal(readFileSync(prPath, "utf8"), driftedContent, "--check must not modify files");
+      const driftCheck = spawnSync(process.execPath, [GENERATOR_SCRIPT_PATH, "--check", "--out-dir", tmp], {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+      });
+      assert.equal(driftCheck.status, 1, `Expected --check to exit 1 on drifted ${relPath}`);
+      assert.ok(driftCheck.stderr.includes(relPath), `Expected --check stderr to name ${relPath}`);
+      assert.equal(readFileSync(targetPath, "utf8"), driftedContent, "--check must not modify files");
 
-    // Re-running generator restores exact parity
-    const restoreGen = spawnSync(process.execPath, [GENERATOR_SCRIPT_PATH, "--out-dir", tmp], {
-      cwd: REPO_ROOT,
-      encoding: "utf8",
-    });
-    assert.equal(restoreGen.status, 0, restoreGen.stderr);
-    assert.equal(readFileSync(prPath, "utf8"), firstSnapshot.get("kits/github-actions/luregate-pr.yml"));
+      // Re-running generator restores exact parity
+      const restoreGen = spawnSync(process.execPath, [GENERATOR_SCRIPT_PATH, "--out-dir", tmp], {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+      });
+      assert.equal(restoreGen.status, 0, restoreGen.stderr);
+      assert.equal(readFileSync(targetPath, "utf8"), firstSnapshot.get(relPath));
+    }
 
     // Invalid flags fail cleanly with exit 2
     const invalidFlag = spawnSync(process.execPath, [GENERATOR_SCRIPT_PATH, "--unknown"], {

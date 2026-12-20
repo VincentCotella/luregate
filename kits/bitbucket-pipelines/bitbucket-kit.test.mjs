@@ -11,12 +11,20 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  buildBitbucketPipelinesYaml,
+  DISTRIBUTED_CI_KIT_PATHS,
+  PINNED_CLI_VERSION,
+  PINNED_GITLAB_NODE_IMAGE,
+  renderDistributedCiKits,
+} from "../../packages/core/dist/workflows.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "../..");
 const GITLAB_PATH = resolve(REPO_ROOT, "kits/gitlab-ci/.gitlab-ci.luregate.yml");
 const BITBUCKET_PATH = resolve(__dirname, "bitbucket-pipelines.luregate.yml");
 const README_PATH = resolve(__dirname, "README.md");
+const GENERATOR_SCRIPT_PATH = resolve(REPO_ROOT, "scripts/generate-workflows.mjs");
 
 const gitlabYaml = readFileSync(GITLAB_PATH, "utf8");
 const bitbucketYaml = readFileSync(BITBUCKET_PATH, "utf8");
@@ -239,7 +247,68 @@ test("Extracted run_luregate helper enforces version pinning and exit code 2", (
   }
 });
 
-test("Bitbucket README documents exit codes, security notes, removal, and live-test disclaimer", () => {
+test("Bitbucket kit matches shared workflow template, pinned constants, and renderDistributedCiKits()", () => {
+  assert.equal(
+    DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines,
+    "kits/bitbucket-pipelines/bitbucket-pipelines.luregate.yml",
+  );
+  assert.equal(bitbucketYaml, buildBitbucketPipelinesYaml());
+
+  const rendered = renderDistributedCiKits();
+  const entry = rendered.find(
+    (kit) => kit.relativePath === DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines,
+  );
+  assert.ok(entry, "renderDistributedCiKits() must include Bitbucket Pipelines kit.");
+  assert.equal(entry.content, bitbucketYaml);
+  assert.ok(bitbucketYaml.includes(`image: ${PINNED_GITLAB_NODE_IMAGE}`));
+  assert.ok(bitbucketYaml.includes(`LUREGATE_CLI_VERSION="${PINNED_CLI_VERSION}"`));
+});
+
+test("scripts/generate-workflows.mjs --check passes on repo and detects Bitbucket kit drift", () => {
+  const repoCheck = spawnSync(process.execPath, [GENERATOR_SCRIPT_PATH, "--check"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  assert.equal(repoCheck.status, 0, `Repo --check failed: ${repoCheck.stderr}`);
+
+  const dir = mkdtempSync(join(tmpdir(), "luregate-bb-drift-"));
+  try {
+    const gen = spawnSync(process.execPath, [GENERATOR_SCRIPT_PATH, "--out-dir", dir], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    });
+    assert.equal(gen.status, 0, `Generation failed: ${gen.stderr}`);
+
+    const outPath = join(dir, DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines);
+    assert.equal(readFileSync(outPath, "utf8"), bitbucketYaml);
+
+    const drifted = `${bitbucketYaml}# drift\n`;
+    writeFileSync(outPath, drifted, "utf8");
+
+    const driftCheck = spawnSync(
+      process.execPath,
+      [GENERATOR_SCRIPT_PATH, "--check", "--out-dir", dir],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+    assert.equal(driftCheck.status, 1, "Expected --check to fail on drifted Bitbucket kit.");
+    assert.ok(
+      driftCheck.stderr.includes(DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines),
+      `Expected stderr to reference ${DISTRIBUTED_CI_KIT_PATHS.bitbucketPipelines}`,
+    );
+    assert.equal(readFileSync(outPath, "utf8"), drifted, "--check must not mutate files.");
+
+    const restore = spawnSync(process.execPath, [GENERATOR_SCRIPT_PATH, "--out-dir", dir], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    });
+    assert.equal(restore.status, 0, `Restore generation failed: ${restore.stderr}`);
+    assert.equal(readFileSync(outPath, "utf8"), bitbucketYaml);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Bitbucket README documents exit codes, security notes, removal, shared generation, and live-test disclaimer", () => {
   assert.match(readme, /not\*\* been tested live in Bitbucket Cloud/i);
   assert.match(readme, /`0`/);
   assert.match(readme, /`1`/);
@@ -250,4 +319,7 @@ test("Bitbucket README documents exit codes, security notes, removal, and live-t
   assert.match(readme, /luregate-report\.md/);
   assert.match(readme, /untrusted/i);
   assert.match(readme, /Clean Removal/);
+  assert.match(readme, /packages\/core\/src\/workflows\.ts/);
+  assert.match(readme, /npm run generate:workflows/);
+  assert.match(readme, /npm run check:workflows/);
 });
