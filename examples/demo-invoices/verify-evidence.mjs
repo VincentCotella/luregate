@@ -10,8 +10,69 @@ import { setImmediate } from "node:timers/promises";
 
 const demo = import.meta.dirname;
 const cli = resolve(demo, "../../packages/cli/dist/bin.js");
-const revisionDir = (id) => join(demo, "revisions", id);
+export const DEMO_DIR = demo;
+export const revisionDir = (id) => join(demo, "revisions", id);
 const user = "luregate_test";
+
+export function listRevisionMigrations(id) {
+  const migrationsDir = join(revisionDir(id), "supabase/migrations");
+  if (!existsSync(migrationsDir)) return [];
+  return readdirSync(migrationsDir)
+    .filter((f) => /\.sql$/i.test(f))
+    .sort((a, b) => a.localeCompare(b))
+    .map((file) => join(migrationsDir, file));
+}
+
+export async function withDisposablePgCluster(bins, callback) {
+  const env = buildIsolatedPgEnv();
+  // Keep the socket path short and avoid quoting user paths in postgresql.conf.
+  const base = tmpdir();
+  const work = mkdtempSync(join(/^\/[a-zA-Z0-9._/-]{0,65}$/.test(base) ? base : "/tmp", "lg-pg-"));
+  const data = join(work, "pgdata");
+  const log = join(work, "pg.log");
+  function run(bin, ...args) {
+    return execFileSync(bin, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 });
+  }
+  function psql(db, ...args) {
+    return run(bins.psql, "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1",
+      "-h", work, "-p", "5432", "-U", user, "-d", db, ...args);
+  }
+
+  let started = false;
+  let interrupted = false;
+  let hasPrimaryError = false;
+  const interrupt = () => { interrupted = true; };
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
+  try {
+    run(bins.initdb, "-D", data, "-U", user, "--auth-local=trust", "--auth-host=reject", "--encoding=UTF8", "--locale=C", "--no-sync");
+    appendFileSync(join(data, "postgresql.conf"), [
+      "", "listen_addresses = ''", `unix_socket_directories = '${work}'`, "port = 5432", "",
+    ].join("\n"));
+    run(bins.pgCtl, "-D", data, "-l", log, "-w", "-t", "30", "start");
+    started = true;
+    psql("postgres", "-c", "CREATE ROLE anon NOLOGIN NOINHERIT", "-c", "CREATE ROLE authenticated NOLOGIN NOINHERIT");
+    return await callback({ work, data, log, user, env, bins, run, psql, isInterrupted: () => interrupted });
+  } catch (error) {
+    hasPrimaryError = true;
+    throw error;
+  } finally {
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+    let stopError;
+    if (started || existsSync(join(data, "postmaster.pid"))) {
+      try {
+        run(bins.pgCtl, "-D", data, "-m", "fast", "-w", "-t", "15", "stop");
+      } catch (error) {
+        stopError = error;
+      }
+    }
+    rmSync(work, { recursive: true, force: true });
+    if (!hasPrimaryError && stopError) {
+      throw stopError;
+    }
+  }
+}
 
 export const ASSERTION_DESCRIPTIONS = [
   "Alice can read her own row in public.invoices",
@@ -157,11 +218,10 @@ function compareRevision(revision, generated, work, psql) {
   const gate = verifyStaticReport(report, exitCode, staticExpected);
 
   psql("postgres", "-c", `CREATE DATABASE ${dbName}`);
-  const migrations = join(revisionDir(id), "supabase/migrations");
-  const files = readdirSync(migrations).filter((f) => /\.sql$/i.test(f)).sort((a, b) => a.localeCompare(b));
-  if (!files.length) throw new Error(`No migrations in ${id}`);
+  const migrationPaths = listRevisionMigrations(id);
+  if (!migrationPaths.length) throw new Error(`No migrations in ${id}`);
   psql(dbName, "-f", join(demo, "evidence/bootstrap.sql"));
-  for (const file of files) psql(dbName, "-f", join(migrations, file));
+  for (const file of migrationPaths) psql(dbName, "-f", file);
   psql(dbName, "-f", join(demo, "supabase/seed.sql"));
   psql(dbName, "-f", join(demo, "evidence/preflight.sql"));
   const path = join(work, `${id}.rls.sql`);
@@ -175,49 +235,16 @@ async function runComparison() {
   const bins = findPgBinaries();
   if (!bins.ok) throw new Error(bins.reason);
   const sql = await Promise.all(EXPECTED_REVISIONS.map((rev) => loadGeneratedPgTapForRevision(rev.id)));
-  const env = buildIsolatedPgEnv();
-  // Keep the socket path short and avoid quoting user paths in postgresql.conf.
-  const base = tmpdir();
-  const work = mkdtempSync(join(/^\/[a-zA-Z0-9._/-]{0,65}$/.test(base) ? base : "/tmp", "lg-pg-"));
-  const data = join(work, "pgdata");
-  const log = join(work, "pg.log");
-  function run(bin, ...args) {
-    return execFileSync(bin, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 });
-  }
-  function psql(db, ...args) {
-    return run(bins.psql, "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1",
-      "-h", work, "-p", "5432", "-U", user, "-d", db, ...args);
-  }
-
-  let started = false;
-  let interrupted = false;
-  const interrupt = () => { interrupted = true; };
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
-  try {
-    run(bins.initdb, "-D", data, "-U", user, "--auth-local=trust", "--auth-host=reject", "--encoding=UTF8", "--locale=C", "--no-sync");
-    appendFileSync(join(data, "postgresql.conf"), [
-      "", "listen_addresses = ''", `unix_socket_directories = '${work}'`, "port = 5432", "",
-    ].join("\n"));
-    run(bins.pgCtl, "-D", data, "-l", log, "-w", "-t", "30", "start");
-    started = true;
-    psql("postgres", "-c", "CREATE ROLE anon NOLOGIN NOINHERIT", "-c", "CREATE ROLE authenticated NOLOGIN NOINHERIT");
+  return withDisposablePgCluster(bins, async ({ work, psql, isInterrupted }) => {
     const results = [];
     for (const [i, revision] of EXPECTED_REVISIONS.entries()) {
       // Give Node a chance to deliver signals between synchronous subprocesses.
       await setImmediate();
-      if (interrupted) throw new Error("Invoice comparison interrupted.");
+      if (isInterrupted()) throw new Error("Invoice comparison interrupted.");
       results.push(compareRevision(revision, sql[i], work, psql));
     }
     return { ok: results.every((r) => r.static.ok && r.pgTap.ok), results };
-  } finally {
-    process.off("SIGINT", interrupt);
-    process.off("SIGTERM", interrupt);
-    if (started || existsSync(join(data, "postmaster.pid"))) {
-      run(bins.pgCtl, "-D", data, "-m", "fast", "-w", "-t", "15", "stop");
-    }
-    rmSync(work, { recursive: true, force: true });
-  }
+  });
 }
 
 function printSummary({ ok, results }) {
