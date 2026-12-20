@@ -1,0 +1,42 @@
+[
+  {
+    "RuleID": "lgt-compat-marker",
+    "Description": "Synthetic inert long text marker",
+    "StartLine": 1,
+    "EndLine": 1,
+    "StartColumn": 1,
+    "EndColumn": 40,
+    "Match": "MARKER_LONG=lgt-compat-marker-0123456789",
+    "Secret": "lgt-compat-marker-0123456789",
+    "File": "compat-sample/gitleaks_dir/sample.txt",
+    "SymlinkFile": "",
+    "Commit": "",
+    "Entropy": 4.3518233,
+    "Author": "",
+    "Email": "",
+    "Date": "",
+    "Message": "",
+    "Tags": [],
+    "Fingerprint": "compat-sample/gitleaks_dir/sample.txt:lgt-compat-marker:1"
+  },
+  {
+    "RuleID": "lgt-compat-short",
+    "Description": "Synthetic inert short text marker",
+    "StartLine": 2,
+    "EndLine": 2,
+    "StartColumn": 2,
+    "EndColumn": 22,
+    "Match": "MARKER_SHORT=lgtshort",
+    "Secret": "lgtshort",
+    "File": "compat-sample/gitleaks_dir/sample.txt",
+    "SymlinkFile": "",
+    "Commit": "",
+    "Entropy": 2.75,
+    "Author": "",
+    "Email": "",
+    "Date": "",
+    "Message": "",
+    "Tags": [],
+    "Fingerprint": "compat-sample/gitleaks_dir/sample.txt:lgt-compat-short:2"
+  }
+]

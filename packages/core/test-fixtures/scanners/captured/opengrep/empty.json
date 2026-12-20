@@ -1,0 +1,12 @@
+{
+  "version": "2.2.0",
+  "results": [],
+  "errors": [],
+  "paths": {
+    "scanned": [
+      "compat-sample/sast_empty/clean.js"
+    ]
+  },
+  "interfile_languages_used": [],
+  "skipped_rules": []
+}

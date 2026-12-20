@@ -1,0 +1,86 @@
+{
+  "schema_version": "1",
+  "findings": [
+    {
+      "rule_id": "lgt-compat-marker",
+      "rule_hash": "a97fd2c9110fb21e2d12a80ea7fb3b3941b123c3253f470559ae2dbb934a1ecd",
+      "description": "Synthetic inert long text marker",
+      "confidence": "",
+      "match": {
+        "full": "MARKER_LONG=lgt-compat-marker-0123456789",
+        "value": "MARKER_LONG=lgt-compat-marker-0123456789",
+        "entropy": 4.95,
+        "fingerprint": "6ccf39e58962633156f9c8874085da4a467012f733a0df9516455194b6b8c739"
+      },
+      "attributes": {
+        "resource": "fs.content"
+      },
+      "location": {
+        "path": "compat-sample/gitleaks_dir/sample.txt",
+        "start_line": 1,
+        "end_line": 1,
+        "start_column": 1,
+        "end_column": 40
+      }
+    },
+    {
+      "rule_id": "lgt-compat-short",
+      "rule_hash": "f96f06733f4c5ba44bf013111e0f1a567bb3cd571b60749dbcc5acf8f5eed84c",
+      "description": "Synthetic inert short text marker",
+      "confidence": "",
+      "match": {
+        "full": "MARKER_SHORT=lgtshort",
+        "value": "MARKER_SHORT=lgtshort",
+        "entropy": 4.07,
+        "fingerprint": "04a8096b2ffa7aa2ab126b79b0fe5c24b9bcdd414fa58c7802e2e4903479c424"
+      },
+      "attributes": {
+        "resource": "fs.content"
+      },
+      "location": {
+        "path": "compat-sample/gitleaks_dir/sample.txt",
+        "start_line": 2,
+        "end_line": 2,
+        "start_column": 1,
+        "end_column": 21
+      }
+    }
+  ],
+  "scan": {
+    "state": "complete",
+    "source": {
+      "type": "filesystem",
+      "targets": [
+        "compat-sample/gitleaks_dir"
+      ]
+    },
+    "started": "2026-01-01T00:00:00Z",
+    "finished": "2026-01-01T00:00:00Z",
+    "betterleaks_version": "2.0.3",
+    "config_hash": "9fb7fa6d5632b20ff40e633b45401c37a578c30c739e409d25fa3d762a2cdca4",
+    "bytes_scanned": 63,
+    "num_findings": 2,
+    "confidence_counts": {
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "none": 2,
+      "other": 0
+    },
+    "severity_counts": {
+      "high": 0,
+      "medium": 0,
+      "unknown": 0,
+      "none": 2
+    },
+    "status_counts": {
+      "valid": 0,
+      "invalid": 0,
+      "revoked": 0,
+      "needs_validation": 0,
+      "unknown": 0,
+      "error": 0,
+      "none": 2
+    }
+  }
+}

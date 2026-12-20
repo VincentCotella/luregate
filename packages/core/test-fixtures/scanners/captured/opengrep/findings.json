@@ -1,0 +1,88 @@
+{
+  "version": "2.2.0",
+  "results": [
+    {
+      "check_id": "lgt-compat-marker-error",
+      "path": "compat-sample/sast_finding/sample.js",
+      "start": {
+        "line": 1,
+        "col": 1,
+        "offset": 0
+      },
+      "end": {
+        "line": 1,
+        "col": 26,
+        "offset": 25
+      },
+      "extra": {
+        "metavars": {},
+        "message": "Synthetic inert error-severity marker detected.",
+        "metadata": {},
+        "severity": "ERROR",
+        "fingerprint": "be722874d9022e4d09a7c103e571aa88a28ce1867853849beccfe47cd5c524f7decf664ea04fb5a8949b926e43ef1ef3ce68bf9cdf25ceb5818870900c742d2b_0",
+        "lines": "lgt_compat_error_marker();",
+        "is_ignored": false,
+        "validation_state": "NO_VALIDATOR",
+        "engine_kind": "Opengrep"
+      }
+    },
+    {
+      "check_id": "lgt-compat-marker-warning",
+      "path": "compat-sample/sast_finding/sample.js",
+      "start": {
+        "line": 2,
+        "col": 1,
+        "offset": 27
+      },
+      "end": {
+        "line": 2,
+        "col": 28,
+        "offset": 54
+      },
+      "extra": {
+        "metavars": {},
+        "message": "Synthetic inert warning-severity marker detected.",
+        "metadata": {},
+        "severity": "WARNING",
+        "fingerprint": "7f8424f568f3138d0fc11cbaaf4722207d800e7e01ccd08d31ab6b0143c47d9fef79d24d89afb7548f9ea665d640497197bf41044c0556b14026b06bc0d5965e_0",
+        "lines": "lgt_compat_warning_marker();",
+        "is_ignored": false,
+        "validation_state": "NO_VALIDATOR",
+        "engine_kind": "Opengrep"
+      }
+    },
+    {
+      "check_id": "lgt-compat-marker-info",
+      "path": "compat-sample/sast_finding/sample.js",
+      "start": {
+        "line": 3,
+        "col": 1,
+        "offset": 56
+      },
+      "end": {
+        "line": 3,
+        "col": 25,
+        "offset": 80
+      },
+      "extra": {
+        "metavars": {},
+        "message": "Synthetic inert info-severity marker detected.",
+        "metadata": {},
+        "severity": "INFO",
+        "fingerprint": "0fbff309ba0c30e16a5194917ae703a2e8281da537dd4f5569ed056abc68993c90ff6e5e6612cc531417304ff73f45b3383390eaff525f81d36a0cbe3122621d_0",
+        "lines": "lgt_compat_info_marker();",
+        "is_ignored": false,
+        "validation_state": "NO_VALIDATOR",
+        "engine_kind": "Opengrep"
+      }
+    }
+  ],
+  "errors": [],
+  "paths": {
+    "scanned": [
+      "compat-sample/sast_finding/sample.js"
+    ]
+  },
+  "interfile_languages_used": [],
+  "skipped_rules": []
+}

@@ -1,0 +1,74 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.77.0"
+  },
+  "ReportID": "00000000-0000-0000-0000-000000000000",
+  "CreatedAt": "2026-01-01T00:00:00Z",
+  "ArtifactName": "compat-sample/trivy_data",
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "sample.json",
+      "Class": "config",
+      "Type": "json",
+      "MisconfSummary": {
+        "Successes": 1,
+        "Failures": 2
+      },
+      "Misconfigurations": [
+        {
+          "Type": "JSON Security Check",
+          "ID": "LGT-COMPAT-HIGH",
+          "AVDID": "LGT-COMPAT-HIGH",
+          "Title": "Synthetic inert high compatibility marker",
+          "Description": "Flags an inert synthetic JSON marker for offline serialization testing.",
+          "Message": "Synthetic inert high marker detected",
+          "Namespace": "user.lgtcompat_high",
+          "Query": "data.user.lgtcompat_high.deny",
+          "Resolution": "Remove the synthetic marker from the disposable test file.",
+          "Severity": "HIGH",
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Provider": "Json",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "JSON Security Check",
+          "ID": "LGT-COMPAT-MED",
+          "AVDID": "LGT-COMPAT-MED",
+          "Title": "Synthetic inert medium compatibility marker",
+          "Description": "Flags an inert synthetic JSON marker for offline serialization testing.",
+          "Message": "Synthetic inert medium marker detected",
+          "Namespace": "user.lgtcompat_med",
+          "Query": "data.user.lgtcompat_med.deny",
+          "Resolution": "Remove the synthetic marker from the disposable test file.",
+          "Severity": "MEDIUM",
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Provider": "Json",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "JSON Security Check",
+          "ID": "LGT-COMPAT-PASS",
+          "AVDID": "LGT-COMPAT-PASS",
+          "Title": "Synthetic inert passing compatibility marker",
+          "Description": "Evaluates to PASS on an inert synthetic JSON marker for offline serialization testing.",
+          "Message": "No issues found",
+          "Namespace": "user.lgtcompat_pass",
+          "Query": "data.user.lgtcompat_pass.deny",
+          "Resolution": "None required.",
+          "Severity": "CRITICAL",
+          "Status": "PASS",
+          "CauseMetadata": {
+            "Provider": "Json",
+            "Service": "general"
+          }
+        }
+      ]
+    }
+  ]
+}
