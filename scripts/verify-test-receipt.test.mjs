@@ -174,7 +174,13 @@ test("verifies a real loopback POST /decoy/self-test response against the real g
     assert.equal(rawJson.summary.channel, "test");
     assert.equal(rawJson.summary.status, "self_test");
     assert.equal(rawJson.summary.receiptFormat, "generic-json");
+    assert.match(fixture.selfTest.journeyId, /^[0-9a-f]{32}$/);
     assert.equal(rawJson.summary.journeyId, fixture.selfTest.journeyId);
+    assert.equal(rawJson.summary.eventTimestamp, fixture.receipt.timeline.at(-1).timestamp);
+    assert.equal(rawJson.summary.receiptTimestamp, null);
+    assert.equal(rawJson.summary.receiptAgeMs, null);
+    assert.equal(verifyTestReceipt(fixture.selfTest, fixture.receipt, { nowMs: 1e30 }).verified, false);
+    assert.equal(verifyTestReceipt({}, {}).checks.testChannelOnly, false);
     assert.equal(rawJson.summary.scenario, "archived-export");
     assert.ok(rawJson.limits.some((l) => /human receipt/i.test(l)));
     assert.ok(rawJson.limits.some((l) => /operational channel/i.test(l)));
@@ -194,6 +200,8 @@ test("verifies a real loopback POST /decoy/self-test response against the real g
     const envJson = JSON.parse(envRun.stdout);
     assert.equal(envJson.verified, true);
     assert.equal(envJson.summary.receiptFormat, "generic-json-envelope");
+    assert.equal(envJson.summary.receiptTimestamp, fixture.envelope.receivedAt);
+    assert.ok(Number.isFinite(envJson.summary.receiptAgeMs));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

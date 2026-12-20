@@ -529,7 +529,8 @@ export class DecoyEngine {
     const nowIso = new Date(now).toISOString();
     const receiptToken = generateOpaqueToken("lgt_");
     const tokenHash = hashOpaque(receiptToken);
-    const journeyId = generateJourneyId();
+    // Self-test webhooks need a durable correlation ID across concurrent CI jobs.
+    const journeyId = params.isTestChannel ? randomBytes(16).toString("hex") : generateJourneyId();
 
     const timeline: DecoyTimelineEvent[] = [
       { stage: "notice_viewed", timestamp: nowIso },

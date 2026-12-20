@@ -117,7 +117,7 @@ Decoy remains optional for Gate-only deployments. When `expectations.requireDeco
 1. **Strict release parity**: `decoy.deployedReleaseVersion` must equal both `expectations.expectedReleaseVersion` and `manifest.releaseVersion` (`DECOY_RELEASE_MISMATCH`).
 2. **Complete required scenario coverage**: Every scenario declared in `manifest.decoy.requiredScenarios` and `expectations.requiredDecoyScenarios` must be present in `decoy.deployedScenarios` (`DECOY_SCENARIO_MISSING`). An enabled Decoy deployment with zero deployed scenarios fails closed (`DECOY_NO_SCENARIOS_DEPLOYED`).
 3. **Notification destination reachability**: `decoy.notificationDestinationReachable` must be `true` (`DECOY_NOTIFICATION_UNREACHABLE`).
-4. **Independent notification receipt vs. `self_test`**:
+4. **Independent notification receipt vs. `self_test`**. The [test webhook verifier](test-receipt.md) checks two separately captured records. Its result applies only to the test channel.
    - Creating a decoy alert event does not prove delivery. `decoy.notificationChannelVerified` must be `true` (`DECOY_NOTIFICATION_UNVERIFIED`).
    - When operational channel verification is required (default), `notificationChannelType: "self_test"` never satisfies the operational channel check (`DECOY_SELF_TEST_ONLY`).
 5. **Freshness**: `decoy.verifiedAt` must be within `maxAgeMs` of the injected clock `now` and not in the future (`DECOY_VERIFICATION_STALE`, `DECOY_TIMESTAMP_IN_FUTURE`).

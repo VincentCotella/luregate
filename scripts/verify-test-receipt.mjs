@@ -46,8 +46,8 @@ const STATUS_ONLY_KEYS = new Set(["ok", "status", "statusCode", "delivered", "me
 const REQUIRED_LIMITS = Object.freeze([
   "Does not prove human receipt or alert triage.",
   "Does not prove operational channel routing or delivery.",
-  "Offline check only; does not cryptographically authenticate input files.",
-  "Short journeyId values rely on combined field correlation and strict freshness windows.",
+  "The verifier relies on separately trusted input files.",
+  "Legacy short journey IDs may collide within the freshness window.",
 ]);
 
 function isPlainObject(value) {
@@ -611,14 +611,15 @@ export function verifyTestReceipt(selfTestInput, receiptInput, options = {}) {
   const maxAgeSeconds = options.maxAgeSeconds ?? DEFAULT_MAX_AGE_SECONDS;
   const maxSkewSeconds = options.maxSkewSeconds ?? DEFAULT_MAX_SKEW_SECONDS;
   const maxDeliveryDelaySeconds = options.maxDeliveryDelaySeconds ?? DEFAULT_MAX_DELIVERY_DELAY_SECONDS;
-  const evaluatedAtMs =
+  const rawTime =
     options.nowMs !== undefined
       ? options.nowMs
       : options.now !== undefined
         ? parseStrictTimestamp(options.now)
         : Date.now();
 
-  if (evaluatedAtMs === null || !Number.isFinite(evaluatedAtMs)) {
+  const evaluatedAtMs = Number.isFinite(rawTime) && Math.abs(rawTime) <= 8.64e15 ? rawTime : null;
+  if (evaluatedAtMs === null) {
     addError(errors, "INVALID_EVALUATION_TIME", "now", "Evaluation timestamp is invalid.");
   }
   if (!Number.isInteger(maxAgeSeconds) || maxAgeSeconds < 1 || maxAgeSeconds > MAX_ALLOWED_AGE_SECONDS) {
@@ -851,7 +852,7 @@ export function verifyTestReceipt(selfTestInput, receiptInput, options = {}) {
 
   checks.selfTestValid = !errors.some((e) => e.field.startsWith("selfTest"));
   checks.receiptValid = !errors.some((e) => e.field === "receipt" || e.field.startsWith("receipt."));
-  checks.testChannelOnly = !errors.some(
+  checks.testChannelOnly = Boolean(selfTest && receipt?.status === "self_test") && !errors.some(
     (e) =>
       e.code === "OPERATIONAL_CHANNEL_FORBIDDEN" ||
       e.code === "SELF_TEST_INVALID_CHANNEL" ||
@@ -872,7 +873,6 @@ export function verifyTestReceipt(selfTestInput, receiptInput, options = {}) {
   };
 
   if (verified && selfTest && receipt && evaluatedAtMs !== null) {
-    const receiptRefMs = receipt.receivedAtMs ?? receipt.latestTimelineMs;
     result.summary = {
       channel: "test",
       status: "self_test",
@@ -882,9 +882,10 @@ export function verifyTestReceipt(selfTestInput, receiptInput, options = {}) {
       scenario: receipt.scenario,
       journeyId: selfTest.journeyId,
       deliveryTimestamp: selfTest.deliveryTimestamp,
-      receiptTimestamp: receipt.receivedAt ?? receipt.latestTimelineTimestamp,
+      eventTimestamp: receipt.latestTimelineTimestamp,
+      receiptTimestamp: receipt.receivedAt ?? null,
       deliveryAgeMs: Math.max(0, evaluatedAtMs - selfTest.deliveryMs),
-      receiptAgeMs: Math.max(0, evaluatedAtMs - receiptRefMs),
+      receiptAgeMs: receipt.receivedAtMs === null ? null : Math.max(0, evaluatedAtMs - receipt.receivedAtMs),
       maxAgeMs: maxAgeSeconds * 1000,
       evaluatedAt: evaluatedAtIso,
     };

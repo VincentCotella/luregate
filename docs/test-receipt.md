@@ -105,8 +105,8 @@ Two shapes are accepted:
   "limits": [
     "Does not prove human receipt or alert triage.",
     "Does not prove operational channel routing or delivery.",
-    "Offline check only; does not cryptographically authenticate input files.",
-    "Short journeyId values rely on combined field correlation and strict freshness windows."
+    "The verifier relies on separately trusted input files.",
+    "Legacy short journey IDs may collide within the freshness window."
   ],
   "summary": {
     "channel": "test",
@@ -115,7 +115,8 @@ Two shapes are accepted:
     "environment": "staging",
     "releaseVersion": "1.4.2",
     "scenario": "archived-export",
-    "journeyId": "7F2",
+    "journeyId": "7f2ab14cad19c0a3fe7b4d9eb351602e",
+    "eventTimestamp": "2026-12-20T20:00:00.080Z",
     "deliveryTimestamp": "2026-12-20T20:00:00.120Z",
     "receiptTimestamp": "2026-12-20T20:00:00.095Z",
     "deliveryAgeMs": 80,
@@ -143,7 +144,8 @@ Two shapes are accepted:
 - **No human receipt claim**: Confirming that a generic HTTP webhook receiver captured a JSON payload shows only that an automated endpoint accepted and persisted the request. It does not prove that a human operator saw, read, triaged, or acted on an alert.
 - **No operational channel proof**: `POST /decoy/self-test` routes exclusively to `testWebhookUrl` with `status: "self_test"`. A passing check here never verifies `operationalWebhookUrl`, `to_qualify` alerts, `exercise` drills, on-call routing, escalation policies, or paging rules. In the Release Evidence Manifest (`schemas/luregate.release-evidence.0.1.0.schema.json`), operational verification still requires `notificationChannelType: "operational"`.
 - **No cryptographic authentication**: Neither JSON file is signed or anchored in a transparency log. Any actor able to write or modify both files can construct a matching pair. Treat these files as trustworthy only when collected through separately controlled CI and receiver systems.
-- **Short `journeyId` collision space**: `@luregate/decoy` currently generates 3-character uppercase hexadecimal `journeyId` values (4,096 possibilities) for non-exercise journeys. Strict correlation therefore combines `journeyId`, `releaseVersion`, `environment`, `scenario`, `status`, freshness windows, and a bounded delivery delay; even so, it is not globally unique across high-volume or long-lived logs.
+- Decoy generates a random 128-bit `journeyId` for the archived-export test channel. Older deployments used only three hexadecimal characters. Avoid correlating those older records across concurrent runs because the identifiers can collide.
+- Only a timestamped receiver envelope supplies `receiptTimestamp` and `receiptAgeMs`. Both fields are `null` for a raw webhook payload. The last event time appears separately as `eventTimestamp`.
 - **Clock trust**: Freshness and causality depend on the sender clock, the receiver clock (when using an envelope), and the verifier's `--now` clock. NTP drift or a spoofed `--now` weakens freshness checks.
 - **No network, TLS, or proxy verification**: Running offline cannot confirm DNS, TLS certificates, firewall rules, reverse-proxy stripping, or live webhook availability.
 - **Generic JSON only**: Slack and Discord webhook formats are intentionally rejected by this tool because they do not preserve the full `DecoyAlertPayload` schema.

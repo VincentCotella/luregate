@@ -17,7 +17,7 @@ The [onboarding benchmark](docs/onboarding-benchmark.md) covers five small fixtu
 
 ### Test adoption before expanding scope
 
-Use the [observer guide](docs/field-pilot.md) and a private copy of the [session sheet](docs/field-pilot-session.md) for each trial. The [local summary script](scripts/field-pilot-summary.mjs) aggregates consented first-run observations, abandonments and seven-day follow-ups. Only synthetic tests have been run. The public target remains unverified until all five initial sessions can be reported.
+Use the [observer guide](docs/field-pilot.md) and a private copy of the [session sheet](docs/field-pilot-session.md) for each trial. The [local summary script](scripts/field-pilot-summary.mjs) aggregates consented first-run observations, abandonments and seven-day follow-ups. Optional maintainer reviews count sessions separately from individual findings, classifications and deployment decisions. Only synthetic tests have been run. The public target remains unverified until all five initial sessions can be reported.
 
 - [ ] Observe at least five first-time users on their own projects with permission. Record time from opening the README to the first correctly interpreted result, including setup and failed attempts. Target four out of five within five minutes without coaching.
 - [ ] Ask maintainers to review findings and identify previously unknown issues. Record confirmed issues, false alarms, unresolved results and whether they would block deployment. Measure missed findings separately on labeled examples.
@@ -47,13 +47,13 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 - [x] **Milestone 1** — Publish a short [agent guide](docs/agent-guide.md) and test discovery, initialization, configuration validation, offline checks, fixing a sample finding, rechecking and clean removal from a fresh checkout. Preserve user edits and require explicit opt-in for writes.
 - [x] **Milestone 2** — Document [stable exit codes and versioned, redacted JSON](docs/agent-json.md) for each step. Include compact diagnostics with file locations and remediation guidance where applicable. Test that agents can distinguish a clean run, findings, skipped checks and execution failures without parsing prose.
 - [ ] **Milestone 5** — Gate releases on the full workflow matrix with stdin closed. Publish coverage and track elapsed time and output size to keep agent feedback fast and concise. Add a test for each new local workflow.
-  - The [agent matrix](docs/agent-matrix.md) now checks 26 local JSON workflows with stdin closed, including SARIF/GitLab export parity and release attestation and verification. The CI and OCI release workflows check p95 latency and output size, write GitHub job summaries and require the matrix before image publication. Live CI validation and a pinned runner baseline remain pending.
+  - The [agent matrix](docs/agent-matrix.md) checks 27 local JSON workflows with stdin closed, including stale scanner data, SARIF/GitLab export parity and release attestation and verification. It rejects invalid baselines and failed samples before comparing budgets. The CI and OCI release workflows check p95 latency and output size, write GitHub job summaries and require the matrix before image publication. Live CI validation and a pinned runner baseline remain pending.
 
 ## Practical benchmarks
 
 - [x] **Milestone 1** — Extend the [offline onboarding benchmark](docs/practical-benchmark.md) to measure repeat checks and staged-file hook latency across repository sizes. Report cold and warm runs separately and verify the expected verdict before counting a run as successful.
 - [ ] **Milestone 2** — Compare the same fix-and-recheck tasks with Luregate and with the same scanners run directly. Measure completion rate, time to a verified fix, commands, retries and human interventions. Report developer and agent trials separately, recording agent model, prompt and token use.
-  - The reproducible harness [`scripts/benchmark-comparison.mjs`](scripts/benchmark-comparison.mjs) (`template`, `validate-trials`, `run-local`) and protocol [`docs/comparison-benchmark.md`](docs/comparison-benchmark.md) are implemented and tested; real developer/agent trial data and live runs against installed OSS scanners remain pending.
+  - The [comparison harness](scripts/benchmark-comparison.mjs) separates time spent on attempts from time to a verified fix and checks the task mix before reporting differences. The [protocol](docs/comparison-benchmark.md) still needs real developer and agent trials and live runs against installed scanners.
 - [x] **Milestone 2** — Use [labeled clean and seeded fixtures](docs/accuracy.md) to publish false positives, missed findings and duplicate reports per native check. Report incomplete runs separately.
 - [ ] **Milestone 5** — Publish scripts, sanitized raw results, environment, versions, sample counts, median and p95 timings. Compare releases against a pinned baseline and flag regressions against published budgets.
   - [`scripts/benchmark-agent-matrix.mjs`](scripts/benchmark-agent-matrix.mjs) provides sanitized JSON results, environment/version metadata, median/p95 stats and baseline/budget comparison; published CI baselines remain pending.
@@ -97,14 +97,14 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 - [ ] Validate SARIF upload, GitLab security ingestion and DefectDojo reimport with stable fingerprints.
   - SARIF 2.1.0 now emits deterministic `partialFingerprints` (`luregate/v1`) with normalized artifact URIs and secret redaction; [`packages/core/src/ci-ingestion.ts`](packages/core/src/ci-ingestion.ts) adds a fail-closed GitLab Security/SAST formatter and pure ingestion/reimport validators (see [`docs/ci-ingestion.md`](docs/ci-ingestion.md)), and `gitlabSastReporter` is now registered in [`packages/core/src/reporter.ts`](packages/core/src/reporter.ts) (`gitlab-sast`). `check --gitlab-sast-out` and the [GitLab kit](kits/gitlab-ci/README.md) export SAST alongside SARIF and Markdown in one run. Live GitHub, GitLab and DefectDojo ingestion remains unverified.
 - [x] Document scanner updates, database age, redistribution rights and disconnected operation.
-  - See [`docs/scanner-operations.md`](docs/scanner-operations.md). The pure fail-closed age enforcement module [`packages/core/src/checks/scanner-db-age.ts`](packages/core/src/checks/scanner-db-age.ts) and [`docs/scanner-db-age.md`](docs/scanner-db-age.md) are now implemented and tested; wiring into `runExternalScanners` and CLI flags remains pending.
+  - Callers can enforce [scanner data freshness](docs/scanner-db-age.md) with Core’s `scannerDbAge` option or [`check --scanner-db-age`](docs/scanner-operations.md#require-fresh-scanner-data-at-check-time). Missing, invalid or stale metadata blocks the affected scanner before launch. Offline and staged checks skip external scanners and their metadata. CLI tests use a local Trivy stand-in.
 
 ## 4 · Operate Decoy independently
 
 Decoy is optional. Gate must remain usable without a running service or a hosted account.
 
 - [ ] For representative staging scenarios, document expected alerts and benign activity. Measure duplicate suppression, missed alerts and false alarms before adding scenarios.
-  - Expected alerts, benign activity, local-synthetic measurement protocol and known exposure/rate-limit gaps are documented in [`docs/decoy-staging-scenarios.md`](docs/decoy-staging-scenarios.md). Real staging measurements remain pending.
+  - Expected alerts, benign activity, local-synthetic measurement protocol and known exposure/rate-limit gaps are documented in [`docs/decoy-staging-scenarios.md`](docs/decoy-staging-scenarios.md). The [local benchmark](scripts/benchmark-decoy-accuracy.mjs) passed five synthetic archived-export cases, with all 15 expected duplicates suppressed and no missed or false alerts. Real staging measurements remain pending.
 
 - [x] Keep synthetic scenarios separate from state, expiry, delivery and the kill-switch.
 - [x] Test expiry with an injected clock. Exercise concurrent state transitions and recovery after storage failure.
@@ -124,7 +124,8 @@ Decoy is optional. Gate must remain usable without a running service or a hosted
   - [`packages/core/src/release-evidence.ts`](packages/core/src/release-evidence.ts), [`schemas/luregate.release-evidence.0.1.0.schema.json`](schemas/luregate.release-evidence.0.1.0.schema.json) (registered in `scripts/json-schemas.test.mjs`), CLI commands `luregate release attest` / `luregate release verify` ([`packages/cli/src/release.ts`](packages/cli/src/release.ts)) and [`docs/release-verification.md`](docs/release-verification.md) implement canonical policy/report digests, manifest `0.1.0`, fail-closed verification and optional local HMAC-SHA256 signing. Policy digests now include the secret scanner settings. Regenerate affected manifests after reviewing the updated digest. Trusted CI attestation and publication of release evidence remain pending.
 - [ ] For deployments using Decoy, compare deployed release and required scenarios with the manifest.
   - Local fail-closed comparison (`deployedReleaseVersion`, `requiredScenarios`, verified operational channel) is implemented in `verifyReleaseEvidence()`; live CI/CD wiring remains pending.
-- [ ] Verify test notification receipt independently of event creation.
+- [x] Verify test notification receipt independently of event creation.
+  - The [offline verifier](docs/test-receipt.md) correlates a self-test response with a generic JSON webhook captured by a separate receiver. Loopback tests cover raw payloads and timestamped envelopes. Only an envelope establishes a receiver timestamp. External destinations and operational delivery remain unverified.
 - [ ] Publish timestamped coverage per domain. Test stale releases, missing scenarios and unavailable notification destinations.
   - Timestamped 6-domain coverage and unit tests for stale releases, missing scenarios, version mismatches and unavailable/unverified notification destinations live in [`packages/core/src/release-evidence.test.ts`](packages/core/src/release-evidence.test.ts). CI publication remains pending.
 - [x] Document human review from a qualified event to a regression test.
