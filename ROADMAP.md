@@ -75,7 +75,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 ## 2 · Stabilize contracts
 
 - [x] Introduce the [internal registry](docs/architecture.md#implemented-state-native-check-registry) and migrate the three native checks.
-- [ ] Migrate the six existing scanner integrations into the registry incrementally.
+- [x] Migrate the six existing integrations into the [external scanner registry](docs/architecture.md#implemented-state-external-scanner-registry). Verify configured order and failure handling with synthetic reports and injected runners.
 - [x] Separate subprocess execution from [report parsing](docs/scanner-reports.md) and test all six tools with synthetic fixtures.
 - [ ] Test specific scanner versions against saved, sanitized outputs.
 - [ ] Split reporting from notification delivery. Support importing external reports.

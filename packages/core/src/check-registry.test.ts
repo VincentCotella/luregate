@@ -863,7 +863,7 @@ test("built-in external scanner registry registers all six adapters with strict 
   const expectedSpecs = [
     {
       id: "gitleaks",
-      capabilities: { filesystem: "read", network: false, subprocess: true, env: false },
+      capabilities: { filesystem: "read", network: true, subprocess: true, env: false },
       defaultTimeoutMs: 120_000,
       reportFileName: "report.json",
       allowedExitCodes: [0, 1],
@@ -873,7 +873,7 @@ test("built-in external scanner registry registers all six adapters with strict 
     },
     {
       id: "betterleaks",
-      capabilities: { filesystem: "read", network: false, subprocess: true, env: false },
+      capabilities: { filesystem: "read", network: true, subprocess: true, env: false },
       defaultTimeoutMs: 120_000,
       reportFileName: "report.json",
       allowedExitCodes: [0, 1],
@@ -883,7 +883,7 @@ test("built-in external scanner registry registers all six adapters with strict 
     },
     {
       id: "trivy",
-      capabilities: { filesystem: "read", network: false, subprocess: true, env: false },
+      capabilities: { filesystem: "read", network: true, subprocess: true, env: false },
       defaultTimeoutMs: 180_000,
       reportFileName: "trivy.json",
       allowedExitCodes: [0, 1],
@@ -893,7 +893,7 @@ test("built-in external scanner registry registers all six adapters with strict 
     },
     {
       id: "opengrep",
-      capabilities: { filesystem: "read", network: false, subprocess: true, env: false },
+      capabilities: { filesystem: "read", network: true, subprocess: true, env: false },
       defaultTimeoutMs: 180_000,
       reportFileName: "sast.json",
       allowedExitCodes: [0, 1],
@@ -903,7 +903,7 @@ test("built-in external scanner registry registers all six adapters with strict 
     },
     {
       id: "semgrep",
-      capabilities: { filesystem: "read", network: false, subprocess: true, env: false },
+      capabilities: { filesystem: "read", network: true, subprocess: true, env: false },
       defaultTimeoutMs: 180_000,
       reportFileName: "sast.json",
       allowedExitCodes: [0, 1],
@@ -1326,6 +1326,18 @@ test("external scanner registry preserves configured order for all six tools, re
   });
 });
 
+test("unregistered scanner IDs never echo a credential that also matches the slug grammar", () => {
+  const credential = ["sk-proj-", "syntheticexample1234567890"].join("");
+  const findings = executeExternalScanners(".", [{ tool: credential as ExternalScannerTool }], {
+    runCommand: () => assert.fail("Unregistered tools must never be probed"),
+  });
+  assert.deepEqual(
+    findings.map(({ status, ruleId, sourceTool }) => [status, ruleId, sourceTool]),
+    [["incomplete", "EXT-UNKNOWN-ERR", "unknown"]],
+  );
+  assert.equal(JSON.stringify(findings).toLowerCase().includes(credential), false);
+});
+
 test("adding a fake external scanner adapter requires zero orchestrator changes, isolates capabilities, and enforces sync contracts", async () => {
   await withTempDir("luregate-fake-scanner-adapter-", async (dir) => {
     const trace: string[] = [];
@@ -1630,7 +1642,7 @@ test("adding a fake external scanner adapter requires zero orchestrator changes,
       semgrepScannerAdapter,
     ]) {
       assert.equal(adapter.capabilities.env, false);
-      assert.equal(adapter.capabilities.network, false);
+      assert.equal(adapter.capabilities.network, true);
       assert.equal(adapter.capabilities.filesystem, "read");
       assert.equal(adapter.prepare, undefined);
     }

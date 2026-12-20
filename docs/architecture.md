@@ -92,18 +92,19 @@ interface CheckAdapter {
 
 Validate options before execution. Give static checks a bounded read-only workspace. Restrict HTTP checks to authorized staging fixtures. Classify adapters by actual capabilities, including subprocess network use. Keep dynamic checks out of the offline runner.
 
-### Implemented state (native check and external scanner registries)
+### Implemented state (native check registry)
 
-Core now routes both the three built-in native checks (`rls`, `secrets`, `api-auth`) and the six existing external scanner integrations (`gitleaks`, `betterleaks`, `trivy`, `opengrep`, `semgrep`, `nuclei`) through typed, immutable internal registries wired into `runChecks`, `runChecksAsync`, and `runExternalScanners` in [packages/core/src/index.ts](../packages/core/src/index.ts):
+The [native registry](../packages/core/src/checks/registry.ts) runs synchronous checks first. Both `rls` and `secrets` receive only the target directory. After the external scanners finish, `runChecksAsync` runs the configured `api-auth` check with the environment and fetch function. Native checks cannot request a subprocess.
 
-- **Native check registry** ([packages/core/src/checks/registry.ts](../packages/core/src/checks/registry.ts)): Holds checks declaring `subprocess: false`, execution mode (`sync` or `async`), explicit capabilities (`filesystem`, `network`, `env`), and validated `0.1.0` config selection. Each check receives a frozen context restricted to its declared capabilities (`rls` and `secrets` receive only `targetDir` with no `env` or `fetchFn`; `api-auth` runs only in `runChecksAsync` when configured and receives `env` and `fetchFn` without `targetDir`).
-- **External scanner adapter registry** ([packages/core/src/checks/scanners.ts](../packages/core/src/checks/scanners.ts)): Replaces hardcoded per-tool dispatch with six registered `kind: "external-scanner"`, `mode: "sync"`, `subprocess: true` adapters. Each adapter declares its capabilities, default timeout, safe temp report filename, allowed exit codes, `minSeverity` handling, missing-report and empty-exit-`1` policies, optional preflight `prepare`, `buildArgs`, and `parseReport` hook delegating to [packages/core/src/checks/scanner-reports.ts](../packages/core/src/checks/scanner-reports.ts). Local scanners (`gitleaks`, `betterleaks`, `trivy`, `opengrep`, `semgrep`) receive `targetDir` without `env`; `nuclei` receives a frozen `env` snapshot in `prepare` without `targetDir`, and `buildArgs` never receives `env`. The runner owns probing, temporary directory creation and cleanup, `spawnSync` (or injected `ScannerCommandRunner`), timeouts, signals, exit-code enforcement, and redaction.
-- **Strict boundary and ordering**: Native checks cannot declare `subprocess: true`, external adapters cannot declare `subprocess: false` or enter the native registry, duplicate IDs are rejected within each registry, and `executeChecks` / `executeChecksAsync` reject ID collisions across both registries before loading configuration. Execution order stays deterministic: sync native checks (`rls`, `secrets`), then configured external scanners in their exact `config.scanners` order (unregistered IDs fail closed as `incomplete`), then async native checks (`api-auth`).
+### Implemented state (external scanner registry)
 
-Current limits:
-- Both registries are strictly internal to `@luregate/core`; there is no public `AdapterManifest`, `doctor()` hook, public SDK, or repository-loaded plugin mechanism.
-- External scanner adapters remain synchronous (`spawnSync`) and are verified offline against synthetic fixtures and injected runners only; no live scanner binaries have been verified yet.
-- Adding a new tool to `luregate.config.json` still requires updating the `0.1.0` config reader/schema; `check` execution still runs against `schemaVersion: "0.1.0"`, while progressive `"1.0"` profile execution and the `ScenarioAdapter`, `ReporterAdapter`, and `NotifierAdapter` contracts remain proposed design.
+The [external registry](../packages/core/src/checks/scanners.ts) contains six synchronous adapters for Gitleaks, Betterleaks, Trivy, Opengrep, Semgrep and Nuclei. Each adapter declares a command, timeout, report filename, exit codes and policies for missing or empty reports. It builds arguments and delegates parsing to the [report readers](../packages/core/src/checks/scanner-reports.ts). The runner probes the executable, manages temporary files, enforces timeouts and reports execution errors.
+
+Both registries reject duplicate IDs. The runner also rejects collisions between registries. It preserves the order of `config.scanners`, including repeated entries with different arguments. An unregistered tool produces an incomplete result.
+
+Adapter contexts are frozen. The five workspace adapters receive the target directory. Only the Nuclei preparation step receives an environment snapshot to resolve its target. These restrictions apply to the TypeScript hooks. External processes inherit the host environment and may use the network. All six declare potential network access until offline behavior can be enforced.
+
+Both registries are internal to `@luregate/core`. No project plugins are loaded. Adding a tool to project configuration still requires updating the `0.1.0` reader and schema. The `1.0` execution model, public adapter SDK and reporter, notifier and scenario interfaces remain proposals. See [scanner verification](scanner-reports.md) for the limits of the synthetic tests.
 
 ### Execution and policy
 

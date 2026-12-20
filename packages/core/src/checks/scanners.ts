@@ -85,6 +85,7 @@ export interface ExternalScannerDeps {
 
 export interface ExternalScannerCapabilities {
   readonly filesystem: "none" | "read";
+  /** True when the subprocess may access the network. This is metadata, not a sandbox. */
   readonly network: boolean;
   readonly subprocess: true;
   readonly env: boolean;
@@ -387,7 +388,7 @@ function createSecretScannerAdapter(tool: "gitleaks" | "betterleaks") {
     mode: "sync",
     capabilities: {
       filesystem: "read",
-      network: false,
+      network: true,
       subprocess: true,
       env: false,
     },
@@ -424,7 +425,7 @@ function createSastScannerAdapter(tool: "opengrep" | "semgrep") {
     mode: "sync",
     capabilities: {
       filesystem: "read",
-      network: false,
+      network: true,
       subprocess: true,
       env: false,
     },
@@ -460,7 +461,7 @@ export const trivyScannerAdapter = defineExternalScannerAdapter({
   mode: "sync",
   capabilities: {
     filesystem: "read",
-    network: false,
+    network: true,
     subprocess: true,
     env: false,
   },
@@ -614,13 +615,11 @@ function buildInvalidReportFinding(tool: string, summary: string): Finding {
 }
 
 function formatUnregisteredScannerFinding(rawTool: unknown): Finding {
+  // A redacted credential can also match the slug grammar. Never derive IDs from raw input.
   const safeTool =
-    typeof rawTool === "string" && EXTERNAL_SCANNER_ID_RE.test(rawTool)
+    typeof rawTool === "string" && EXTERNAL_SCANNER_ID_RE.test(rawTool) &&
+    redactSecretText(rawTool) === rawTool
       ? rawTool
-      : "unknown";
-  const displayTool =
-    typeof rawTool === "string" && rawTool.trim().length > 0
-      ? redactSecretText(rawTool.trim())
       : "unknown";
   return {
     ruleId: `EXT-${safeTool.toUpperCase()}-ERR`,
@@ -628,8 +627,8 @@ function formatUnregisteredScannerFinding(rawTool: unknown): Finding {
     status: "incomplete",
     severity: "high",
     sourceTool: safeTool,
-    title: `Scanner "${displayTool}" adapter is not registered`,
-    summary: `No external scanner adapter is registered for "${displayTool}".`,
+    title: `Scanner "${safeTool}" adapter is not registered`,
+    summary: `No external scanner adapter is registered for "${safeTool}".`,
     evidence: "An unregistered scanner never counts as passing or skipped.",
   };
 }
