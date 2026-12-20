@@ -1,0 +1,115 @@
+{{- if gt (int .Values.replicaCount) 1 -}}
+{{- fail "luregate-decoy only supports replicaCount: 1 (single memory-backed replica); shared storage across multiple replicas is not validated yet." -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "luregate-decoy.fullname" . }}
+  labels:
+    {{- include "luregate-decoy.labels" . | nindent 4 }}
+spec:
+  replicas: {{ int .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "luregate-decoy.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "luregate-decoy.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          image: {{ include "luregate-decoy.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 4040
+              protocol: TCP
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: PORT
+              value: "4040"
+            - name: LUREGATE_DECOY_ENABLED
+              value: {{ .Values.config.enabled | quote }}
+            - name: LUREGATE_ENV
+              value: {{ .Values.config.env | quote }}
+            - name: LUREGATE_RELEASE_VERSION
+              value: {{ .Values.config.releaseVersion | quote }}
+            - name: LUREGATE_TOKEN_TTL_SECONDS
+              value: {{ .Values.config.tokenTtlSeconds | quote }}
+            - name: LUREGATE_DEDUP_WINDOW_SECONDS
+              value: {{ .Values.config.dedupWindowSeconds | quote }}
+            - name: LUREGATE_MAX_RPM
+              value: {{ .Values.config.maxRpm | quote }}
+            - name: LUREGATE_LOCAL_INBOX
+              value: {{ .Values.config.localInbox | quote }}
+            - name: LUREGATE_KILL_SWITCH_FILE
+              value: {{ .Values.config.killSwitchFile | quote }}
+            {{- if .Values.existingSecret }}
+            - name: LUREGATE_TEST_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret | quote }}
+                  key: LUREGATE_TEST_SECRET
+                  optional: true
+            - name: LUREGATE_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret | quote }}
+                  key: LUREGATE_WEBHOOK_URL
+                  optional: true
+            - name: LUREGATE_TEST_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret | quote }}
+                  key: LUREGATE_TEST_WEBHOOK_URL
+                  optional: true
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: killswitch
+              mountPath: /run/luregate
+      volumes:
+        - name: killswitch
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

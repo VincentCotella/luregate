@@ -1,0 +1,72 @@
+# Mount Luregate Decoy behind an existing Caddy v2 (2.7+) reverse proxy.
+# Import this snippet inside your staging site block, e.g.:
+#   staging.example.invalid {
+#       import /etc/caddy/Caddyfile.decoy
+#   }
+#
+# Confidentiality & isolation guarantees (aligned with nginx-decoy.conf and traefik-decoy.yml):
+# - Private control routes (/decoy/self-test, /decoy/exercise) are denied on public ingress;
+#   /health and /inbox are never routed to Decoy from this public snippet.
+# - Sensitive request headers (cookies, credentials, API/CSRF tokens, Decoy test secret)
+#   are stripped before forwarding to Decoy.
+# - Responses enforce Cache-Control: no-store and strip Set-Cookie.
+# - Upstream transport enforces 5s dial, read, write, and response-header timeouts.
+# - Access logging is skipped on decoy routes via `log_skip` (Caddy 2.7+) so raw IPs,
+#   query strings, cookies, referers, and authorization headers are never persisted.
+#
+# Optional redacted access log format (if you enable a site `log` block instead of `log_skip`,
+# delete sensitive fields in a filter block so only timestamp, method, status, and duration remain):
+#   log {
+#       output file /var/log/caddy/luregate-decoy.log
+#       format filter {
+#           wrap json
+#           fields {
+#               request>remote_ip delete
+#               request>remote_port delete
+#               request>client_ip delete
+#               request>uri delete
+#               request>headers delete
+#               request>tls delete
+#               resp_headers delete
+#               user_id delete
+#           }
+#       }
+#   }
+
+(luregate_decoy) {
+	# Block private Decoy control routes on public ingress (exact, trailing slash, subpaths, case variants).
+	@luregate_private_control path_regexp (?i)^/decoy/(self-test|exercise)(/|$)
+	handle @luregate_private_control {
+		log_skip
+		respond "Forbidden" 403
+	}
+
+	# Forward public decoy routes only, stripping sensitive headers and bounding upstream timeouts.
+	@luregate_public_decoy {
+		path /decoy/*
+		not path_regexp (?i)^/decoy/(self-test|exercise)(/|$)
+	}
+	handle @luregate_public_decoy {
+		log_skip
+		reverse_proxy 127.0.0.1:4040 {
+			header_up X-Luregate-Public-Proxy "1"
+			header_up -Cookie
+			header_up -Authorization
+			header_up -Proxy-Authorization
+			header_up -X-Luregate-Test-Secret
+			header_up -X-Api-Key
+			header_up -X-Auth-Token
+			header_up -X-CSRF-Token
+			header_up -X-XSRF-Token
+			header_down -Set-Cookie
+			header_down Cache-Control "no-store"
+			transport http {
+				dial_timeout 5s
+				read_timeout 5s
+				write_timeout 5s
+				response_header_timeout 5s
+				keepalive_idle_timeout 30s
+			}
+		}
+	}
+}

@@ -1,0 +1,68 @@
+{{- if .Values.ingress.enabled -}}
+# WARNING: Default annotations target ingress-nginx and require allow-snippet-annotations.
+# If you use another ingress controller (Traefik, Cilium, Envoy Gateway), translate all rules
+# before exposing /decoy/ publicly.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "luregate-decoy.fullname" . }}
+  labels:
+    {{- include "luregate-decoy.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: {{ .Values.timeouts.connectSeconds | quote }}
+    nginx.ingress.kubernetes.io/proxy-send-timeout: {{ .Values.timeouts.sendSeconds | quote }}
+    nginx.ingress.kubernetes.io/proxy-read-timeout: {{ .Values.timeouts.readSeconds | quote }}
+    nginx.ingress.kubernetes.io/server-snippet: |
+      location ~* ^/decoy/(self-test|exercise)(/|$) {
+          access_log off;
+          return 403;
+      }
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      access_log off;
+      proxy_cache off;
+      proxy_set_header X-Luregate-Public-Proxy "1";
+      proxy_set_header Cookie "";
+      proxy_set_header Authorization "";
+      proxy_set_header Proxy-Authorization "";
+      proxy_set_header X-Luregate-Test-Secret "";
+      proxy_set_header X-Api-Key "";
+      proxy_set_header X-Auth-Token "";
+      proxy_set_header X-CSRF-Token "";
+      proxy_set_header X-XSRF-Token "";
+      proxy_hide_header Set-Cookie;
+      add_header Cache-Control "no-store" always;
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if .Values.ingress.tls }}
+  tls:
+    {{- range .Values.ingress.tls }}
+    - hosts:
+        {{- range .hosts }}
+        - {{ . | quote }}
+        {{- end }}
+      secretName: {{ .secretName }}
+    {{- end }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                name: {{ include "luregate-decoy.fullname" $ }}
+                port:
+                  number: {{ $.Values.service.port }}
+          {{- end }}
+    {{- end }}
+{{- end }}
