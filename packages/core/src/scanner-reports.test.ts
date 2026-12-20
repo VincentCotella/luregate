@@ -16,6 +16,7 @@ import {
   meetsSeverityThreshold,
   normalizeScannerSeverity,
   parseBetterleaksJson,
+  parseBetterleaksV2Json,
   parseGitleaksJson,
   parseNucleiJsonl,
   parseOpengrepJson,
@@ -758,4 +759,181 @@ test("trivy Results[].Secrets never masks unsupported entries, preserves other f
     assert.equal(safe.finding.status, "incomplete");
     assert.equal(`${safe.error.message} ${JSON.stringify(safe.finding)}`.includes(synthToken), false);
   }
+});
+
+test("betterleaks schema_version 1 envelope validates strictly, marks non-complete scans incomplete, and omits raw secrets", () => {
+  const synthToken = ["sk-proj-", "SENTINEL_BLV2_RAW_1234567890abcdef"].join("");
+  const synthShort11 = "AB12CD34EF5";
+  const synthUrl = "postgres://svc:SENTINEL_BLV2_PASS@db.example.invalid:5432/app";
+  const synthFingerprint = "f".repeat(64);
+  const synthRuleHash = "a".repeat(64);
+  const synthConfigHash = "c".repeat(64);
+
+  const validV2Findings = JSON.stringify({
+    schema_version: "1",
+    findings: [
+      {
+        rule_id: "custom-secret",
+        rule_hash: synthRuleHash,
+        description: `Credential found for ${synthToken} at ${synthUrl}`,
+        confidence: "high",
+        match: {
+          full: `TOKEN=${synthToken} ${synthUrl}`,
+          value: synthShort11,
+          entropy: 4.5,
+          fingerprint: synthFingerprint,
+        },
+        location: {
+          path: `config/${synthUrl}`,
+          start_line: 9,
+        },
+      },
+      {
+        rule_id: synthToken,
+        description: "",
+        location: {
+          path: "src/app.ts",
+          start_line: 0,
+        },
+      },
+    ],
+    scan: {
+      state: "complete",
+      betterleaks_version: "2.0.3",
+      config_hash: synthConfigHash,
+      num_findings: 2,
+    },
+  });
+
+  const parsed = parseBetterleaksV2Json(validV2Findings);
+  assert.deepEqual(parseBetterleaksJson(validV2Findings), parsed);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0]?.ruleId, "EXT-BETTERLEAKS-custom-secret");
+  assert.equal(parsed[0]?.severity, "critical");
+  assert.equal(parsed[0]?.status, "fail");
+  assert.equal(parsed[0]?.line, 9);
+  assert.match(parsed[0]?.evidence ?? "", /-> redacted \*\*\*$/);
+  assert.equal(parsed[1]?.line, undefined);
+  assert.equal(parsed[1]?.evidence, "src/app.ts:1 -> redacted ***");
+
+  const serialized = JSON.stringify(parsed);
+  for (const leaked of [
+    synthToken,
+    synthShort11,
+    "AB12CD34",
+    "EF5",
+    "SENTINEL_BLV2_PASS",
+    synthFingerprint,
+    synthRuleHash,
+    synthConfigHash,
+    "4.5",
+  ]) {
+    assert.equal(serialized.includes(leaked), false, `Betterleaks v2 output leaked "${leaked}"`);
+  }
+
+  // parseBetterleaksV2Json strictly rejects legacy array payloads and empty strings.
+  for (const legacyOrEmpty of ["[]", "null", "", "   \n"]) {
+    assert.throws(
+      () => parseBetterleaksV2Json(legacyOrEmpty),
+      (err: unknown) => {
+        assert.ok(err instanceof ScannerInvalidReportError);
+        assert.equal(err.tool, "betterleaks");
+        return true;
+      },
+    );
+  }
+
+  // Gitleaks JSON array parser strictly rejects Betterleaks v2 envelopes.
+  for (const toolName of ["gitleaks", "betterleaks"] as const) {
+    assert.throws(() => parseGitleaksJson(validV2Findings, toolName), ScannerInvalidReportError);
+  }
+
+  // Unknown schema versions, missing/invalid fields, and inconsistent counts fail closed without echoing raw values.
+  const invalidPayloads: string[] = [
+    JSON.stringify({ schema_version: "2", findings: [], scan: { state: "complete", num_findings: 0 } }),
+    JSON.stringify({ schema_version: 1, findings: [], scan: { state: "complete", num_findings: 0 } }),
+    JSON.stringify({ schema_version: synthToken, findings: [], scan: { state: "complete", num_findings: 0 } }),
+    JSON.stringify({ schema_version: "1", findings: null, scan: { state: "complete", num_findings: 0 } }),
+    JSON.stringify({ schema_version: "1", findings: [] }),
+    JSON.stringify({ schema_version: "1", findings: [], scan: { state: "", num_findings: 0 } }),
+    JSON.stringify({ schema_version: "1", findings: [], scan: { state: "complete", betterleaks_version: 203, num_findings: 0 } }),
+    JSON.stringify({ schema_version: "1", findings: [], scan: { state: "complete" } }),
+    JSON.stringify({ schema_version: "1", findings: [], scan: { state: "complete", num_findings: -1 } }),
+    JSON.stringify({ schema_version: "1", findings: [], scan: { state: "complete", num_findings: 1.5 } }),
+    JSON.stringify({ schema_version: "1", findings: [], scan: { state: "complete", num_findings: 1 } }),
+    JSON.stringify({ schema_version: "1", findings: [{ rule_id: "r1" }], scan: { state: "complete", num_findings: 0 } }),
+    JSON.stringify({ schema_version: "1", findings: [synthToken], scan: { state: "complete", num_findings: 1 } }),
+    JSON.stringify({ schema_version: "1", findings: [{ rule_id: 42 }], scan: { state: "complete", num_findings: 1 } }),
+    JSON.stringify({ schema_version: "1", findings: [{ description: 42 }], scan: { state: "complete", num_findings: 1 } }),
+    JSON.stringify({ schema_version: "1", findings: [{ match: synthToken }], scan: { state: "complete", num_findings: 1 } }),
+    JSON.stringify({ schema_version: "1", findings: [{ location: synthToken }], scan: { state: "complete", num_findings: 1 } }),
+    JSON.stringify({ schema_version: "1", findings: [{ location: { path: 123 } }], scan: { state: "complete", num_findings: 1 } }),
+    JSON.stringify({ schema_version: "1", findings: [{ location: { path: "a.ts", start_line: -2 } }], scan: { state: "complete", num_findings: 1 } }),
+    JSON.stringify({ schema_version: "1", findings: [{ location: { path: "a.ts", start_line: 1.5 } }], scan: { state: "complete", num_findings: 1 } }),
+  ];
+
+  for (const payload of invalidPayloads) {
+    for (const fn of [parseBetterleaksJson, parseBetterleaksV2Json]) {
+      assert.throws(
+        () => fn(payload),
+        (err: unknown) => {
+          assert.ok(err instanceof ScannerInvalidReportError);
+          assert.equal(err.tool, "betterleaks");
+          assert.equal(err.message.includes(synthToken), false);
+          return true;
+        },
+        `Expected rejection for payload: ${payload}`,
+      );
+    }
+    const safe = parseScannerReportSafe("betterleaks", payload);
+    assert.equal(safe.ok, false);
+    assert.equal(safe.finding.ruleId, "EXT-BETTERLEAKS-INVALID-REPORT");
+    assert.equal(safe.finding.status, "incomplete");
+    assert.equal(JSON.stringify(safe.finding).includes(synthToken), false);
+  }
+
+  // Non-complete scan.state yields EXT-BETTERLEAKS-PARTIAL-REPORT without echoing raw state.
+  const partialEmpty = parseBetterleaksV2Json(
+    JSON.stringify({
+      schema_version: "1",
+      findings: [],
+      scan: { state: `${synthToken} ${synthUrl}`, num_findings: 0 },
+    }),
+  );
+  assert.deepEqual(
+    partialEmpty.map((f) => [f.ruleId, f.status, f.severity, f.sourceTool]),
+    [["EXT-BETTERLEAKS-PARTIAL-REPORT", "incomplete", "high", "betterleaks"]],
+  );
+  assert.equal(JSON.stringify(partialEmpty).includes(synthToken), false);
+  assert.equal(JSON.stringify(partialEmpty).includes("SENTINEL_BLV2_PASS"), false);
+
+  const partialWithFinding = parseBetterleaksJson(
+    JSON.stringify({
+      schema_version: "1",
+      findings: [
+        {
+          rule_id: "partial-marker",
+          description: "Synthetic partial marker",
+          location: { path: "src/secret.ts", start_line: 4 },
+          match: { full: synthToken, value: synthToken, fingerprint: synthFingerprint },
+        },
+      ],
+      scan: { state: "partial", num_findings: 1 },
+    }),
+  );
+  assert.deepEqual(
+    partialWithFinding.map((f) => [f.ruleId, f.status, f.severity]),
+    [
+      ["EXT-BETTERLEAKS-partial-marker", "fail", "critical"],
+      ["EXT-BETTERLEAKS-PARTIAL-REPORT", "incomplete", "high"],
+    ],
+  );
+  assert.equal(JSON.stringify(partialWithFinding).includes(synthToken), false);
+  assert.equal(JSON.stringify(partialWithFinding).includes(synthFingerprint), false);
+
+  // Spec metadata preserves format and includes v2 empty envelope.
+  assert.equal(SCANNER_REPORT_SPECS.betterleaks.format, "gitleaks-json");
+  assert.equal(SCANNER_REPORT_SPECS.betterleaks.usesMinSeverity, false);
+  assert.equal(SCANNER_REPORT_SPECS.betterleaks.emptyReportBehaviors.includes("[]"), true);
+  assert.equal(SCANNER_REPORT_SPECS.betterleaks.emptyReportBehaviors.includes("null"), true);
 });

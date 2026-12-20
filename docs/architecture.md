@@ -104,7 +104,7 @@ Both registries reject duplicate IDs. The runner also rejects collisions between
 
 Adapter contexts are frozen. The five workspace adapters receive the target directory. Only the Nuclei preparation step receives an environment snapshot to resolve its target. These restrictions apply to the TypeScript hooks. External processes inherit the host environment and may use the network. All six declare potential network access until offline behavior can be enforced.
 
-Both registries are internal to `@luregate/core`. No project plugins are loaded. Adding a tool to project configuration still requires updating the `0.1.0` reader and schema. The `1.0` execution model, public adapter SDK and reporter, notifier and scenario interfaces remain proposals. See [scanner verification](scanner-reports.md) for captured binary compatibility evidence (including the Betterleaks `v2.0.3` CLI/schema mismatch) and remaining limits.
+Both registries are internal to `@luregate/core`. No project plugins are loaded. Adding a tool to project configuration still requires updating the `0.1.0` reader and schema. The `1.0` execution model, public adapter SDK and reporter, notifier and scenario interfaces remain proposals. See [scanner verification](scanner-reports.md) for the tested versions and remaining limits. Betterleaks selects its arguments and report reader during adapter preparation using the existing version probe.
 
 ### Execution and policy
 

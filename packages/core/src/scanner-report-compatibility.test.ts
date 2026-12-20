@@ -128,18 +128,26 @@ test("captured gitleaks v8.30.1 reports parse cleanly and redact markers", () =>
   assert.equal(serialized.includes("MARKER_SHORT="), false);
 });
 
-test("captured betterleaks v2.0.3 reports document breaking schema v1 envelope and fail closed", () => {
+test("captured betterleaks v2.0.3 reports parse cleanly and omit raw match, value, fingerprint, and hashes", () => {
   const emptyRaw = readCaptured("betterleaks/empty.json");
   const findingsRaw = readCaptured("betterleaks/findings.json");
 
   const emptyParsed = JSON.parse(emptyRaw) as {
     schema_version?: string;
     findings?: unknown[];
-    scan?: { betterleaks_version?: string };
+    scan?: { betterleaks_version?: string; state?: string; num_findings?: number };
   };
   assert.equal(emptyParsed.schema_version, "1");
   assert.equal(emptyParsed.scan?.betterleaks_version, "2.0.3");
+  assert.equal(emptyParsed.scan?.state, "complete");
+  assert.equal(emptyParsed.scan?.num_findings, 0);
   assert.deepEqual(emptyParsed.findings, []);
+  assert.deepEqual(parseBetterleaksJson(emptyRaw), []);
+  assert.deepEqual(parseScannerReport("betterleaks", emptyRaw), []);
+
+  const emptySafe = parseScannerReportSafe("betterleaks", emptyRaw);
+  assert.equal(emptySafe.ok, true);
+  assert.deepEqual(emptySafe.findings, []);
 
   const findingsParsed = JSON.parse(findingsRaw) as {
     schema_version?: string;
@@ -151,27 +159,65 @@ test("captured betterleaks v2.0.3 reports document breaking schema v1 envelope a
   assert.equal(findingsParsed.scan?.num_findings, 2);
   assert.equal(findingsParsed.findings?.length, 2);
 
-  // Current adapter/parser expects a Gitleaks-compatible JSON array and must fail closed on v2.0.3.
+  const findings = parseBetterleaksJson(findingsRaw);
+  assert.deepEqual(parseScannerReport("betterleaks", findingsRaw), findings);
+  assert.deepEqual(
+    findings.map((f) => [f.ruleId, f.status, f.severity, f.sourceTool, f.file, f.line, f.evidence]),
+    [
+      [
+        "EXT-BETTERLEAKS-lgt-compat-marker",
+        "fail",
+        "critical",
+        "betterleaks",
+        "compat-sample/gitleaks_dir/sample.txt",
+        1,
+        "compat-sample/gitleaks_dir/sample.txt:1 -> redacted ***",
+      ],
+      [
+        "EXT-BETTERLEAKS-lgt-compat-short",
+        "fail",
+        "critical",
+        "betterleaks",
+        "compat-sample/gitleaks_dir/sample.txt",
+        2,
+        "compat-sample/gitleaks_dir/sample.txt:2 -> redacted ***",
+      ],
+    ],
+  );
+
+  const serialized = JSON.stringify(findings);
+  for (const sensitive of [
+    "lgt-compat-marker-0123456789",
+    "MARKER_LONG=",
+    "MARKER_L",
+    "789",
+    "lgtshort",
+    "MARKER_SHORT=",
+    "MARKER_S",
+    "6ccf39e58962633156f9c8874085da4a467012f733a0df9516455194b6b8c739",
+    "04a8096b2ffa7aa2ab126b79b0fe5c24b9bcdd414fa58c7802e2e4903479c424",
+    "a97fd2c9110fb21e2d12a80ea7fb3b3941b123c3253f470559ae2dbb934a1ecd",
+    "f96f06733f4c5ba44bf013111e0f1a567bb3cd571b60749dbcc5acf8f5eed84c",
+    "9fb7fa6d5632b20ff40e633b45401c37a578c30c739e409d25fa3d762a2cdca4",
+    "4.95",
+    "4.07",
+  ]) {
+    assert.equal(serialized.includes(sensitive), false, `Betterleaks output leaked "${sensitive}"`);
+  }
+
+  // Gitleaks JSON array parser keeps rejecting the Betterleaks v2 envelope strictly.
   for (const raw of [emptyRaw, findingsRaw]) {
-    assert.throws(
-      () => parseBetterleaksJson(raw),
-      (err: unknown) => {
-        assert.ok(err instanceof ScannerInvalidReportError);
-        assert.equal(err.tool, "betterleaks");
-        assert.match(err.message, /betterleaks report must be a JSON array/);
-        return true;
-      },
-    );
-
-    const safe = parseScannerReportSafe("betterleaks", raw);
-    assert.equal(safe.ok, false);
-    assert.equal(safe.finding.ruleId, "EXT-BETTERLEAKS-INVALID-REPORT");
-    assert.equal(safe.finding.status, "incomplete");
-    assert.equal(safe.finding.sourceTool, "betterleaks");
-
-    const serialized = `${safe.error.message} ${JSON.stringify(safe.finding)}`;
-    assert.equal(serialized.includes("lgt-compat-marker-0123456789"), false);
-    assert.equal(serialized.includes("lgtshort"), false);
+    for (const toolName of ["gitleaks", "betterleaks"] as const) {
+      assert.throws(
+        () => parseGitleaksJson(raw, toolName),
+        (err: unknown) => {
+          assert.ok(err instanceof ScannerInvalidReportError);
+          assert.equal(err.tool, toolName);
+          assert.match(err.message, new RegExp(`${toolName} report must be a JSON array`));
+          return true;
+        },
+      );
+    }
   }
 });
 
@@ -377,8 +423,9 @@ test("captured nuclei v3.11.1 local file-matcher JSONL reports parse cleanly wit
 
 test("runExternalScanners replays captured outputs with observed exit codes offline", () => {
   withTempDir("luregate-captured-replay-", (dir) => {
-    const emptyMap: Partial<Record<ExternalScannerTool, string>> = {
+    const emptyMap: Record<ExternalScannerTool, string> = {
       gitleaks: readCaptured("gitleaks/empty.json"),
+      betterleaks: readCaptured("betterleaks/empty.json"),
       trivy: readCaptured("trivy/empty.json"),
       opengrep: readCaptured("opengrep/empty.json"),
       semgrep: readCaptured("semgrep/empty.json"),
@@ -395,20 +442,25 @@ test("runExternalScanners replays captured outputs with observed exit codes offl
 
     const compatibleConfigs: ExternalScannerConfig[] = [
       { tool: "gitleaks", required: true },
+      { tool: "betterleaks", required: true },
       { tool: "trivy", required: true },
       { tool: "opengrep", required: true },
       { tool: "semgrep", required: true },
       { tool: "nuclei", required: true, targetUrlEnv: "STAGING_TARGET" },
     ];
 
+    const betterleaksEmptyCalls: string[][] = [];
     const emptyRunner: ScannerCommandRunner = (command, args) => {
       const tool = command as ExternalScannerTool;
+      if (tool === "betterleaks") {
+        betterleaksEmptyCalls.push(args);
+      }
       if (args[0] === "--version") {
         return { status: 0, ...versionOutputs[tool] };
       }
       const outPath = findOutputPath(args);
       assert.ok(outPath, `Expected output path for ${command}`);
-      writeFileSync(outPath, emptyMap[tool] ?? "", "utf8");
+      writeFileSync(outPath, emptyMap[tool], "utf8");
       return { status: 0 };
     };
 
@@ -420,12 +472,18 @@ test("runExternalScanners replays captured outputs with observed exit codes offl
       emptyResults.map((f) => [f.ruleId, f.status, f.sourceTool]),
       [
         ["EXT-GITLEAKS-OK", "pass", "gitleaks"],
+        ["EXT-BETTERLEAKS-OK", "pass", "betterleaks"],
         ["EXT-TRIVY-OK", "pass", "trivy"],
         ["EXT-OPENGREP-OK", "pass", "opengrep"],
         ["EXT-SEMGREP-OK", "pass", "semgrep"],
         ["EXT-NUCLEI-OK", "pass", "nuclei"],
       ],
     );
+    assert.equal(betterleaksEmptyCalls.length, 2);
+    assert.deepEqual(betterleaksEmptyCalls[0], ["--version"]);
+    assert.equal(betterleaksEmptyCalls[1]?.[0], "--output");
+    assert.equal(betterleaksEmptyCalls[1]?.[2], dir);
+    assert.equal(betterleaksEmptyCalls[1]?.length, 3);
 
     const findingPayloads: Record<ExternalScannerTool, { status: number; body: string }> = {
       gitleaks: { status: 1, body: readCaptured("gitleaks/findings.json") },
@@ -466,7 +524,8 @@ test("runExternalScanners replays captured outputs with observed exit codes offl
       [
         ["EXT-GITLEAKS-lgt-compat-marker", "fail", "gitleaks"],
         ["EXT-GITLEAKS-lgt-compat-short", "fail", "gitleaks"],
-        ["EXT-BETTERLEAKS-INVALID-REPORT", "incomplete", "betterleaks"],
+        ["EXT-BETTERLEAKS-lgt-compat-marker", "fail", "betterleaks"],
+        ["EXT-BETTERLEAKS-lgt-compat-short", "fail", "betterleaks"],
         ["EXT-TRIVY-LGT-COMPAT-HIGH", "fail", "trivy"],
         ["EXT-OPENGREP-lgt-compat-marker-error", "fail", "opengrep"],
         ["EXT-OPENGREP-PARTIAL-REPORT", "incomplete", "opengrep"],
@@ -475,9 +534,22 @@ test("runExternalScanners replays captured outputs with observed exit codes offl
         ["EXT-NUCLEI-lgt-compat-inert-high", "fail", "nuclei"],
       ],
     );
+    const betterleaksFindingsSerialized = JSON.stringify(
+      findingResults.filter((f) => f.sourceTool === "betterleaks"),
+    );
+    assert.equal(betterleaksFindingsSerialized.includes("lgt-compat-marker-0123456789"), false);
+    assert.equal(betterleaksFindingsSerialized.includes("lgtshort"), false);
+    assert.equal(
+      betterleaksFindingsSerialized.includes(
+        "6ccf39e58962633156f9c8874085da4a467012f733a0df9516455194b6b8c739",
+      ),
+      false,
+    );
 
-    // Replay real Betterleaks v2.0.3 CLI rejection on default adapter arguments (exit 126).
+    // Exit 126 under Betterleaks v2.0.3 fails closed once with no retry or legacy fallback.
+    const mismatchCalls: string[][] = [];
     const betterleaksCliMismatchRunner: ScannerCommandRunner = (_command, args) => {
+      mismatchCalls.push(args);
       if (args[0] === "--version") {
         return { status: 0, stdout: "2.0.3\n" };
       }
@@ -497,5 +569,28 @@ test("runExternalScanners replays captured outputs with observed exit codes offl
       [["EXT-BETTERLEAKS-ERR", "incomplete", "betterleaks"]],
     );
     assert.match(mismatchResults[0]?.summary ?? "", /unknown flag --source/);
+    assert.equal(mismatchCalls.length, 2);
+    assert.equal(mismatchCalls[1]?.[0], "--output");
+    assert.equal(mismatchCalls[1]?.includes("--source"), false);
+
+    // Contradictory exit 1 with captured empty v2 report must fail closed as INVALID-REPORT.
+    const contradictoryExitRunner: ScannerCommandRunner = (_command, args) => {
+      if (args[0] === "--version") {
+        return { status: 0, stdout: "2.0.3\n" };
+      }
+      const outPath = findOutputPath(args);
+      assert.ok(outPath);
+      writeFileSync(outPath, readCaptured("betterleaks/empty.json"), "utf8");
+      return { status: 1 };
+    };
+    const contradictoryResults = runExternalScanners(
+      dir,
+      [{ tool: "betterleaks", required: true }],
+      { runCommand: contradictoryExitRunner },
+    );
+    assert.deepEqual(
+      contradictoryResults.map((f) => [f.ruleId, f.status, f.sourceTool]),
+      [["EXT-BETTERLEAKS-INVALID-REPORT", "incomplete", "betterleaks"]],
+    );
   });
 });

@@ -15,6 +15,7 @@ import {
   meetsSeverityThreshold,
   normalizeScannerSeverity,
   parseBetterleaksJson,
+  parseBetterleaksV2Json,
   parseGitleaksJson,
   parseNucleiJsonl,
   parseOpengrepJson,
@@ -144,6 +145,7 @@ export interface ExternalScannerAdapterDefinition<
   prepare?(
     config: Readonly<ExternalScannerConfig>,
     context: ExternalScannerPrepareContext<TCaps>,
+    versionOutput: string,
   ): ExternalScannerPrepareResult<TPrepared>;
   buildArgs(
     context: ExternalScannerBuildArgsContext<TPrepared, TCaps>,
@@ -381,6 +383,20 @@ export function createExternalScannerRegistry(
   });
 }
 
+// Betterleaks changed both its arguments and its report format in v2.
+// Select the pair from the existing probe and never retry with a different CLI.
+function prepareBetterleaks(
+  _config: Readonly<ExternalScannerConfig>,
+  _context: unknown,
+  versionOutput: string,
+): ExternalScannerPrepareResult<string> {
+  const match = /^(?:betterleaks(?:[ \t]+version)?[ \t]+)?v?([012]\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)$/i.exec(versionOutput);
+  if (!match?.[1]) {
+    throw new Error("Unrecognized or unsupported Betterleaks version. Expected major version 0, 1 or 2.");
+  }
+  return { ok: true, value: match[1] };
+}
+
 function createSecretScannerAdapter(tool: "gitleaks" | "betterleaks") {
   return defineExternalScannerAdapter({
     id: tool,
@@ -399,7 +415,11 @@ function createSecretScannerAdapter(tool: "gitleaks" | "betterleaks") {
     missingReportPolicy: "invalid-report",
     emptyExitOnePolicy: "invalid-report",
     emptyExitOneMessage: `${tool} exited with code 1 (leaks detected) but the report contained 0 findings.`,
-    buildArgs({ config, outPath, targetDir }) {
+    prepare: tool === "betterleaks" ? prepareBetterleaks : undefined,
+    buildArgs({ config, outPath, targetDir, prepared }) {
+      if (prepared?.startsWith("2.")) {
+        return ["--output", outPath, ...(config.extraArgs ?? []), targetDir];
+      }
       return [
         "detect",
         "--source",
@@ -412,8 +432,10 @@ function createSecretScannerAdapter(tool: "gitleaks" | "betterleaks") {
         ...(config.extraArgs ?? []),
       ];
     },
-    parseReport(rawReport) {
-      return parseScannerReport(tool, rawReport);
+    parseReport(rawReport, { prepared }) {
+      return prepared?.startsWith("2.")
+        ? parseBetterleaksV2Json(rawReport, prepared)
+        : parseGitleaksJson(rawReport, tool);
     },
   });
 }
@@ -665,13 +687,17 @@ function formatScannerErrorFinding(toolId: string, err: unknown): Finding {
 function probeScannerBinary(
   command: string,
   runCommand: ScannerCommandRunner,
-): { available: true } | { available: false; timedOut: boolean; detail: string } {
+):
+  | { available: true; versionOutput: string }
+  | { available: false; timedOut: boolean; detail: string } {
   const probe = runCommand(command, ["--version"], {
     encoding: "utf8",
     timeout: PROBE_TIMEOUT_MS,
   });
   if (!probe.error && !probe.signal && probe.status === 0) {
-    return { available: true };
+    const stdoutText = (probe.stdout ?? "").trim();
+    const stderrText = (probe.stderr ?? "").trim();
+    return { available: true, versionOutput: stdoutText || stderrText };
   }
   if (isTimeoutResult(probe)) {
     return {
@@ -872,7 +898,7 @@ export function executeExternalScanners(
       const prepareContext = buildPrepareContext(adapter.capabilities, targetDir, deps?.env);
       let prepareResult: ExternalScannerPrepareResult<unknown>;
       try {
-        prepareResult = adapter.prepare(frozenConfig, prepareContext);
+        prepareResult = adapter.prepare(frozenConfig, prepareContext, probe.versionOutput);
       } catch (err) {
         findings.push(formatScannerErrorFinding(toolId, err));
         continue;

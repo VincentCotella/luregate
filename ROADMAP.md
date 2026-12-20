@@ -78,7 +78,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 - [x] Introduce the [internal registry](docs/architecture.md#implemented-state-native-check-registry) and migrate the three native checks.
 - [x] Migrate the six existing integrations into the [external scanner registry](docs/architecture.md#implemented-state-external-scanner-registry). Verify configured order and failure handling with synthetic reports and injected runners.
 - [x] Separate subprocess execution from [report parsing](docs/scanner-reports.md) and test all six tools with synthetic fixtures.
-- [x] Test specific scanner versions against [14 sanitized captures from six pinned releases](docs/scanner-reports.md#provenance-and-verified-scanner-versions). Betterleaks 2.0.3 is incompatible with the current command and parser. Regression tests confirm an incomplete verdict.
+- [x] Test specific scanner versions against [14 sanitized captures from six pinned releases](docs/scanner-reports.md#provenance-and-verified-scanner-versions). The Betterleaks adapter selects CLI arguments and report format by probed version; `v2.0.3` is verified on isolated local files while git history, built-in rule detections and real partial scans remain unverified.
 - [ ] Split reporting from notification delivery. Support importing external reports.
 - [x] Publish [versioned configuration, report and event schemas](docs/json-schemas.md) with compatibility tests for 0.1.0.
 - [x] Run offline tests with outbound traffic denied. Verify that project settings cannot enable protected checks when the caller enforces `luregate check --offline` or Core `offline: true`.

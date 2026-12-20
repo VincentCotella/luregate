@@ -98,7 +98,7 @@ Only modules and options implemented in Luregate are accepted by the schema and 
 | `decoy` | `runtime-decoy` | `fs:read` | `enabled`, `environment`, `killSwitchFile`, `packs`, `stacks`, `scenarios`, `disabledScenarios`, `maxActiveScenarios`, `customScenariosDir` |
 | `decoy-self-test` | `cli-self-test` | `network` | `enabled`, `urlEnv`, `secretEnv`, `expectVersion` |
 
-The table describes configuration settings. External tools can still access the network. Check the [tested scanner versions](scanner-reports.md#provenance-and-verified-scanner-versions) before enabling a tool. **Betterleaks 2.0.3 is incompatible** with the current command arguments and report parser. Gate marks the check as incomplete.
+The table describes configuration settings. External tools can still access the network. Check the [tested scanner versions](scanner-reports.md#provenance-and-verified-scanner-versions) before enabling a tool. The Betterleaks adapter uses the installed version to select the command and report format. Version 2.0.3 was verified on isolated local files. Unsupported versions and incomplete reports cannot produce a clean pass.
 
 ## Resolution Order and Trust Boundary
 

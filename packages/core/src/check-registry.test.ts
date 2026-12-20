@@ -1632,6 +1632,7 @@ test("adding a fake external scanner adapter requires zero orchestrator changes,
     const nucleiPrep = nucleiScannerAdapter.prepare?.(
       { tool: "nuclei", targetUrlEnv: "U" },
       { env: Object.freeze({ U: "https://staging.example.invalid" }) },
+      "3.11.1",
     );
     assert.deepEqual(nucleiPrep, { ok: true, value: { targetUrl: "https://staging.example.invalid" } });
     for (const adapter of [
@@ -1644,7 +1645,7 @@ test("adding a fake external scanner adapter requires zero orchestrator changes,
       assert.equal(adapter.capabilities.env, false);
       assert.equal(adapter.capabilities.network, true);
       assert.equal(adapter.capabilities.filesystem, "read");
-      assert.equal(adapter.prepare, undefined);
+      assert.equal(typeof adapter.prepare, adapter.id === "betterleaks" ? "function" : "undefined");
     }
     assert.equal(nucleiScannerAdapter.capabilities.env, true);
     assert.equal(nucleiScannerAdapter.capabilities.network, true);
