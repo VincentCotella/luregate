@@ -22,6 +22,12 @@ import {
 import type { DecoyAlertPayload, DeliveryFailureEvent } from "./types.js";
 
 export interface DecoyServerOptions {
+  /**
+   * Optional replica count to validate against the engine's state store before
+   * mounting scenarios or creating the HTTP server. Defaults to the engine's
+   * configured `replicas` value (which defaults to `1`).
+   */
+  replicas?: number;
   onLog?: (entry: RedactedRequestLogEntry) => void;
 }
 
@@ -234,6 +240,11 @@ export function mountConfiguredScenarios(
 }
 
 export function createDecoyServer(engine: DecoyEngine, options: DecoyServerOptions = {}): Server {
+  engine.validateScaleConfig();
+  if (options.replicas !== undefined) {
+    engine.validateScaleConfig(options.replicas);
+  }
+
   if (engine.getActiveScenarios().length === 0) {
     mountConfiguredScenarios(engine);
   }

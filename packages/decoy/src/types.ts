@@ -145,6 +145,7 @@ export interface DecoyConfig {
   enabled: boolean;
   environment: string;
   releaseVersion: string;
+  replicas: number;
   tokenTtlSeconds: number;
   dedupWindowSeconds: number;
   maxRequestsPerMinute: number;

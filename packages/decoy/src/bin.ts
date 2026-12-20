@@ -6,6 +6,11 @@ import {
   parseObservabilityConfigFromEnv,
 } from "./observability/config.js";
 import { createDecoyServer, mountConfiguredScenarios } from "./server.js";
+import {
+  DecoyScaleConfigError,
+  parseDecoyReplicasFromEnv,
+  validateDecoyScaleConfig,
+} from "./store.js";
 import type { ScenarioPackId } from "./types.js";
 
 function parseCsv(val?: string): string[] | undefined {
@@ -14,6 +19,18 @@ function parseCsv(val?: string): string[] | undefined {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+let replicas: number;
+try {
+  replicas = parseDecoyReplicasFromEnv(process.env.LUREGATE_DECOY_REPLICAS);
+  validateDecoyScaleConfig({ replicas });
+} catch (err) {
+  if (err instanceof DecoyScaleConfigError) {
+    console.error(`luregate-decoy: ${err.message}`);
+    process.exit(1);
+  }
+  throw err;
 }
 
 const port = Number(process.env.PORT ?? "4040");
@@ -27,6 +44,7 @@ const engine = new DecoyEngine({
   enabled: process.env.LUREGATE_DECOY_ENABLED !== "false",
   environment: process.env.LUREGATE_ENV ?? "staging",
   releaseVersion: process.env.LUREGATE_RELEASE_VERSION ?? "0.1.0",
+  replicas,
   tokenTtlSeconds: Number(process.env.LUREGATE_TOKEN_TTL_SECONDS ?? "600"),
   dedupWindowSeconds: Number(process.env.LUREGATE_DEDUP_WINDOW_SECONDS ?? "600"),
   maxRequestsPerMinute: Number(process.env.LUREGATE_MAX_RPM ?? "60"),
@@ -50,12 +68,13 @@ const engine = new DecoyEngine({
 
 const { mounted } = mountConfiguredScenarios(engine);
 const server = createDecoyServer(engine, {
+  replicas,
   onLog: (entry) => {
     console.log(JSON.stringify(entry));
   },
 });
 server.listen(port, host, () => {
   console.log(
-    `LUREGATE decoy · http://${host}:${port} (env=${process.env.LUREGATE_ENV ?? "staging"}, enabled=${engine.isEnabled()}, scenarios=${mounted.length + 1})`,
+    `LUREGATE decoy · http://${host}:${port} (env=${process.env.LUREGATE_ENV ?? "staging"}, enabled=${engine.isEnabled()}, replicas=${replicas}, scenarios=${mounted.length + 1})`,
   );
 });

@@ -25,6 +25,7 @@ import {
   type DedupClaimResult,
   MemoryDecoyStateStore,
   type StoredJourney,
+  validateDecoyScaleConfig,
 } from "./store.js";
 import type {
   ActorHint,
@@ -110,11 +111,15 @@ export class DecoyEngine {
   private storageErrors = 0;
 
   constructor(config: Partial<DecoyConfig> = {}, deps?: DecoyEngineDeps) {
+    const replicas = config.replicas === undefined ? 1 : config.replicas;
+    validateDecoyScaleConfig({ replicas, store: deps?.store });
+
     const retentionMaxDays = Math.min(Math.max(config.retentionMaxDays ?? 7, 1), 7);
     this.config = {
       enabled: config.enabled ?? true,
       environment: config.environment ?? "staging",
       releaseVersion: config.releaseVersion ?? "0.1.0",
+      replicas,
       tokenTtlSeconds: config.tokenTtlSeconds ?? 600,
       dedupWindowSeconds: config.dedupWindowSeconds ?? 600,
       maxRequestsPerMinute: config.maxRequestsPerMinute ?? 60,
@@ -238,6 +243,13 @@ export class DecoyEngine {
     if (this.activeTarpitSockets > 0) {
       this.activeTarpitSockets -= 1;
     }
+  }
+
+  public validateScaleConfig(replicas: number | undefined = this.config.replicas): void {
+    validateDecoyScaleConfig({
+      replicas,
+      store: this.store,
+    });
   }
 
   public isEnabled(): boolean {
