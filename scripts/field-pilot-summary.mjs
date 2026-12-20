@@ -19,6 +19,26 @@ const VALID_OUTCOMES = new Set(["completed", "abandoned"]);
 const VALID_ABANDONMENT_STAGES = new Set(["setup", "execution", "interpretation", "other"]);
 const VALID_FOLLOW_UP_STATUSES = new Set(["replied", "no-response", "declined", "pending"]);
 const VALID_FOLLOW_UP_OUTCOMES = new Set(["ran-again", "active-in-ci", "left-unused", "removed"]);
+const CONTINUED_REASON_KEYS = new Map([
+  ["found-real-issue", "foundRealIssue"],
+  ["clear-output", "clearOutput"],
+  ["low-friction", "lowFriction"],
+  ["fits-workflow", "fitsWorkflow"],
+  ["confidence-check", "confidenceCheck"],
+  ["other", "other"],
+]);
+const DISCONTINUED_REASON_KEYS = new Map([
+  ["too-noisy", "tooNoisy"],
+  ["limited-coverage", "limitedCoverage"],
+  ["setup-friction", "setupFriction"],
+  ["unclear-output", "unclearOutput"],
+  ["not-needed", "notNeeded"],
+  ["other", "other"],
+]);
+const VALID_FOLLOW_UP_CONTINUED_REASONS = new Set(CONTINUED_REASON_KEYS.keys());
+const VALID_FOLLOW_UP_DISCONTINUED_REASONS = new Set(DISCONTINUED_REASON_KEYS.keys());
+const CONTINUED_OUTCOMES = new Set(["ran-again", "active-in-ci"]);
+const DISCONTINUED_OUTCOMES = new Set(["left-unused", "removed"]);
 const VALID_REVIEW_STATUSES = new Set(["not-reviewed", "no-findings", "incomplete", "reviewed"]);
 const VALID_REVIEW_PASSES = new Set(["first", "second"]);
 const VALID_FINDING_CLASSIFICATIONS = new Set([
@@ -58,6 +78,8 @@ const INTERPRETATION_KEYS = new Set([
   "nextActionCorrect",
 ]);
 const FOLLOW_UP_KEYS = new Set(["status", "outcomes"]);
+const OPTIONAL_FOLLOW_UP_KEYS = new Set(["reasons"]);
+const FOLLOW_UP_REASONS_KEYS = new Set(["continued", "discontinued"]);
 const MAINTAINER_REVIEW_KEYS = new Set(["status", "findings"]);
 const FINDING_KEYS = new Set(["pass", "classification", "wouldBlock"]);
 
@@ -107,6 +129,74 @@ function checkEnum(value, allowed, path, errors) {
     return false;
   }
   return true;
+}
+
+function validateReasonList(list, allowed, path, errors) {
+  if (!Array.isArray(list)) {
+    errors.push(`${path}: must be an array.`);
+    return null;
+  }
+  const seen = new Set();
+  for (let j = 0; j < list.length; j++) {
+    if (checkEnum(list[j], allowed, `${path}[${j}]`, errors)) {
+      if (seen.has(list[j])) {
+        errors.push(`${path}[${j}]: duplicate reason.`);
+      }
+      seen.add(list[j]);
+    }
+  }
+  return list.length;
+}
+
+function validateFollowUpReasons(reasons, path, validStatus, status, outcomes, errors) {
+  if (!isPlainObject(reasons)) {
+    errors.push(`${path}: must be a plain JSON object.`);
+    return;
+  }
+
+  checkExactKeys(reasons, FOLLOW_UP_REASONS_KEYS, path, errors);
+
+  const continuedCount = Object.hasOwn(reasons, "continued")
+    ? validateReasonList(
+        reasons.continued,
+        VALID_FOLLOW_UP_CONTINUED_REASONS,
+        `${path}.continued`,
+        errors,
+      )
+    : null;
+  const discontinuedCount = Object.hasOwn(reasons, "discontinued")
+    ? validateReasonList(
+        reasons.discontinued,
+        VALID_FOLLOW_UP_DISCONTINUED_REASONS,
+        `${path}.discontinued`,
+        errors,
+      )
+    : null;
+
+  if (validStatus && status !== "replied") {
+    if (continuedCount !== null && continuedCount > 0) {
+      errors.push(`${path}.continued: must be empty unless status is "replied".`);
+    }
+    if (discontinuedCount !== null && discontinuedCount > 0) {
+      errors.push(`${path}.discontinued: must be empty unless status is "replied".`);
+    }
+    return;
+  }
+
+  if (validStatus && status === "replied" && Array.isArray(outcomes)) {
+    const hasContinuedOutcome = outcomes.some((item) => CONTINUED_OUTCOMES.has(item));
+    const hasDiscontinuedOutcome = outcomes.some((item) => DISCONTINUED_OUTCOMES.has(item));
+    if (continuedCount !== null && continuedCount > 0 && !hasContinuedOutcome) {
+      errors.push(
+        `${path}.continued: must be empty unless outcomes include "ran-again" or "active-in-ci".`,
+      );
+    }
+    if (discontinuedCount !== null && discontinuedCount > 0 && !hasDiscontinuedOutcome) {
+      errors.push(
+        `${path}.discontinued: must be empty unless outcomes include "left-unused" or "removed".`,
+      );
+    }
+  }
 }
 
 function validateMaintainerReview(review, path, errors) {
@@ -282,7 +372,7 @@ function validateSession(session, index, mode, errors) {
     if (!isPlainObject(followUp)) {
       errors.push(`${path}.followUp: must be a plain JSON object.`);
     } else {
-      checkExactKeys(followUp, FOLLOW_UP_KEYS, `${path}.followUp`, errors);
+      checkExactKeys(followUp, FOLLOW_UP_KEYS, `${path}.followUp`, errors, OPTIONAL_FOLLOW_UP_KEYS);
       const validStatus =
         Object.hasOwn(followUp, "status") &&
         checkEnum(followUp.status, VALID_FOLLOW_UP_STATUSES, `${path}.followUp.status`, errors);
@@ -319,6 +409,17 @@ function validateSession(session, index, mode, errors) {
             }
           }
         }
+      }
+
+      if (Object.hasOwn(followUp, "reasons")) {
+        validateFollowUpReasons(
+          followUp.reasons,
+          `${path}.followUp.reasons`,
+          validStatus,
+          followUp.status,
+          followUp.outcomes,
+          errors,
+        );
       }
     }
   }
@@ -424,6 +525,31 @@ function summarizeCohort(sessions) {
     leftUnused: 0,
     removed: 0,
   };
+  const followUpReasonSessions = {
+    replied: 0,
+    withReasons: 0,
+    withoutReasons: 0,
+    withContinuedReasons: 0,
+    withDiscontinuedReasons: 0,
+    repliedWithContinuedOutcome: 0,
+    repliedWithDiscontinuedOutcome: 0,
+  };
+  const followUpContinuedReasons = {
+    foundRealIssue: 0,
+    clearOutput: 0,
+    lowFriction: 0,
+    fitsWorkflow: 0,
+    confidenceCheck: 0,
+    other: 0,
+  };
+  const followUpDiscontinuedReasons = {
+    tooNoisy: 0,
+    limitedCoverage: 0,
+    setupFriction: 0,
+    unclearOutput: 0,
+    notNeeded: 0,
+    other: 0,
+  };
   const reviewSessions = {
     total: sessions.length,
     notReviewed: 0,
@@ -518,6 +644,37 @@ function summarizeCohort(sessions) {
       else if (item === "removed") followUpOutcomes.removed++;
     }
 
+    if (session.followUp.status === "replied") {
+      followUpReasonSessions.replied++;
+      if (session.followUp.outcomes.some((item) => CONTINUED_OUTCOMES.has(item))) {
+        followUpReasonSessions.repliedWithContinuedOutcome++;
+      }
+      if (session.followUp.outcomes.some((item) => DISCONTINUED_OUTCOMES.has(item))) {
+        followUpReasonSessions.repliedWithDiscontinuedOutcome++;
+      }
+
+      const reasons = session.followUp.reasons;
+      const continued = reasons?.continued ?? [];
+      const discontinued = reasons?.discontinued ?? [];
+      if (continued.length > 0 || discontinued.length > 0) {
+        followUpReasonSessions.withReasons++;
+      } else {
+        followUpReasonSessions.withoutReasons++;
+      }
+      if (continued.length > 0) {
+        followUpReasonSessions.withContinuedReasons++;
+        for (const reason of continued) {
+          followUpContinuedReasons[CONTINUED_REASON_KEYS.get(reason)]++;
+        }
+      }
+      if (discontinued.length > 0) {
+        followUpReasonSessions.withDiscontinuedReasons++;
+        for (const reason of discontinued) {
+          followUpDiscontinuedReasons[DISCONTINUED_REASON_KEYS.get(reason)]++;
+        }
+      }
+    }
+
     const review = session.maintainerReview;
     if (!review || review.status === "not-reviewed") {
       reviewSessions.notReviewed++;
@@ -584,6 +741,11 @@ function summarizeCohort(sessions) {
       declined,
       pending,
       outcomes: followUpOutcomes,
+      reasons: {
+        sessions: followUpReasonSessions,
+        continued: followUpContinuedReasons,
+        discontinued: followUpDiscontinuedReasons,
+      },
     },
     maintainerReview: {
       sessions: reviewSessions,
@@ -637,6 +799,18 @@ export function summarizeFieldPilot(input, options = {}) {
     if (smallSolo || smallAgent) {
       warnings.push(
         "A non-zero workflow mode bucket in the first-five cohort has fewer than 3 sessions; avoid publishing identifying subgroup breakdowns.",
+      );
+    }
+    const hasSmallReason =
+      Object.values(firstFive.followUp.reasons.continued).some(
+        (count) => count > 0 && count < SMALL_SUBGROUP_THRESHOLD,
+      ) ||
+      Object.values(firstFive.followUp.reasons.discontinued).some(
+        (count) => count > 0 && count < SMALL_SUBGROUP_THRESHOLD,
+      );
+    if (hasSmallReason) {
+      warnings.push(
+        "A non-zero follow-up reason bucket in the first-five cohort has fewer than 3 sessions; avoid publishing identifying or fine cross-tabulated breakdowns.",
       );
     }
   }
