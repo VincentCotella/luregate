@@ -5,7 +5,8 @@ import {
   selectScenariosForDeployment,
   type LureScenarioTemplate,
 } from "./catalog/schema.js";
-import { DecoyEngine, SYNTHETIC_ARCHIVES } from "./engine.js";
+import { DecoyEngine } from "./engine.js";
+import { SYNTHETIC_ARCHIVES } from "./scenarios/archived-export.js";
 import { handleScenarioRequest } from "./engines/runtime.js";
 import {
   buildRedactedRequestLogEntry,
@@ -301,10 +302,18 @@ export function createDecoyServer(engine: DecoyEngine, options: DecoyServerOptio
         isTestChannel: true,
       });
       if (!issued.ok) {
-        sendJson(res, 500, { ok: false, error: issued.error });
+        sendJson(res, issued.reason === "storage_error" ? 503 : 500, { ok: false, error: issued.error });
         return;
       }
       const redeemed = await engine.redeemReceipt(issued.receiptToken);
+      if (redeemed.outcome === "storage_error") {
+        sendJson(res, 503, {
+          ok: false,
+          status: "storage_error",
+          error: "Temporary storage failure.",
+        });
+        return;
+      }
       const stats = engine.getStats();
 
       sendJson(res, 200, {
@@ -364,6 +373,13 @@ export function createDecoyServer(engine: DecoyEngine, options: DecoyServerOptio
       const archiveId = typeof body.archiveId === "string" ? body.archiveId : "";
       const issued = engine.issueReceipt({ archiveId, isTestChannel: false });
       if (!issued.ok) {
+        if (issued.reason === "storage_error") {
+          sendJson(res, 503, {
+            status: "storage_error",
+            error: issued.error,
+          });
+          return;
+        }
         sendJson(res, 400, {
           error: issued.error,
           availableArchives: SYNTHETIC_ARCHIVES.map((a) => a.id),
@@ -397,6 +413,13 @@ export function createDecoyServer(engine: DecoyEngine, options: DecoyServerOptio
             : "";
 
       const result = await engine.redeemReceipt(rawToken);
+      if (result.outcome === "storage_error") {
+        sendJson(res, 503, {
+          status: "storage_error",
+          message: "Temporary storage failure. No alert emitted and no access granted.",
+        });
+        return;
+      }
       if (result.outcome === "expired_or_unknown") {
         sendJson(res, 400, {
           status: "invalid_or_expired",

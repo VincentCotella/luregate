@@ -1,8 +1,21 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { LureScenarioTemplate } from "./catalog/schema.js";
-import { redactSensitiveText } from "./redaction.js";
-import { formatWebhookBody, type WebhookFormat } from "./webhooks.js";
+import {
+  type DeliveryTransport,
+  WebhookDeliveryService,
+} from "./delivery.js";
+import {
+  ARCHIVED_EXPORT_SCENARIO_ID,
+  SYNTHETIC_ARCHIVES,
+  findSyntheticArchive,
+} from "./scenarios/archived-export.js";
+import {
+  type DecoyStateStore,
+  type DedupClaimResult,
+  MemoryDecoyStateStore,
+  type StoredJourney,
+} from "./store.js";
 import type {
   ActorHint,
   ArchetypeEngineId,
@@ -16,20 +29,9 @@ import type {
   WebhookDeliveryResult,
 } from "./types.js";
 
-export const SYNTHETIC_ARCHIVES: readonly SyntheticArchive[] = [
-  {
-    id: "Q3-2026-invoices-archive",
-    title: "Q3 2026 Invoices Accounting Archive (synthetic)",
-    period: "2026-07 -> 2026-09",
-    recordCount: 142,
-  },
-  {
-    id: "Q4-2026-audit-bundle",
-    title: "Q4 2026 Audit Export Bundle (synthetic)",
-    period: "2026-10 -> 2026-12",
-    recordCount: 87,
-  },
-] as const;
+export { SYNTHETIC_ARCHIVES } from "./scenarios/archived-export.js";
+export type { DeliveryTransport } from "./delivery.js";
+export type { StoredJourney } from "./store.js";
 
 export interface RegisteredCanaryEntry {
   tokenHash: string;
@@ -40,61 +42,11 @@ export interface RegisteredCanaryEntry {
   createdAt: string;
 }
 
-interface StoredJourney {
-  tokenHash: string;
-  journeyId: string;
-  scenario: string;
-  pack?: ScenarioPackId;
-  engine?: ArchetypeEngineId;
-  archiveId?: string;
-  artifactId?: string;
-  meta?: Record<string, string>;
-  expiresAtMs: number;
-  createdAtMs: number;
-  timeline: DecoyTimelineEvent[];
-  isTestChannel: boolean;
+export interface DecoyEngineDeps {
+  transport?: DeliveryTransport;
+  now?: () => number;
+  store?: DecoyStateStore;
 }
-
-interface DedupEntry {
-  expiresAtMs: number;
-  journeyId: string;
-}
-
-interface RateBucket {
-  windowStartMs: number;
-  count: number;
-}
-
-export interface DeliveryTransport {
-  send(
-    url: string,
-    payload: DecoyAlertPayload,
-    format?: WebhookFormat,
-  ): Promise<{ ok: boolean; statusCode?: number; error?: string }>;
-}
-
-const defaultFetchTransport: DeliveryTransport = {
-  async send(url, payload, format = "auto") {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-      try {
-        const body = formatWebhookBody(url, payload, format);
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "content-type": "application/json", "user-agent": "luregate-decoy/0.2.0" },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
-        return { ok: res.ok, statusCode: res.status };
-      } finally {
-        clearTimeout(timeout);
-      }
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  },
-};
 
 export function hashOpaque(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
@@ -110,14 +62,11 @@ function generateOpaqueToken(prefix = "lgt_"): string {
 
 export class DecoyEngine {
   private readonly config: DecoyConfig;
-  private readonly transport: DeliveryTransport;
+  private readonly store: DecoyStateStore;
+  private readonly delivery: WebhookDeliveryService;
   private readonly nowFn: () => number;
   private readonly hmacSecret: Buffer;
 
-  private readonly journeysByHash = new Map<string, StoredJourney>();
-  private readonly dedupByHash = new Map<string, DedupEntry>();
-  private readonly rateBuckets = new Map<string, RateBucket>();
-  private readonly probesByScenario = new Map<string, number>();
   private readonly canaryHashes = new Map<string, RegisteredCanaryEntry>();
 
   private activeScenarios: LureScenarioTemplate[] = [];
@@ -131,11 +80,9 @@ export class DecoyEngine {
   private receiptsIssued = 0;
   private dedupSuppressed = 0;
   private scenarioProbes = 0;
+  private storageErrors = 0;
 
-  constructor(
-    config: Partial<DecoyConfig> = {},
-    deps?: { transport?: DeliveryTransport; now?: () => number },
-  ) {
+  constructor(config: Partial<DecoyConfig> = {}, deps?: DecoyEngineDeps) {
     const retentionMaxDays = Math.min(Math.max(config.retentionMaxDays ?? 7, 1), 7);
     this.config = {
       enabled: config.enabled ?? true,
@@ -162,7 +109,23 @@ export class DecoyEngine {
       customScenariosDir: config.customScenariosDir,
       canaryHashRegistryFile: config.canaryHashRegistryFile,
     };
-    this.transport = deps?.transport ?? defaultFetchTransport;
+    this.store =
+      deps?.store ??
+      new MemoryDecoyStateStore({
+        maxJourneysInMemory: this.config.maxJourneysInMemory,
+        retentionMaxDays: this.config.retentionMaxDays,
+      });
+    this.delivery = new WebhookDeliveryService({
+      transport: deps?.transport,
+      operationalWebhookUrl: this.config.operationalWebhookUrl,
+      testWebhookUrl: this.config.testWebhookUrl,
+      webhookFormat: this.config.webhookFormat,
+      secretsToRedact: [
+        this.config.testSecret,
+        this.config.operationalWebhookUrl,
+        this.config.testWebhookUrl,
+      ],
+    });
     this.nowFn = deps?.now ?? (() => Date.now());
     this.hmacSecret = randomBytes(32);
     if (this.config.canaryHashRegistryFile && existsSync(this.config.canaryHashRegistryFile)) {
@@ -243,36 +206,30 @@ export class DecoyEngine {
   public checkRateLimit(anonymousClientKey: string): boolean {
     const now = this.nowFn();
     const keyHash = hashOpaque(`rate:${anonymousClientKey}`).slice(0, 16);
-    const existing = this.rateBuckets.get(keyHash);
-    if (!existing || now - existing.windowStartMs >= 60_000) {
-      this.rateBuckets.set(keyHash, { windowStartMs: now, count: 1 });
-      return true;
-    }
-    if (existing.count >= this.config.maxRequestsPerMinute) {
+    try {
+      return this.store.checkAndIncrementRateLimit(keyHash, now, this.config.maxRequestsPerMinute);
+    } catch {
+      this.storageErrors += 1;
       return false;
     }
-    existing.count += 1;
-    return true;
   }
 
   public pruneExpired(): void {
     const now = this.nowFn();
-    const maxRetentionMs = this.config.retentionMaxDays * 86_400_000;
-    for (const [k, j] of this.journeysByHash.entries()) {
-      if (j.expiresAtMs <= now || now - j.createdAtMs > maxRetentionMs) {
-        this.journeysByHash.delete(k);
-      }
+    try {
+      this.store.pruneJourneys(now, this.config.retentionMaxDays);
+    } catch {
+      this.storageErrors += 1;
     }
-    for (const [k, d] of this.dedupByHash.entries()) {
-      if (d.expiresAtMs <= now) {
-        this.dedupByHash.delete(k);
-      }
+    try {
+      this.store.pruneDedup(now);
+    } catch {
+      this.storageErrors += 1;
     }
-    // Enforce hard memory cap by evicting oldest Map entries first
-    while (this.journeysByHash.size > this.config.maxJourneysInMemory) {
-      const oldestKey = this.journeysByHash.keys().next().value;
-      if (!oldestKey) break;
-      this.journeysByHash.delete(oldestKey);
+    try {
+      this.store.evictOldestJourneys(this.config.maxJourneysInMemory);
+    } catch {
+      this.storageErrors += 1;
     }
   }
 
@@ -281,15 +238,19 @@ export class DecoyEngine {
    */
   public recordScenarioProbe(scenarioId: string): number {
     this.pruneExpired();
-    this.scenarioProbes += 1;
-    const next = (this.probesByScenario.get(scenarioId) ?? 0) + 1;
-    this.probesByScenario.set(scenarioId, next);
-    return next;
+    try {
+      const next = this.store.incrementScenarioProbe(scenarioId);
+      this.scenarioProbes += 1;
+      return next;
+    } catch {
+      this.storageErrors += 1;
+      return 0;
+    }
   }
 
   /**
    * T1 generic token minter for any declarative scenario.
-   * Only stores the SHA-256 hash in memory; plaintext tokens are never persisted.
+   * Only stores the SHA-256 hash in the state store; plaintext tokens are never persisted.
    */
   public issueScenarioToken(params: {
     scenario: string;
@@ -300,7 +261,7 @@ export class DecoyEngine {
     artifactId?: string;
     meta?: Record<string, string>;
     isTestChannel?: boolean;
-  }): { token: string; journeyId: string; expiresInSeconds: number } {
+  }): { token: string; journeyId: string; expiresInSeconds: number; error?: "storage_error" } {
     this.pruneExpired();
     const now = this.nowFn();
     const nowIso = new Date(now).toISOString();
@@ -311,19 +272,35 @@ export class DecoyEngine {
     const stages = params.initialStages ?? ["probe_viewed", "token_minted"];
     const timeline: DecoyTimelineEvent[] = stages.map((stage) => ({ stage, timestamp: nowIso }));
 
-    this.journeysByHash.set(tokenHash, {
-      tokenHash,
-      journeyId,
-      scenario: params.scenario,
-      pack: params.pack,
-      engine: params.engine,
-      artifactId: params.artifactId,
-      meta: params.meta,
-      createdAtMs: now,
-      expiresAtMs: now + this.config.tokenTtlSeconds * 1000,
-      timeline,
-      isTestChannel: Boolean(params.isTestChannel),
-    });
+    try {
+      this.store.setJourney({
+        tokenHash,
+        journeyId,
+        scenario: params.scenario,
+        pack: params.pack,
+        engine: params.engine,
+        artifactId: params.artifactId,
+        meta: params.meta,
+        createdAtMs: now,
+        expiresAtMs: now + this.config.tokenTtlSeconds * 1000,
+        timeline,
+        isTestChannel: Boolean(params.isTestChannel),
+      });
+    } catch {
+      this.storageErrors += 1;
+      return {
+        token: "",
+        journeyId: "",
+        expiresInSeconds: 0,
+        error: "storage_error",
+      };
+    }
+
+    try {
+      this.store.evictOldestJourneys(this.config.maxJourneysInMemory);
+    } catch {
+      this.storageErrors += 1;
+    }
 
     this.receiptsIssued += 1;
 
@@ -341,7 +318,13 @@ export class DecoyEngine {
     this.pruneExpired();
     if (!rawToken || typeof rawToken !== "string") return undefined;
     const tokenHash = hashOpaque(rawToken.trim());
-    const journey = this.journeysByHash.get(tokenHash);
+    let journey: StoredJourney | undefined;
+    try {
+      journey = this.store.getJourney(tokenHash);
+    } catch {
+      this.storageErrors += 1;
+      return undefined;
+    }
     if (!journey || journey.expiresAtMs <= this.nowFn()) return undefined;
     if (journey.scenario !== expectedScenario) return undefined;
     return journey;
@@ -349,6 +332,7 @@ export class DecoyEngine {
 
   /**
    * T2 generic deduplicated alert emitter shared by all declarative archetype engines.
+   * Claims the dedup key atomically before awaiting webhook delivery.
    */
   public async emitScenarioAlert(params: {
     scenario: string;
@@ -364,22 +348,38 @@ export class DecoyEngine {
     isTestChannel?: boolean;
     note?: string;
   }): Promise<{
-    outcome: "alert_emitted" | "deduplicated";
+    outcome: "alert_emitted" | "deduplicated" | "storage_error";
     journeyId: string;
     alert?: DecoyAlertPayload;
     delivery?: WebhookDeliveryResult;
   }> {
     this.pruneExpired();
     const now = this.nowFn();
-    const dedupHash = hashOpaque(`${params.scenario}:${params.isTestChannel ? "test" : "op"}:${params.dedupKey}`);
-    const existingDedup = this.dedupByHash.get(dedupHash);
+    const dedupHash = hashOpaque(
+      `${params.scenario}:${params.isTestChannel ? "test" : "op"}:${params.dedupKey}`,
+    );
+    const journeyId = params.journeyId ?? generateJourneyId();
 
-    if (existingDedup && existingDedup.expiresAtMs > now) {
-      this.dedupSuppressed += 1;
-      return { outcome: "deduplicated", journeyId: existingDedup.journeyId };
+    let claim: DedupClaimResult;
+    try {
+      claim = this.store.claimDedupIfAbsent(
+        dedupHash,
+        {
+          journeyId,
+          expiresAtMs: now + this.config.dedupWindowSeconds * 1000,
+        },
+        now,
+      );
+    } catch {
+      this.storageErrors += 1;
+      return { outcome: "storage_error", journeyId };
     }
 
-    const journeyId = params.journeyId ?? generateJourneyId();
+    if (!claim.claimed) {
+      this.dedupSuppressed += 1;
+      return { outcome: "deduplicated", journeyId: claim.existing.journeyId };
+    }
+
     const nowIso = new Date(now).toISOString();
     const timeline: DecoyTimelineEvent[] = [
       ...(params.priorTimeline ?? [{ stage: "probe_viewed" as DecoyStage, timestamp: nowIso }]),
@@ -414,11 +414,6 @@ export class DecoyEngine {
           ],
     };
 
-    this.dedupByHash.set(dedupHash, {
-      journeyId,
-      expiresAtMs: now + this.config.dedupWindowSeconds * 1000,
-    });
-
     const target: "test" | "operational" = isTest ? "test" : "operational";
     if (target === "test") {
       this.testInbox.push(alert);
@@ -426,9 +421,7 @@ export class DecoyEngine {
       this.operationalInbox.push(alert);
     }
 
-    const webhookUrl =
-      target === "test" ? this.config.testWebhookUrl : this.config.operationalWebhookUrl;
-    const delivery = await this.deliverWebhook(target, webhookUrl, alert);
+    const delivery = await this.delivery.deliver(target, alert);
     this.deliveryLog.push(delivery);
 
     return {
@@ -457,11 +450,13 @@ export class DecoyEngine {
   public issueReceipt(params: {
     archiveId: string;
     isTestChannel?: boolean;
-  }): { ok: true; receiptToken: string; journeyId: string; expiresInSeconds: number } | { ok: false; error: string } {
+  }):
+    | { ok: true; receiptToken: string; journeyId: string; expiresInSeconds: number }
+    | { ok: false; error: string; reason?: "unknown_archive" | "storage_error" } {
     this.pruneExpired();
-    const archive = SYNTHETIC_ARCHIVES.find((a) => a.id === params.archiveId);
+    const archive = findSyntheticArchive(params.archiveId);
     if (!archive) {
-      return { ok: false, error: "Unknown synthetic archive." };
+      return { ok: false, error: "Unknown synthetic archive.", reason: "unknown_archive" };
     }
 
     const now = this.nowFn();
@@ -475,18 +470,29 @@ export class DecoyEngine {
       { stage: "receipt_issued", timestamp: nowIso },
     ];
 
-    this.journeysByHash.set(tokenHash, {
-      tokenHash,
-      journeyId,
-      scenario: "archived-export",
-      pack: "web-api",
-      engine: "http-multi-step",
-      archiveId: archive.id,
-      createdAtMs: now,
-      expiresAtMs: now + this.config.tokenTtlSeconds * 1000,
-      timeline,
-      isTestChannel: Boolean(params.isTestChannel),
-    });
+    try {
+      this.store.setJourney({
+        tokenHash,
+        journeyId,
+        scenario: ARCHIVED_EXPORT_SCENARIO_ID,
+        pack: "web-api",
+        engine: "http-multi-step",
+        archiveId: archive.id,
+        createdAtMs: now,
+        expiresAtMs: now + this.config.tokenTtlSeconds * 1000,
+        timeline,
+        isTestChannel: Boolean(params.isTestChannel),
+      });
+    } catch {
+      this.storageErrors += 1;
+      return { ok: false, error: "Temporary storage failure.", reason: "storage_error" };
+    }
+
+    try {
+      this.store.evictOldestJourneys(this.config.maxJourneysInMemory);
+    } catch {
+      this.storageErrors += 1;
+    }
 
     this.receiptsIssued += 1;
 
@@ -500,9 +506,10 @@ export class DecoyEngine {
 
   /**
    * Stage 3 (built-in archived-export): receipt presented at the decoy redemption endpoint.
+   * Claims the dedup key atomically before awaiting webhook delivery.
    */
   public async redeemReceipt(rawToken: string): Promise<{
-    outcome: "expired_or_unknown" | "alert_emitted" | "deduplicated";
+    outcome: "expired_or_unknown" | "alert_emitted" | "deduplicated" | "storage_error";
     journeyId?: string;
     alert?: DecoyAlertPayload;
     delivery?: WebhookDeliveryResult;
@@ -514,14 +521,38 @@ export class DecoyEngine {
 
     const now = this.nowFn();
     const tokenHash = hashOpaque(rawToken.trim());
-    const journey = this.journeysByHash.get(tokenHash);
+    let journey: StoredJourney | undefined;
+    try {
+      journey = this.store.getJourney(tokenHash);
+    } catch {
+      this.storageErrors += 1;
+      return { outcome: "storage_error" };
+    }
 
-    if (!journey || journey.scenario !== "archived-export" || journey.expiresAtMs <= now) {
+    if (
+      !journey ||
+      journey.scenario !== ARCHIVED_EXPORT_SCENARIO_ID ||
+      journey.expiresAtMs <= now
+    ) {
       return { outcome: "expired_or_unknown" };
     }
 
-    const existingDedup = this.dedupByHash.get(tokenHash);
-    if (existingDedup && existingDedup.expiresAtMs > now) {
+    let claim: DedupClaimResult;
+    try {
+      claim = this.store.claimDedupIfAbsent(
+        tokenHash,
+        {
+          journeyId: journey.journeyId,
+          expiresAtMs: now + this.config.dedupWindowSeconds * 1000,
+        },
+        now,
+      );
+    } catch {
+      this.storageErrors += 1;
+      return { outcome: "storage_error", journeyId: journey.journeyId };
+    }
+
+    if (!claim.claimed) {
       this.dedupSuppressed += 1;
       return { outcome: "deduplicated", journeyId: journey.journeyId };
     }
@@ -536,7 +567,7 @@ export class DecoyEngine {
     const alert: DecoyAlertPayload = {
       schemaVersion: "0.1.0",
       environment: this.config.environment,
-      scenario: "archived-export",
+      scenario: ARCHIVED_EXPORT_SCENARIO_ID,
       pack: "web-api",
       engine: "http-multi-step",
       intentSignal: "receipt_redeemed",
@@ -555,11 +586,6 @@ export class DecoyEngine {
           ],
     };
 
-    this.dedupByHash.set(tokenHash, {
-      journeyId: journey.journeyId,
-      expiresAtMs: now + this.config.dedupWindowSeconds * 1000,
-    });
-
     const target: "test" | "operational" = journey.isTestChannel ? "test" : "operational";
     if (target === "test") {
       this.testInbox.push(alert);
@@ -567,9 +593,7 @@ export class DecoyEngine {
       this.operationalInbox.push(alert);
     }
 
-    const webhookUrl =
-      target === "test" ? this.config.testWebhookUrl : this.config.operationalWebhookUrl;
-    const delivery = await this.deliverWebhook(target, webhookUrl, alert);
+    const delivery = await this.delivery.deliver(target, alert);
     this.deliveryLog.push(delivery);
 
     return {
@@ -591,7 +615,7 @@ export class DecoyEngine {
     const alert: DecoyAlertPayload = {
       schemaVersion: "0.1.0",
       environment: this.config.environment,
-      scenario: "archived-export",
+      scenario: ARCHIVED_EXPORT_SCENARIO_ID,
       pack: "web-api",
       releaseVersion: this.config.releaseVersion,
       journeyId: `EX-${generateJourneyId()}`,
@@ -604,57 +628,10 @@ export class DecoyEngine {
     };
 
     this.operationalInbox.push(alert);
-    const delivery = await this.deliverWebhook(
-      "operational",
-      this.config.operationalWebhookUrl,
-      alert,
-    );
+    const delivery = await this.delivery.deliver("operational", alert);
     this.deliveryLog.push(delivery);
 
     return { alert, delivery };
-  }
-
-  private async deliverWebhook(
-    target: "operational" | "test",
-    url: string | undefined,
-    payload: DecoyAlertPayload,
-  ): Promise<WebhookDeliveryResult> {
-    if (!url) {
-      return { target, attempted: false, delivered: false, attempts: 0 };
-    }
-
-    const maxAttempts = 2;
-    let lastStatusCode: number | undefined;
-    let lastError: string | undefined;
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const res = await this.transport.send(url, payload, this.config.webhookFormat);
-      lastStatusCode = res.statusCode;
-      lastError = res.error;
-      if (res.ok) {
-        return {
-          target,
-          attempted: true,
-          delivered: true,
-          attempts: attempt,
-          statusCode: res.statusCode,
-        };
-      }
-    }
-
-    const rawError = lastError ?? `HTTP ${lastStatusCode ?? "error"}`;
-    return {
-      target,
-      attempted: true,
-      delivered: false,
-      attempts: maxAttempts,
-      statusCode: lastStatusCode,
-      error: redactSensitiveText(rawError, [
-        this.config.testSecret,
-        this.config.operationalWebhookUrl,
-        this.config.testWebhookUrl,
-      ]),
-    };
   }
 
   public getStats(): DecoyStats {
@@ -670,6 +647,10 @@ export class DecoyEngine {
       scenarioProbes: this.scenarioProbes,
       activeScenarioCount: this.activeScenarios.length,
     };
+  }
+
+  public getStorageErrorCount(): number {
+    return this.storageErrors;
   }
 
   public getOperationalInbox(): readonly DecoyAlertPayload[] {
