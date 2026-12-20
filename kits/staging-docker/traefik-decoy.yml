@@ -1,12 +1,29 @@
 # Mount Luregate Decoy behind an existing Traefik v3 reverse proxy (dynamic file provider).
 #
 # Confidentiality & isolation guarantees (aligned with nginx-decoy.conf):
-# - Private control routes (/decoy/self-test, /decoy/exercise) are excluded from the public
-#   router; /health and /inbox are never routed to Decoy from this public config.
+# - Private control and metrics routes (/decoy/self-test, /decoy/exercise, /decoy/metrics,
+#   and /metrics) are explicitly denied with HTTP 403 by `luregate-decoy-deny` (priority 1000)
+#   and excluded from the public router; /health and /inbox are never routed to Decoy from
+#   this public config.
+#   Note: if your business application exposes its own /metrics route on this same entrypoint,
+#   narrow the deny rule to `^/decoy/(self-test|exercise|metrics)(/|$)` or add a Host() matcher.
 # - Sensitive request headers (cookies, credentials, API/CSRF tokens, Decoy test secret)
 #   are stripped before forwarding to the isolated decoy container.
 # - Responses enforce Cache-Control: no-store and strip Set-Cookie.
-# - Upstream transport enforces 5s dial and response-header timeouts.
+# - Upstream transport enforces 5s dial and response-header timeouts; `inFlightReq` caps
+#   global concurrent /decoy/ requests at 20.
+#
+# Traefik version-dependent notes:
+# - `ipAllowList` requires Traefik v3 (renamed from `ipWhiteList` in v2). It returns HTTP 403
+#   by default; explicit `rejectStatusCode: 403` requires Traefik v3.1+, so it is omitted here
+#   for v3.0 compatibility.
+# - `noop@internal` is a built-in Traefik internal service (v2.5+ / v3) used so the deny router
+#   requires no external backend.
+# - `forwardingTimeouts` bounds TCP dial and response-header wait, not total response-body read
+#   time. Configure `entryPoints.<name>.transport.respondingTimeouts.readTimeout` in static
+#   traefik.yml if you need a total body-read deadline.
+# - `inFlightReq` without `sourceCriterion` enforces a global cap across all clients, protecting
+#   shared proxy workers from a stalled Decoy regardless of client IP spoofing.
 #
 # Static Traefik access log redaction (configure in static traefik.yml, not in this dynamic file):
 #   accessLog:
@@ -26,9 +43,33 @@ http:
       rule: "PathPrefix(`/decoy/`) && !PathRegexp(`(?i)^/decoy/(self-test|exercise)(/|$)`)"
       service: luregate-decoy-svc
       middlewares:
+        - luregate-decoy-inflight
         - luregate-strip-sensitive-headers
 
+    luregate-decoy-deny:
+      rule: "PathRegexp(`(?i)^/(metrics|decoy/(self-test|exercise|metrics))(/|$)`)"
+      priority: 1000
+      service: noop@internal
+      middlewares:
+        - luregate-deny-headers
+        - luregate-deny-all
+
   middlewares:
+    luregate-decoy-inflight:
+      inFlightReq:
+        amount: 20
+
+    luregate-deny-headers:
+      headers:
+        customResponseHeaders:
+          Cache-Control: "no-store"
+
+    # Traefik v3 built-in deny using reserved RFC 5737 TEST-NET-1 CIDR (returns 403 by default).
+    luregate-deny-all:
+      ipAllowList:
+        sourceRange:
+          - "192.0.2.0/32"
+
     luregate-strip-sensitive-headers:
       headers:
         customRequestHeaders:

@@ -23,16 +23,30 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "../../..");
 const STAGING_KIT_DIR = resolve(REPO_ROOT, "kits/staging-docker");
 
+interface ParsedNginxDenyLocation {
+  regex: RegExp;
+  status: number;
+  accessLogOff: boolean;
+  addedResponseHeaders: Record<string, string>;
+}
+
 interface ParsedNginxConfig {
   denyRegex: RegExp;
+  denyLocations: ParsedNginxDenyLocation[];
   denyStatus: number;
   denyAccessLogOff: boolean;
   publicPrefix: string;
   publicAccessLogOff: boolean;
   publicProxyCacheOff: boolean;
+  publicProxyBufferingOff: boolean;
+  publicProxyNextUpstreamOff: boolean;
+  publicProxyInterceptErrorsOff: boolean;
+  publicErrorPages: Record<string, string>;
+  internalErrorLocations: Record<string, { internal: boolean; accessLogOff: boolean; addedResponseHeaders: Record<string, string>; status: number }>;
   strippedRequestHeaders: string[];
   setRequestHeaders: Record<string, string>;
   hiddenResponseHeaders: string[];
+  addedResponseHeaders: Record<string, string>;
   timeouts: Record<string, string>;
   proxyPass: string;
 }
@@ -42,12 +56,32 @@ interface ParsedTraefikConfig {
   publicPrefix: string;
   denyRegex: RegExp;
   middlewareName: string;
+  routerMiddlewares: string[];
+  denyRouterRule: string;
+  denyRouterRegex: RegExp;
+  denyRouterPriority: number;
+  denyRouterService: string;
+  denyRouterMiddlewares: string[];
+  denyRouterAllowListRanges: string[];
+  denyRouterResponseHeaders: Record<string, string>;
+  inFlightReqAmount: number;
   strippedRequestHeaders: string[];
   setRequestHeaders: Record<string, string>;
   strippedResponseHeaders: string[];
   setResponseHeaders: Record<string, string>;
   timeouts: Record<string, string>;
   serviceUrl: string;
+}
+
+function parseNginxAddedHeaders(directives: string[]): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const directive of directives) {
+    const addHdr = directive.match(/^add_header\s+([A-Za-z0-9-]+)\s+"([^"]+)"(?:\s+(always))?;$/);
+    if (addHdr) {
+      headers[addHdr[1]!.toLowerCase()] = addHdr[3] ? `${addHdr[2]} ${addHdr[3]}` : addHdr[2]!;
+    }
+  }
+  return headers;
 }
 
 function parseNginxDecoyConfig(raw: string): ParsedNginxConfig {
@@ -77,20 +111,46 @@ function parseNginxDecoyConfig(raw: string): ParsedNginxConfig {
   }
   assert.equal(current, undefined, "Unclosed location block in nginx-decoy.conf");
 
-  const denyLoc = locations.find((loc) => loc.header.startsWith("~*"));
+  const denyLocs = locations.filter((loc) => loc.header.startsWith("~*"));
   const publicLoc = locations.find((loc) => loc.header === "/decoy/");
-  assert.ok(denyLoc, "Missing case-insensitive regex deny location for private control routes");
+  assert.ok(denyLocs.length >= 1, "Missing case-insensitive regex deny location for private control routes");
   assert.ok(publicLoc, "Missing public /decoy/ location block");
 
-  const denyPattern = denyLoc.header.replace(/^~\*\s+/, "");
-  const returnDirective = denyLoc.directives.find((d) => d.startsWith("return "));
-  assert.ok(returnDirective, "Missing return status in deny location");
-  const denyStatus = Number(returnDirective.replace(/^return\s+(\d+);$/, "$1"));
+  const denyLocations: ParsedNginxDenyLocation[] = denyLocs.map((loc) => {
+    const pattern = loc.header.replace(/^~\*\s+/, "");
+    const returnDirective = loc.directives.find((d) => d.startsWith("return "));
+    assert.ok(returnDirective, `Missing return status in deny location ${loc.header}`);
+    const status = Number(returnDirective.replace(/^return\s+(\d+);$/, "$1"));
+    return {
+      regex: new RegExp(pattern, "i"),
+      status,
+      accessLogOff: loc.directives.includes("access_log off;"),
+      addedResponseHeaders: parseNginxAddedHeaders(loc.directives),
+    };
+  });
+
+  const controlDenyLoc = denyLocations.find((loc) => loc.regex.test("/decoy/self-test"));
+  assert.ok(controlDenyLoc, "Missing deny location matching /decoy/self-test");
+
+  const internalErrorLocations: ParsedNginxConfig["internalErrorLocations"] = {};
+  for (const loc of locations.filter((l) => l.header.startsWith("@"))) {
+    const returnDirective = loc.directives.find((d) => d.startsWith("return "));
+    assert.ok(returnDirective, `Missing return status in named error location ${loc.header}`);
+    const statusMatch = returnDirective.match(/^return\s+(\d+)\b/);
+    assert.ok(statusMatch, `Invalid return directive in ${loc.header}: ${returnDirective}`);
+    internalErrorLocations[loc.header] = {
+      internal: loc.directives.includes("internal;"),
+      accessLogOff: loc.directives.includes("access_log off;"),
+      addedResponseHeaders: parseNginxAddedHeaders(loc.directives),
+      status: Number(statusMatch[1]),
+    };
+  }
 
   const strippedRequestHeaders: string[] = [];
   const setRequestHeaders: Record<string, string> = {};
   const hiddenResponseHeaders: string[] = [];
   const timeouts: Record<string, string> = {};
+  const publicErrorPages: Record<string, string> = {};
   let proxyPass = "";
 
   for (const directive of publicLoc.directives) {
@@ -115,6 +175,11 @@ function parseNginxDecoyConfig(raw: string): ParsedNginxConfig {
       timeouts[timeout[1]!] = timeout[2]!.trim();
       continue;
     }
+    const errPage = directive.match(/^error_page\s+(\d+)\s+(@[A-Za-z0-9_]+);$/);
+    if (errPage) {
+      publicErrorPages[errPage[1]!] = errPage[2]!;
+      continue;
+    }
     const pass = directive.match(/^proxy_pass\s+([^;]+);$/);
     if (pass) {
       proxyPass = pass[1]!.trim();
@@ -122,40 +187,47 @@ function parseNginxDecoyConfig(raw: string): ParsedNginxConfig {
   }
 
   return {
-    denyRegex: new RegExp(denyPattern, "i"),
-    denyStatus,
-    denyAccessLogOff: denyLoc.directives.includes("access_log off;"),
+    denyRegex: controlDenyLoc.regex,
+    denyLocations,
+    denyStatus: controlDenyLoc.status,
+    denyAccessLogOff: denyLocations.every((loc) => loc.accessLogOff),
     publicPrefix: "/decoy/",
     publicAccessLogOff: publicLoc.directives.includes("access_log off;"),
     publicProxyCacheOff: publicLoc.directives.includes("proxy_cache off;"),
+    publicProxyBufferingOff: publicLoc.directives.includes("proxy_buffering off;"),
+    publicProxyNextUpstreamOff: publicLoc.directives.includes("proxy_next_upstream off;"),
+    publicProxyInterceptErrorsOff: publicLoc.directives.includes("proxy_intercept_errors off;"),
+    publicErrorPages,
+    internalErrorLocations,
     strippedRequestHeaders: strippedRequestHeaders.sort(),
     setRequestHeaders,
     hiddenResponseHeaders: hiddenResponseHeaders.sort(),
+    addedResponseHeaders: parseNginxAddedHeaders(publicLoc.directives),
     timeouts,
     proxyPass,
   };
 }
 
 function parseTraefikDecoyConfig(raw: string): ParsedTraefikConfig {
-  const ruleMatch = raw.match(/^\s*rule:\s*"(.+)"\s*$/m);
-  assert.ok(ruleMatch, "Missing router rule in traefik-decoy.yml");
-  const routerRule = ruleMatch[1]!;
-
-  const prefixMatch = routerRule.match(/PathPrefix\(`([^`]+)`\)/);
-  assert.ok(prefixMatch, "Missing PathPrefix in Traefik router rule");
-
-  const denyMatch = routerRule.match(/!\s*PathRegexp\(`([^`]+)`\)/);
-  assert.ok(denyMatch, "Missing !PathRegexp exclusion for private control routes in Traefik rule");
-  const rawRegex = denyMatch[1]!;
-  const isCaseInsensitive = rawRegex.startsWith("(?i)");
-  const denyRegex = new RegExp(isCaseInsensitive ? rawRegex.slice(4) : rawRegex, isCaseInsensitive ? "i" : "");
-
-  const mwMatch = raw.match(/middlewares:\s*\n\s*-\s*([a-z0-9-]+)/);
-  assert.ok(mwMatch, "Missing router middleware reference in traefik-decoy.yml");
-  const middlewareName = mwMatch[1]!;
-
-  const extractYamlMap = (sectionName: string): Record<string, string> => {
+  const extractNamedBlock = (name: string): string => {
     const lines = raw.split(/\r?\n/);
+    const startIdx = lines.findIndex((l) => l.trim() === `${name}:`);
+    assert.notEqual(startIdx, -1, `Missing YAML block "${name}:" in traefik-decoy.yml`);
+    const baseIndent = lines[startIdx]!.search(/\S/);
+    const block: string[] = [];
+    for (let i = startIdx + 1; i < lines.length; i++) {
+      const line = lines[i]!;
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const indent = line.search(/\S/);
+      if (indent <= baseIndent) break;
+      block.push(line);
+    }
+    return block.join("\n");
+  };
+
+  const extractYamlMapFrom = (source: string, sectionName: string): Record<string, string> => {
+    const lines = source.split(/\r?\n/);
     const startIdx = lines.findIndex((l) => l.trim() === `${sectionName}:`);
     if (startIdx === -1) return {};
     const baseIndent = lines[startIdx]!.search(/\S/);
@@ -174,9 +246,67 @@ function parseTraefikDecoyConfig(raw: string): ParsedTraefikConfig {
     return map;
   };
 
-  const reqHeaders = extractYamlMap("customRequestHeaders");
-  const resHeaders = extractYamlMap("customResponseHeaders");
-  const timeouts = extractYamlMap("forwardingTimeouts");
+  const extractMiddlewaresList = (block: string): string[] => {
+    const m = block.match(/middlewares:\s*\n((?:\s*-\s*[a-z0-9-]+\s*(?:\n|$))+)/);
+    if (!m) return [];
+    return m[1]!
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*-\s*/, "").trim())
+      .filter(Boolean);
+  };
+
+  const publicRouterBlock = extractNamedBlock("luregate-decoy");
+  const ruleMatch = publicRouterBlock.match(/^\s*rule:\s*"(.+)"\s*$/m);
+  assert.ok(ruleMatch, "Missing router rule in luregate-decoy");
+  const routerRule = ruleMatch[1]!;
+
+  const prefixMatch = routerRule.match(/PathPrefix\(`([^`]+)`\)/);
+  assert.ok(prefixMatch, "Missing PathPrefix in Traefik router rule");
+
+  const denyMatch = routerRule.match(/!\s*PathRegexp\(`([^`]+)`\)/);
+  assert.ok(denyMatch, "Missing !PathRegexp exclusion for private control routes in Traefik rule");
+  const rawRegex = denyMatch[1]!;
+  const isCaseInsensitive = rawRegex.startsWith("(?i)");
+  const denyRegex = new RegExp(isCaseInsensitive ? rawRegex.slice(4) : rawRegex, isCaseInsensitive ? "i" : "");
+
+  const routerMiddlewares = extractMiddlewaresList(publicRouterBlock);
+  assert.ok(routerMiddlewares.length >= 1, "Missing router middleware references in luregate-decoy");
+
+  const denyRouterBlock = extractNamedBlock("luregate-decoy-deny");
+  const denyRuleMatch = denyRouterBlock.match(/^\s*rule:\s*"(.+)"\s*$/m);
+  assert.ok(denyRuleMatch, "Missing router rule in luregate-decoy-deny");
+  const denyRouterRule = denyRuleMatch[1]!;
+  const denyRouterRegexMatch = denyRouterRule.match(/PathRegexp\(`([^`]+)`\)/);
+  assert.ok(denyRouterRegexMatch, "Missing PathRegexp in luregate-decoy-deny rule");
+  const rawDenyRouterRegex = denyRouterRegexMatch[1]!;
+  const denyRouterCI = rawDenyRouterRegex.startsWith("(?i)");
+  const denyRouterRegex = new RegExp(
+    denyRouterCI ? rawDenyRouterRegex.slice(4) : rawDenyRouterRegex,
+    denyRouterCI ? "i" : "",
+  );
+  const denyPriorityMatch = denyRouterBlock.match(/^\s*priority:\s*(\d+)\s*$/m);
+  assert.ok(denyPriorityMatch, "Missing priority in luregate-decoy-deny");
+  const denyServiceMatch = denyRouterBlock.match(/^\s*service:\s*(\S+)\s*$/m);
+  assert.ok(denyServiceMatch, "Missing service in luregate-decoy-deny");
+  const denyRouterMiddlewares = extractMiddlewaresList(denyRouterBlock);
+
+  const stripMwBlock = extractNamedBlock("luregate-strip-sensitive-headers");
+  const reqHeaders = extractYamlMapFrom(stripMwBlock, "customRequestHeaders");
+  const resHeaders = extractYamlMapFrom(stripMwBlock, "customResponseHeaders");
+  const timeouts = extractYamlMapFrom(raw, "forwardingTimeouts");
+
+  const denyHeadersBlock = extractNamedBlock("luregate-deny-headers");
+  const denyRouterResponseHeaders: Record<string, string> = {};
+  for (const [k, v] of Object.entries(extractYamlMapFrom(denyHeadersBlock, "customResponseHeaders"))) {
+    denyRouterResponseHeaders[k.toLowerCase()] = v;
+  }
+
+  const denyAllBlock = extractNamedBlock("luregate-deny-all");
+  const denyRouterAllowListRanges = [...denyAllBlock.matchAll(/^\s*-\s*"([^"]+)"\s*$/gm)].map((m) => m[1]!);
+
+  const inflightBlock = extractNamedBlock("luregate-decoy-inflight");
+  const inflightMatch = inflightBlock.match(/^\s*amount:\s*(\d+)\s*$/m);
+  assert.ok(inflightMatch, "Missing inFlightReq amount in luregate-decoy-inflight");
 
   const strippedRequestHeaders: string[] = [];
   const setRequestHeaders: Record<string, string> = {};
@@ -199,7 +329,16 @@ function parseTraefikDecoyConfig(raw: string): ParsedTraefikConfig {
     routerRule,
     publicPrefix: prefixMatch[1]!,
     denyRegex,
-    middlewareName,
+    middlewareName: "luregate-strip-sensitive-headers",
+    routerMiddlewares,
+    denyRouterRule,
+    denyRouterRegex,
+    denyRouterPriority: Number(denyPriorityMatch[1]),
+    denyRouterService: denyServiceMatch[1]!,
+    denyRouterMiddlewares,
+    denyRouterAllowListRanges,
+    denyRouterResponseHeaders,
+    inFlightReqAmount: Number(inflightMatch[1]),
     strippedRequestHeaders: strippedRequestHeaders.sort(),
     setRequestHeaders,
     strippedResponseHeaders: strippedResponseHeaders.sort(),
@@ -226,8 +365,13 @@ function createConfigDrivenProxyServer(
 
     if (mode === "nginx") {
       const cfg = config as ParsedNginxConfig;
-      if (cfg.denyRegex.test(pathname)) {
-        res.writeHead(cfg.denyStatus, { "content-type": "text/plain; charset=utf-8" });
+      const denyLoc = cfg.denyLocations.find((loc) => loc.regex.test(pathname));
+      if (denyLoc) {
+        const denyHeaders: Record<string, string> = { "content-type": "text/plain; charset=utf-8" };
+        for (const [h, v] of Object.entries(denyLoc.addedResponseHeaders)) {
+          denyHeaders[h] = v.replace(/\s+always$/, "");
+        }
+        res.writeHead(denyLoc.status, denyHeaders);
         res.end("Forbidden");
         return;
       }
@@ -238,6 +382,14 @@ function createConfigDrivenProxyServer(
       }
     } else {
       const cfg = config as ParsedTraefikConfig;
+      if (cfg.denyRouterRegex.test(pathname)) {
+        res.writeHead(403, {
+          "content-type": "text/plain; charset=utf-8",
+          ...cfg.denyRouterResponseHeaders,
+        });
+        res.end("Forbidden");
+        return;
+      }
       const matchesPublic = pathname.startsWith(cfg.publicPrefix) && !cfg.denyRegex.test(pathname);
       if (!matchesPublic) {
         res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
@@ -287,6 +439,9 @@ function createConfigDrivenProxyServer(
       for (const h of cfg.hiddenResponseHeaders) {
         delete responseHeaders[h];
       }
+      for (const [h, v] of Object.entries(cfg.addedResponseHeaders)) {
+        responseHeaders[h] = v.replace(/\s+always$/, "");
+      }
     } else {
       const cfg = config as ParsedTraefikConfig;
       for (const h of cfg.strippedResponseHeaders) {
@@ -331,25 +486,60 @@ test("Nginx and Traefik configs enforce exact header-stripping, timeout, control
   assert.equal(nginx.setRequestHeaders[PUBLIC_PROXY_MARKER_HEADER], "1");
   assert.equal(traefik.setRequestHeaders[PUBLIC_PROXY_MARKER_HEADER], "1");
 
-  // Response hardening parity (Set-Cookie stripped, caching disabled)
-  assert.deepEqual(nginx.hiddenResponseHeaders, ["set-cookie"]);
+  // Response hardening parity (Set-Cookie stripped, caching & buffering disabled, no-store always)
+  assert.deepEqual(nginx.hiddenResponseHeaders, ["cache-control", "set-cookie"]);
   assert.deepEqual(traefik.strippedResponseHeaders, ["set-cookie"]);
   assert.equal(nginx.publicProxyCacheOff, true);
+  assert.equal(nginx.publicProxyBufferingOff, true);
+  assert.equal(nginx.publicProxyNextUpstreamOff, true);
+  assert.equal(nginx.publicProxyInterceptErrorsOff, true);
+  assert.equal(nginx.addedResponseHeaders["cache-control"], "no-store always");
   assert.equal(traefik.setResponseHeaders["cache-control"], "no-store");
 
-  // Bounded upstream timeout parity (5s)
+  // Nginx minimal JSON error pages for 502/504 outages (no version banner or HTML leak)
+  assert.equal(nginx.publicErrorPages["502"], "@luregate_decoy_bad_gateway");
+  assert.equal(nginx.publicErrorPages["504"], "@luregate_decoy_gateway_timeout");
+  for (const [name, expectedStatus] of [
+    ["@luregate_decoy_bad_gateway", 502],
+    ["@luregate_decoy_gateway_timeout", 504],
+  ] as const) {
+    const errLoc = nginx.internalErrorLocations[name];
+    assert.ok(errLoc, `Missing internal error location ${name}`);
+    assert.equal(errLoc.internal, true);
+    assert.equal(errLoc.accessLogOff, true);
+    assert.equal(errLoc.status, expectedStatus);
+    assert.equal(errLoc.addedResponseHeaders["cache-control"], "no-store always");
+  }
+
+  // Bounded upstream timeout parity (5s) and Traefik concurrency guard
   assert.equal(nginx.timeouts.proxy_connect_timeout, "5s");
   assert.equal(nginx.timeouts.proxy_send_timeout, "5s");
   assert.equal(nginx.timeouts.proxy_read_timeout, "5s");
   assert.equal(traefik.timeouts.dialTimeout, "5s");
   assert.equal(traefik.timeouts.responseHeaderTimeout, "5s");
+  assert.ok(traefik.routerMiddlewares.includes("luregate-decoy-inflight"));
+  assert.ok(traefik.routerMiddlewares.includes("luregate-strip-sensitive-headers"));
+  assert.equal(traefik.inFlightReqAmount, 20);
 
-  // Control route exclusion parity across exact, trailing slash, subpath, and case variants
+  // Explicit 403 deny parity for private control and opt-in /metrics routes
   assert.equal(nginx.denyStatus, 403);
   assert.equal(nginx.publicPrefix, "/decoy/");
   assert.equal(traefik.publicPrefix, "/decoy/");
+  assert.equal(traefik.denyRouterPriority, 1000);
+  assert.equal(traefik.denyRouterService, "noop@internal");
+  assert.deepEqual(traefik.denyRouterMiddlewares, ["luregate-deny-headers", "luregate-deny-all"]);
+  assert.deepEqual(traefik.denyRouterAllowListRanges, ["192.0.2.0/32"]);
+  assert.equal(traefik.denyRouterResponseHeaders["cache-control"], "no-store");
+  assert.match(traefikRaw, /ipWhiteList/i, "traefik-decoy.yml should document Traefik v2/v3 version nuance");
+  assert.match(traefikRaw, /rejectStatusCode/i, "traefik-decoy.yml should document Traefik v3.1+ note");
+  assert.match(traefikRaw, /respondingTimeouts\.readTimeout/, "traefik-decoy.yml should document body-read timeout nuance");
 
-  const mustDeny = [
+  for (const loc of nginx.denyLocations) {
+    assert.equal(loc.status, 403);
+    assert.equal(loc.addedResponseHeaders["cache-control"], "no-store always");
+  }
+
+  const mustDenyControl = [
     "/decoy/self-test",
     "/decoy/self-test/",
     "/decoy/self-test/extra",
@@ -358,19 +548,44 @@ test("Nginx and Traefik configs enforce exact header-stripping, timeout, control
     "/decoy/exercise/",
     "/decoy/EXERCISE/check",
   ];
-  for (const path of mustDeny) {
+  const mustDenyMetrics = [
+    "/decoy/metrics",
+    "/decoy/metrics/",
+    "/decoy/METRICS",
+    "/decoy/metrics/sub",
+    "/metrics",
+    "/metrics/",
+    "/METRICS",
+    "/metrics/prometheus",
+  ];
+  for (const path of mustDenyControl) {
     assert.equal(nginx.denyRegex.test(path), true, `Nginx must deny ${path}`);
-    assert.equal(traefik.denyRegex.test(path), true, `Traefik must deny ${path}`);
+    assert.equal(traefik.denyRegex.test(path), true, `Traefik public router must exclude ${path}`);
+    assert.equal(traefik.denyRouterRegex.test(path), true, `Traefik deny router must match ${path}`);
+  }
+  for (const path of mustDenyMetrics) {
+    assert.equal(
+      nginx.denyLocations.some((loc) => loc.regex.test(path)),
+      true,
+      `Nginx must explicitly deny ${path} with 403`,
+    );
+    assert.equal(traefik.denyRouterRegex.test(path), true, `Traefik deny router must match ${path}`);
   }
 
   const mustAllow = [
     "/decoy/export-archive",
     "/decoy/export-archive/request",
     "/decoy/export-archive/redeem",
+    "/decoy/export-archive/metrics-note",
   ];
   for (const path of mustAllow) {
-    assert.equal(nginx.denyRegex.test(path), false, `Nginx must allow ${path}`);
+    assert.equal(
+      nginx.denyLocations.some((loc) => loc.regex.test(path)),
+      false,
+      `Nginx must allow ${path}`,
+    );
     assert.equal(traefik.denyRegex.test(path), false, `Traefik must allow ${path}`);
+    assert.equal(traefik.denyRouterRegex.test(path), false, `Traefik deny router must not match ${path}`);
   }
 
   // Log confidentiality safeguards
@@ -380,9 +595,39 @@ test("Nginx and Traefik configs enforce exact header-stripping, timeout, control
   assert.match(traefikRaw, /defaultMode:\s*drop/);
   assert.match(traefikRaw, /headers:\s*\n\s*#\s*defaultMode:\s*drop/);
 
-  // Compose service stays bound to loopback and disables local inbox by default
+  // Compose service stays bound to loopback, sets resource limits, disables local inbox and observability by default
   assert.match(composeRaw, /"127\.0\.0\.1:4040:4040"/);
   assert.match(composeRaw, /LUREGATE_LOCAL_INBOX:\s*"\$\{LUREGATE_LOCAL_INBOX:-false\}"/);
+  assert.match(composeRaw, /^\s*mem_limit:\s*256m\s*$/m);
+  assert.match(composeRaw, /^\s*cpus:\s*0\.5\s*$/m);
+  for (const envVar of [
+    "LUREGATE_METRICS_ENABLED",
+    "LUREGATE_METRICS_PATH",
+    "LUREGATE_OTEL_ENABLED",
+    "LUREGATE_OTEL_ENDPOINT",
+    "LUREGATE_OTEL_HEADERS_JSON",
+    "LUREGATE_OTEL_SERVICE_NAME",
+    "LUREGATE_OTEL_TIMEOUT_MS",
+    "LUREGATE_SYSLOG_ENABLED",
+    "LUREGATE_SYSLOG_PROTOCOL",
+    "LUREGATE_SYSLOG_HOST",
+    "LUREGATE_SYSLOG_PORT",
+    "LUREGATE_SYSLOG_APP_NAME",
+    "LUREGATE_SYSLOG_HOSTNAME",
+    "LUREGATE_SYSLOG_FACILITY",
+    "LUREGATE_SYSLOG_TIMEOUT_MS",
+  ]) {
+    assert.match(
+      composeRaw,
+      new RegExp(`^\\s*#\\s*${envVar}:`, "m"),
+      `docker-compose.yml should document ${envVar} as commented-out opt-in`,
+    );
+    assert.doesNotMatch(
+      composeRaw,
+      new RegExp(`^\\s*${envVar}:`, "m"),
+      `docker-compose.yml must not enable ${envVar} by default`,
+    );
+  }
 });
 
 test("Nginx and Traefik proxy pipelines produce identical sanitized headers and response hardening on live HTTP traffic", async () => {
@@ -464,6 +709,9 @@ test("private control routes are authorized locally, refused on public proxies a
     releaseVersion: "0.1.0-test",
     testSecret: fakeTestSecret,
     enableLocalInbox: true,
+    observability: {
+      metrics: { enabled: true },
+    },
   });
 
   // Mount a declarative scenario to verify public proxy header blocks test-channel escalation there too
@@ -491,10 +739,10 @@ test("private control routes are authorized locally, refused on public proxies a
   const traefikProxy = await listenLocal(createConfigDrivenProxyServer("traefik", traefik, decoy.url));
 
   try {
-    // 1. Public proxies MUST refuse all private control routes even with valid X-Luregate-Test-Secret
-    for (const [name, proxyUrl, expectedControlStatus] of [
-      ["nginx", nginxProxy.url, 403],
-      ["traefik", traefikProxy.url, 404],
+    // 1. Public proxies MUST refuse all private control and metrics routes with 403 + no-store even with valid X-Luregate-Test-Secret
+    for (const [name, proxyUrl] of [
+      ["nginx", nginxProxy.url],
+      ["traefik", traefikProxy.url],
     ] as const) {
       for (const controlPath of [
         "/decoy/self-test",
@@ -503,12 +751,19 @@ test("private control routes are authorized locally, refused on public proxies a
         "/decoy/exercise",
         "/decoy/exercise/",
         "/decoy/EXERCISE",
+        "/decoy/metrics",
+        "/decoy/metrics/",
+        "/decoy/METRICS",
+        "/metrics",
+        "/metrics/",
+        "/METRICS",
       ]) {
         const res = await fetch(`${proxyUrl}${controlPath}`, {
-          method: "POST",
+          method: controlPath.toLowerCase().includes("metrics") ? "GET" : "POST",
           headers: { "x-luregate-test-secret": fakeTestSecret },
         });
-        assert.equal(res.status, expectedControlStatus, `${name} must block ${controlPath}`);
+        assert.equal(res.status, 403, `${name} must return 403 for ${controlPath}`);
+        assert.equal(res.headers.get("cache-control"), "no-store", `${name} must set no-store on ${controlPath}`);
       }
 
       const healthPublic = await fetch(`${proxyUrl}/health`);
@@ -524,6 +779,8 @@ test("private control routes are authorized locally, refused on public proxies a
     for (const [method, path] of [
       ["GET", "/health"],
       ["GET", "/inbox"],
+      ["GET", "/metrics"],
+      ["GET", "/metrics/"],
       ["POST", "/decoy/self-test"],
       ["POST", "/decoy/self-test/"],
       ["POST", "/decoy/exercise"],
@@ -540,6 +797,11 @@ test("private control routes are authorized locally, refused on public proxies a
     }
     assert.equal(engine.getStats().testAlertsEmitted, 0);
     assert.equal(engine.getStats().operationalAlertsEmitted, 0);
+
+    // Direct private loopback access to /metrics succeeds when opt-in metrics are enabled
+    const privateMetrics = await fetch(`${decoy.url}/metrics`);
+    assert.equal(privateMetrics.status, 200);
+    assert.match(await privateMetrics.text(), /luregate_decoy_enabled/);
 
     // Defense-in-depth on declarative scenario: valid test secret cannot suppress operational alert via public proxy
     const scenarioTrap = await fetch(`${decoy.url}/decoy/internal-probe-test/trap`, {
