@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: luregate-decoy
+  namespace: luregate-decoy
+  labels:
+    app.kubernetes.io/name: luregate-decoy
+    app.kubernetes.io/component: decoy
+spec:
+  # Single memory-backed replica only. Shared storage across multiple replicas is not validated yet.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: luregate-decoy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: luregate-decoy
+        app.kubernetes.io/component: decoy
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: luregate-decoy
+          # Replace with your verified image repository and pin by SHA256 digest in production:
+          # e.g. ghcr.io/OWNER/luregate-decoy@sha256:<verified-digest>
+          image: ghcr.io/OWNER/luregate-decoy:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 4040
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: PORT
+              value: "4040"
+            - name: LUREGATE_DECOY_ENABLED
+              value: "true"
+            - name: LUREGATE_ENV
+              value: "staging"
+            - name: LUREGATE_RELEASE_VERSION
+              value: "0.1.0"
+            - name: LUREGATE_TOKEN_TTL_SECONDS
+              value: "600"
+            - name: LUREGATE_DEDUP_WINDOW_SECONDS
+              value: "600"
+            - name: LUREGATE_MAX_RPM
+              value: "60"
+            - name: LUREGATE_LOCAL_INBOX
+              value: "false"
+            - name: LUREGATE_KILL_SWITCH_FILE
+              value: "/run/luregate/DISABLE"
+            - name: LUREGATE_TEST_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: luregate-decoy-secrets
+                  key: LUREGATE_TEST_SECRET
+                  optional: true
+            - name: LUREGATE_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: luregate-decoy-secrets
+                  key: LUREGATE_WEBHOOK_URL
+                  optional: true
+            - name: LUREGATE_TEST_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: luregate-decoy-secrets
+                  key: LUREGATE_TEST_WEBHOOK_URL
+                  optional: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: killswitch
+              mountPath: /run/luregate
+      volumes:
+        - name: killswitch
+          emptyDir: {}

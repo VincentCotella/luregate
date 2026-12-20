@@ -1,0 +1,63 @@
+[Unit]
+Description=Luregate Decoy Service (isolated, single memory-backed instance)
+Documentation=https://github.com/VincentCotella/luregate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+RuntimeDirectory=luregate-decoy
+RuntimeDirectoryMode=0755
+WorkingDirectory=/opt/luregate-decoy
+
+# Safe defaults (bind strictly to loopback; put behind a hardened reverse proxy).
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=4040
+Environment=LUREGATE_KILL_SWITCH_FILE=/run/luregate-decoy/DISABLE
+
+# Operator secrets and overrides (must be owned by root:root with mode 0600).
+EnvironmentFile=/etc/luregate-decoy/luregate-decoy.env
+
+ExecStart=/usr/bin/node /opt/luregate-decoy/dist/bin.js
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+
+# Resource bounds (single memory-backed instance)
+MemoryMax=256M
+TasksMax=64
+
+# Hardening & isolation
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+# Node.js V8 JIT requires executable writable memory pages (RWX), so do NOT enable
+# MemoryDenyWriteExecute=yes for this unit.
+MemoryDenyWriteExecute=no
+
+# Logs go to systemd journal; @luregate/decoy emits redacted JSON log entries only.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=luregate-decoy
+
+[Install]
+WantedBy=multi-user.target

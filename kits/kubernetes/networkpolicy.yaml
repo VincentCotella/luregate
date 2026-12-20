@@ -1,0 +1,44 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: luregate-decoy
+  namespace: luregate-decoy
+  labels:
+    app.kubernetes.io/name: luregate-decoy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: luregate-decoy
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow TCP 4040 only from explicitly labeled ingress namespaces/controllers.
+    # Label your ingress controller namespace before applying:
+    #   kubectl label namespace <ingress-ns> luregate.dev/ingress-allowed=true
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              luregate.dev/ingress-allowed: "true"
+      ports:
+        - protocol: TCP
+          port: 4040
+  egress:
+    # Allow DNS resolution only (kube-system CoreDNS / kube-dns).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow outbound HTTPS (443) for optional alert webhooks.
+    # Tighten this rule with ipBlock CIDRs for your webhook receiver in production.
+    - ports:
+        - protocol: TCP
+          port: 443

@@ -1,0 +1,56 @@
+# Example Ingress manifest for ingress-nginx.
+# WARNING: The annotations below are controller-specific to ingress-nginx and require
+# allow-snippet-annotations to be enabled on the controller. If you use Traefik, Cilium,
+# Envoy Gateway, or another controller, translate every rule before exposing /decoy/:
+# - Deny /decoy/self-test and /decoy/exercise (case-insensitive, trailing slash, subpaths).
+# - Never route /health or /inbox publicly.
+# - Set X-Luregate-Public-Proxy: 1 and strip all 8 sensitive request headers.
+# - Set Cache-Control: no-store and strip Set-Cookie on responses.
+# - Bound upstream timeouts to 5s.
+# - Disable or strictly redact access logs.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: luregate-decoy
+  namespace: luregate-decoy
+  labels:
+    app.kubernetes.io/name: luregate-decoy
+  annotations:
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "5"
+    nginx.ingress.kubernetes.io/server-snippet: |
+      location ~* ^/decoy/(self-test|exercise)(/|$) {
+          access_log off;
+          return 403;
+      }
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      access_log off;
+      proxy_cache off;
+      proxy_set_header X-Luregate-Public-Proxy "1";
+      proxy_set_header Cookie "";
+      proxy_set_header Authorization "";
+      proxy_set_header Proxy-Authorization "";
+      proxy_set_header X-Luregate-Test-Secret "";
+      proxy_set_header X-Api-Key "";
+      proxy_set_header X-Auth-Token "";
+      proxy_set_header X-CSRF-Token "";
+      proxy_set_header X-XSRF-Token "";
+      proxy_hide_header Set-Cookie;
+      add_header Cache-Control "no-store" always;
+spec:
+  ingressClassName: nginx
+  rules:
+    # Replace with your staging hostname before enabling.
+    - host: decoy.example.invalid
+      http:
+        paths:
+          - path: /decoy/
+            pathType: Prefix
+            backend:
+              service:
+                name: luregate-decoy
+                port:
+                  number: 4040

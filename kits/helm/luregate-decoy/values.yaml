@@ -1,0 +1,91 @@
+# Single memory-backed replica only.
+# Setting replicaCount > 1 causes template rendering to fail because shared storage
+# across multiple replicas is not validated yet.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/OWNER/luregate-decoy
+  # Defaults to .Chart.AppVersion when empty and digest is not set.
+  tag: ""
+  # Strongly recommended in production: pin to a verified sha256 digest (e.g. "sha256:...").
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Name of an existing Kubernetes Secret providing optional keys:
+# LUREGATE_TEST_SECRET, LUREGATE_WEBHOOK_URL, LUREGATE_TEST_WEBHOOK_URL.
+# Zero inline secrets are supported by this chart.
+existingSecret: ""
+
+automountServiceAccountToken: false
+
+config:
+  enabled: true
+  env: staging
+  releaseVersion: "0.1.0"
+  tokenTtlSeconds: 600
+  dedupWindowSeconds: 600
+  maxRpm: 60
+  localInbox: false
+  killSwitchFile: /run/luregate/DISABLE
+
+service:
+  type: ClusterIP
+  port: 4040
+
+timeouts:
+  connectSeconds: 5
+  sendSeconds: 5
+  readSeconds: 5
+
+# Disabled by default so operators opt in after confirming controller-specific annotations
+# and updating the staging hostname.
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: decoy.example.invalid
+      paths:
+        - path: /decoy/
+          pathType: Prefix
+  tls: []
+
+networkPolicy:
+  enabled: true
+  ingressNamespaceLabels:
+    luregate.dev/ingress-allowed: "true"
+  allowWebhookEgress: true
+  webhookEgressCidrs: []
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

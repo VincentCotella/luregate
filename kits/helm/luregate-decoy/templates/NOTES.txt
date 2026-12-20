@@ -1,0 +1,23 @@
+Luregate Decoy has been deployed as a single memory-backed replica ({{ include "luregate-decoy.fullname" . }}).
+
+{{- if not .Values.image.digest }}
+
+WARNING: image.digest is empty. Pin the container image by SHA256 digest in production.
+{{- end }}
+
+{{- if .Values.ingress.enabled }}
+
+WARNING: Ingress is enabled with ingress-nginx-specific annotations. Verify your controller
+denies /decoy/self-test and /decoy/exercise, never routes /health or /inbox, strips sensitive
+request headers, enforces Cache-Control: no-store, strips Set-Cookie, and disables access logs.
+{{- end }}
+
+Verify over port-forward (keeps control routes off public ingress):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "luregate-decoy.fullname" . }} 4040:{{ .Values.service.port }}
+  curl -sf http://127.0.0.1:4040/health
+
+Hot kill-switch:
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "luregate-decoy.fullname" . }} -- touch {{ .Values.config.killSwitchFile }}
+
+Clean uninstall:
+  helm uninstall {{ .Release.Name }} -n {{ .Release.Namespace }}
