@@ -1,0 +1,16 @@
+{
+  "name": "luregate-edge-workerd-test",
+  "private": true,
+  "description": "Isolated optional compatibility tests running kits/edge/cloudflare-worker.mjs under the real local Cloudflare workerd runtime.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test workerd.test.mjs"
+  },
+  "devDependencies": {
+    "workerd": "1.20261217.1"
+  }
+}

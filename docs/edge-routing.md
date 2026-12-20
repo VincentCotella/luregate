@@ -12,11 +12,27 @@ The kits are written against the **Web Fetch API only** — `Request`, `Response
 | [`kits/edge/cloudflare-worker.mjs`](../kits/edge/cloudflare-worker.mjs) | Cloudflare Workers module: maps `env.LUREGATE_*` bindings to the config |
 | [`kits/edge/vercel-edge-middleware.mjs`](../kits/edge/vercel-edge-middleware.mjs) | Vercel Edge middleware factory: `createLuregateEdgeMiddleware(options)` |
 | [`kits/edge/edge-kits.test.mjs`](../kits/edge/edge-kits.test.mjs) | Static guarantees and functional parity on a simulated runtime |
+| [`kits/edge/workerd-test/`](../kits/edge/workerd-test/README.md) | Optional isolated compatibility suite running `cloudflare-worker.mjs` under local `workerd` |
 
 ## Verification Command
 
 ```bash
 node --test kits/edge/edge-kits.test.mjs
+```
+
+To run the optional local `workerd` compatibility suite (isolated dependencies, no root package impact,
+no external egress):
+
+```bash
+cd kits/edge/workerd-test
+npm ci --no-audit --no-fund
+npm test
+```
+
+Cleanup:
+
+```bash
+rm -rf kits/edge/workerd-test/node_modules
 ```
 
 ## Request Flow
@@ -127,18 +143,71 @@ separates what has been verified from what has not.
 - business application availability and header integrity during a Decoy outage, with and without
   `appOrigin`; `passthrough` hook delegation for the Vercel factory.
 
-### Not yet been executed — native runtimes
+### Tested — local Cloudflare `workerd` runtime
 
-| Runtime | Status | What a native run must confirm |
+[`kits/edge/workerd-test/workerd.test.mjs`](../kits/edge/workerd-test/workerd.test.mjs) runs the verbatim
+[`cloudflare-worker.mjs`](../kits/edge/cloudflare-worker.mjs) and [`luregate-edge.mjs`](../kits/edge/luregate-edge.mjs)
+modules directly under the real local **`workerd`** binary using a temporary Cap'n Proto configuration
+(no bundler, no Cloudflare account, no external egress). Dependencies are pinned and isolated in
+[`kits/edge/workerd-test/package.json`](../kits/edge/workerd-test/package.json) and its lockfile, outside
+the root workspace.
+
+| Detail | Value |
+| --- | --- |
+| Run date | `2026-12-20` |
+| `workerd` npm package | `1.20261217.1` (exact pin) |
+| Runtime reported by `workerd --version` | `workerd 2026-12-17` (V8 `16.0.141.12`) |
+| Worker `compatibilityDate` | `2025-06-01` |
+| Test runner / platform | Node.js `v26.13.1`, npm `11.20.0`, Linux `x86_64` |
+| Reproduce | `cd kits/edge/workerd-test && npm ci --no-audit --no-fund && npm test` |
+| Cleanup | `rm -rf kits/edge/workerd-test/node_modules` |
+
+What the local `workerd` run verified (11 tests, 11 passing):
+
+- **Private routes and metrics:** all 31 normalized/encoded/slash/dot-segment variants (GET/POST) plus
+  `HEAD /health` return `403`, `Content-Type: application/json`, `Cache-Control: no-store`,
+  `{"error":"Forbidden"}` with zero calls to either mock upstream (sent as raw HTTP/1.1 targets so
+  `undici` does not pre-normalize them).
+- **Public Decoy forwarding:** `/decoy/*` requests forward method, case-sensitive paths
+  (`/decoy/redeem/AbC123`, `/DECOY/Beacon`), percent-encoded path/query (`/decoy/redeem/AbC%2F123?token=XyZ%3D1`),
+  and bodies including `Transfer-Encoding: chunked` streaming bodies (`duplex: "half"`).
+- **Header boundary:** all 8 sensitive request headers (including lowercase duplicates) and transport
+  framing headers are stripped; `X-Luregate-Public-Proxy: 1` overwrites client values; `Host` is rewritten
+  to the upstream host; unrelated upstream headers such as `X-Decoy-Debug` pass through.
+- **Response hardening:** multi-value `Set-Cookie` headers are removed and `Cache-Control: no-store` is
+  forced on `200`, `403`, `503` and `302` Decoy responses, with `redirect: "manual"` preventing redirects
+  from being followed.
+- **Non-Decoy application pass-through:** both `LUREGATE_APP_ORIGIN` rewriting and omitted-origin
+  `fetch(request)` continuation preserve method, path, query, body, `Cookie`, `Authorization`, `302`
+  redirects, `Set-Cookie` and `Cache-Control: private` without setting `X-Luregate-Public-Proxy`.
+- **Upstream outages and misconfiguration:** hanging Decoy yields minimal `504` within the `150 ms`
+  timeout and aborts the loopback upstream socket; TCP reset and unreachable loopback port yield minimal
+  `502`; missing or malformed `LUREGATE_DECOY_ORIGIN` fails closed with `502` and zero upstream calls;
+  malformed `LUREGATE_APP_ORIGIN` fails loudly (`5xx`) without forwarding; business app routes stay `200`
+  during Decoy outages; no internal host, synthetic secret, error class or stack trace leaks.
+- **No external egress:** every Worker service runs behind a `globalOutbound` loopback guard with a
+  `deny-egress` fallback; an intentional `https://external.example.invalid` probe is blocked inside the
+  guard (returning minimal `502` without leaking the origin) and no request reaches `deny-egress`.
+
+**Result:** no compatibility issue was reproduced in `cloudflare-worker.mjs` or `luregate-edge.mjs`, so
+no runtime code changes were made and parity with `vercel-edge-middleware.mjs` is unchanged.
+
+> Note: `npm install` in `kits/edge/workerd-test/` prints npm's `install-scripts` notice for
+> `workerd@1.20261217.1` (`postinstall: node install.js`); the platform binary package
+> `@cloudflare/workerd-linux-64` runs directly without requiring script approval on Linux `x86_64`.
+
+### Not yet been executed — hosted & other native runtimes
+
+| Runtime | Status | What remains to confirm |
 | --- | --- | --- |
-| **workerd** — Wrangler (`wrangler dev`, `wrangler deploy`) | **not yet been executed** | `env` binding names and string typing; `Request` with `duplex: "half"` streaming bodies; multi-value `Set-Cookie` deletion; `AbortController` → `504` timing; `fetch(request)` to the origin behind a route; `request.url` percent-encoding preservation; CPU/wall-time limits |
+| **Cloudflare Workers hosted** — Wrangler (`wrangler dev`, `wrangler deploy`) | **not yet been executed** | Route binding on a real hostname, TLS/origin reachability behind `fetch(request)`, Cloudflare Tunnel / private network access to Decoy, platform CPU/wall-time limits, service bindings (not implemented) |
 | **Vercel Edge Runtime** (Next.js `middleware.js` on a real deployment) | **not yet been executed** | `process.env` inlining in the user wrapper; `NextResponse.next()` through the `passthrough` hook; `matcher` coverage of case and duplicate-slash variants; header guard behavior; timeout and body streaming |
 | **Deno Deploy** | **not yet been executed** | No entry point is shipped; the core uses only Web APIs, so a thin wrapper plus the same test matrix would be required before any claim |
 
-Until those runs exist, treat the Edge kits as **reference configurations with simulated-runtime
-coverage only**. The native runs should reuse the same request table and failure injection (hanging
-upstream, throwing upstream, multi-cookie upstream) so results are comparable across runtimes, and
-each should be recorded here with the runtime version and the date.
+Until those hosted/native runs exist, do not claim hosted Cloudflare Workers validation, native Vercel
+Edge Runtime validation, or Deno Deploy support. Future runs should reuse the same request table and
+failure injection (hanging upstream, throwing upstream, multi-cookie upstream) and record runtime
+version and date here.
 
 ## Operational Behavior
 
@@ -163,6 +232,6 @@ Edge kits are pure routing layers: removing them never touches the Decoy, its da
 ## Out of Scope
 
 - A Cloudflare service binding or Durable Object–based Decoy origin, and an mTLS or Cloudflare Access–protected Decoy origin.
-- A Deno Deploy entry point and the native runtime compatibility runs listed above.
+- A Deno Deploy entry point and the hosted Cloudflare Workers / Vercel Edge Runtime compatibility runs listed above.
 - Explicit concurrency capping (`inFlightReq` equivalent), rate limiting and total body-read deadlines.
-- Wiring `kits/edge/edge-kits.test.mjs` into the root `npm test` script, the coverage map and the adapter support-level table.
+- Wiring `kits/edge/edge-kits.test.mjs` into the root `npm test` script, the coverage map and the adapter support-level table (the optional `kits/edge/workerd-test/` suite also stays separate from root `npm test`).
