@@ -19,16 +19,20 @@ Mount `@luregate/decoy` behind an existing Caddy v2 (`>= 2.7`) server with the s
 sudo install -m 0644 kits/caddy/Caddyfile.decoy /etc/caddy/Caddyfile.decoy
 ```
 
-2. Import the snippet inside your staging site block in `/etc/caddy/Caddyfile`:
+2. Import the snippet file at the top level of `/etc/caddy/Caddyfile` and invoke `luregate_decoy` inside your staging site block:
 
 ```caddyfile
 import /etc/caddy/Caddyfile.decoy
 
 staging.example.invalid {
     import luregate_decoy
-    # ... existing app handlers ...
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
 }
 ```
+
+Wrapping the existing application handler in `handle { ... }` makes fallback ordering explicit. A bare `reverse_proxy` also runs after the snippet's `handle` blocks. The snippet defaults its decoy upstream to `127.0.0.1:4040`; set `LUREGATE_DECOY_UPSTREAM` in Caddy's environment only if Decoy listens on a different loopback address.
 
 3. Validate and reload Caddy:
 
@@ -66,12 +70,29 @@ Also verify the private control plane locally on loopback:
 luregate self-test --url http://127.0.0.1:4040 --secret "$LUREGATE_TEST_SECRET" --expect-version "0.1.0"
 ```
 
+## 2.1 Local integration test (real Caddy v2)
+
+[`caddy-lifecycle.test.mjs`](./caddy-lifecycle.test.mjs) imports [`Caddyfile.decoy`](./Caddyfile.decoy) directly, validates it with Caddy v2, starts an isolated loopback-only Caddy instance with temporary config/data/logs and mock upstream servers (`auto_https off`, no system files, no external network), exercises activation and removal via `caddy reload`, checks private routes (including `/metrics` and `/decoy/metrics`), header stripping, `Cache-Control: no-store`, `log_skip`, and verifies cleanup even when an error is thrown.
+
+Run it explicitly (a missing binary fails the test instead of skipping):
+
+```bash
+# Using caddy on PATH:
+node --test kits/caddy/caddy-lifecycle.test.mjs
+
+# Or pointing at a verified temporary binary:
+CADDY_BIN=/path/to/caddy node --test kits/caddy/caddy-lifecycle.test.mjs
+```
+
+Validated against official Caddy `v2.11.9` (`h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=`) on Linux `x86_64`, unpacked in a private temporary directory after verifying both the official release SHA-512 checksum (`caddy_2.11.9_checksums.txt`) and the release archive SHA-256 (`5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb`).
+
 ## Limitations
 
 - **Shared-site `/metrics` conflict:** blocking `^/metrics(/|$)` applies to the entire Caddy site block. If your business application exposes its own `/metrics` endpoint on the same hostname, narrow the matcher to `(?i)^/+decoy/+(self-test|exercise|metrics)(/|$)` (or scope it by hostname) and keep Decoy metrics strictly on a private-only interface.
 - Both private route matchers cover duplicate slashes, including `/decoy//metrics`. Decoy checks the public proxy marker independently.
 - **Caddy version requirement:** `log_skip` requires Caddy `>= 2.7`.
-- **Static verification only in CI without Caddy:** `kits/deploy-kits.test.mjs` skips `caddy validate` when the `caddy` binary is not installed; always run `caddy validate` on the target host before reloading.
+- **Integration test scope:** [`caddy-lifecycle.test.mjs`](./caddy-lifecycle.test.mjs) exercises plain HTTP on loopback (`auto_https off`) with mock app and decoy servers and `caddy reload` over a loopback admin port. It does not test TLS/ACME, HTTP/3, systemd reloads, real `@luregate/decoy` responses, or upstream timeout firing.
+- **Static verification only in CI without Caddy:** `kits/deploy-kits.test.mjs` skips `caddy validate` when the `caddy` binary is not installed; a skipped check does not count as real validation. Always run `caddy validate` (or `caddy-lifecycle.test.mjs` with a real Caddy v2 binary) before reloading a target host.
 
 ## 3. Instant kill-switch
 
