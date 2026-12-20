@@ -569,3 +569,75 @@ test("CLI --offline handles ok-with-skips, clean local ok, schemaVersion 1.0 CFG
     rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test("check accepts one --scanner-db-age per tool and rejects unsafe or ambiguous values before execution", async () => {
+  const valid = parseCheckArgs([
+    "--scanner-db-age", "trivy:default:db/trivy.json",
+    "--scanner-db-age=gitleaks:0:metadata/rules file.json",
+  ]);
+  assert.ok(valid.ok);
+  assert.deepEqual(valid.value.scannerDbAge, {
+    trivy: { metadataPath: "db/trivy.json" },
+    gitleaks: { metadataPath: "metadata/rules file.json", maxAgeMs: 0 },
+  });
+
+  for (const value of [
+    "", "trivy", "unknown:0:db.json", "constructor:0:db.json", "trivy:-1:db.json",
+    "trivy:1.5:db.json", "trivy:1e2:db.json", "trivy:9007199254740992:db.json",
+    "trivy:0:", "trivy:0:   ", "trivy:0:../private-sentinel", "trivy:0:dir/../metadata.json",
+    "trivy:0:/private-sentinel", "trivy:0:C:\\private-sentinel", "trivy:0:dir\\..\\file",
+  ]) {
+    const result = parseCheckArgs(["--scanner-db-age", value]);
+    assert.ok(!result.ok, value);
+    assert.doesNotMatch(result.error, /private-sentinel/);
+  }
+
+  const out: string[] = [];
+  const status = await runCheckCommand([
+    "--json", "--scanner-db-age", "trivy:10:one.json", "--scanner-db-age=trivy:20:two.json",
+  ], {
+    runChecks: async () => assert.fail("duplicate policy must fail before execution"),
+    writeStdout: (s) => out.push(s),
+  });
+  assert.equal(status, 2);
+  assert.equal(JSON.parse(out.join("")).error.code, "CLI_USAGE_ERROR");
+});
+
+test("check gates a fake scanner on target-relative metadata without probing on stale, missing or offline runs", async (t) => {
+  const sandbox = makeFakeScannerSandbox();
+  t.after(sandbox.cleanup);
+  const target = join(sandbox.homeDir, "app");
+  mkdirSync(target);
+  writeFileSync(join(target, "luregate.config.json"), JSON.stringify({
+    schemaVersion: "0.1.0", projectName: "freshness", secrets: { enabled: false },
+    scanners: [{ tool: "trivy", required: true }],
+  }));
+  const env = { PATH: sandbox.binDir, HOME: sandbox.homeDir, NO_COLOR: "1" };
+  const args = ["check", "app", "--json", "--scanner-db-age", "trivy:60000:trivy.json"];
+  const file = join(target, "trivy.json");
+  for (const [metadata, expected] of [
+    [undefined, "EXT-TRIVY-DB-UNKNOWN"],
+    ["{private-sentinel", "EXT-TRIVY-DB-INVALID"],
+    ['{"UpdatedAt":"2000-01-01T00:00:00Z"}', "EXT-TRIVY-DB-STALE"],
+  ] as const) {
+    if (metadata !== undefined) writeFileSync(file, metadata);
+    const res = await runCliAsync(args, sandbox.homeDir, env);
+    assert.equal(res.status, 2, res.stdout);
+    assert.equal(res.stderr, "");
+    assert.doesNotMatch(res.stdout, /private-sentinel/);
+    const report = JSON.parse(res.stdout);
+    assert.equal(report.outcome, "incomplete");
+    assert.equal(report.findings[0].ruleId, expected);
+    assert.deepEqual(readdirSync(sandbox.markerDir), []);
+  }
+  const offline = await runCliAsync([...args, "--offline"], sandbox.homeDir, env);
+  assert.equal(offline.status, 2);
+  assert.equal(JSON.parse(offline.stdout).findings[0].ruleId, "EXT-TRIVY-OFFLINE");
+  assert.deepEqual(readdirSync(sandbox.markerDir), []);
+
+  writeFileSync(file, JSON.stringify({ UpdatedAt: new Date().toISOString() }));
+  const fresh = await runCliAsync(args, sandbox.homeDir, env);
+  assert.equal(fresh.status, 0, fresh.stdout);
+  assert.equal(JSON.parse(fresh.stdout).summary.passed, 1);
+  assert.deepEqual(readdirSync(sandbox.markerDir), ["trivy.log"]);
+});

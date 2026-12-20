@@ -500,11 +500,13 @@ function runUntrustedFixtureSentinelChecks(repoRoot, cliPath, probePort, sentine
 
     // The same inputs must stop at the application guard before hitting OS limits.
     for (const [dir, ruleId] of [[apiUrlDir, "AUTH-00"], [nucleiDir, "EXT-NUCLEI-OFFLINE"]]) {
-      const offline = runCli(cliPath, ["check", "--offline", "--json"], dir);
+      const policy = dir === nucleiDir ? ["--scanner-db-age", "nuclei:default:absent.json"] : [];
+      const offline = runCli(cliPath, ["check", "--offline", "--json", ...policy], dir);
       assert.equal(offline.status, 2);
       assertNoSentinelLeak(offline.stdout + offline.stderr, sentinelValues, ruleId);
       const report = JSON.parse(offline.stdout);
       assert.equal(report.outcome, "incomplete");
+      assert.ok(!report.findings.some((finding) => finding.ruleId.startsWith("EXT-NUCLEI-DB-")));
       const blocked = report.findings.find((finding) => finding.ruleId === ruleId);
       assert.equal(blocked?.status, "incomplete");
       assert.match(blocked.summary, /offline mode/i);

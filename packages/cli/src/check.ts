@@ -5,11 +5,14 @@ import {
   formatMarkdownReport,
   formatSarifReport,
   formatTerminalReport,
+  isExternalScannerTool,
   renderReport,
   runChecksAsync,
   runStagedChecks,
+  validateSafeRelativePath,
   type CheckReport,
   type ReporterRegistry,
+  type ScannerDbAgeMap,
   type RunChecksOptions,
   type RunStagedChecksOptions,
 } from "@luregate/core";
@@ -38,6 +41,7 @@ export interface ParsedCheckArgs {
   staged: boolean;
   offline: boolean;
   stdoutFormat: CheckStdoutFormat;
+  scannerDbAge?: ScannerDbAgeMap;
   configPath?: string;
   outputs: CheckOutputTarget[];
 }
@@ -64,6 +68,7 @@ export interface RenderCheckReportOptions {
 
 const VALUE_OPTION_PREFIXES = [
   "--config",
+  "--scanner-db-age",
   "--json-out",
   "--markdown-out",
   "--md-out",
@@ -115,6 +120,7 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
   let offline = false;
   let stdoutFormat: CheckStdoutFormat = "terminal";
   let configPath: string | undefined;
+  let scannerDbAge: ScannerDbAgeMap | undefined;
   const outputs: CheckOutputTarget[] = [];
   const outputFormatByResolvedPath = new Map<string, CheckExportFormat>();
   let positionalOnly = false;
@@ -172,6 +178,19 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
 
         if (flag === "--config") {
           configPath = read.value;
+        } else if (flag === "--scanner-db-age") {
+          const [, tool, limit, path] = /^([^:]+):(default|[0-9]+):(.+)$/.exec(read.value) ?? [];
+          const safePath = validateSafeRelativePath(path ?? "");
+          if (!tool || !isExternalScannerTool(tool) || !safePath.ok || safePath.value === "." ||
+              (limit !== "default" && !Number.isSafeInteger(Number(limit)))) {
+            return { ok: false, error: "Expected --scanner-db-age <tool>:<max-ms|default>:<relative-metadata-path>." };
+          }
+          scannerDbAge ??= {};
+          if (scannerDbAge[tool]) {
+            return { ok: false, error: "Specify --scanner-db-age only once per scanner." };
+          }
+          const metadataPath = safePath.value;
+          scannerDbAge[tool] = limit === "default" ? { metadataPath } : { metadataPath, maxAgeMs: Number(limit) };
         } else if (flag === "--json-out") {
           const err = registerOutput("json", read.value);
           if (err) return { ok: false, error: err };
@@ -204,6 +223,7 @@ export function parseCheckArgs(args: string[], cwd = process.cwd()): ParseCheckA
       targetDir,
       staged,
       offline,
+      ...(scannerDbAge && { scannerDbAge }),
       stdoutFormat,
       configPath,
       outputs,
@@ -285,7 +305,7 @@ export async function runCheckCommand(
   try {
     const checkOptions: RunChecksOptions = parsed.value.offline
       ? { targetDir, configPath, offline: true }
-      : { targetDir, configPath };
+      : { targetDir, configPath, ...(parsed.value.scannerDbAge && { scannerDbAge: parsed.value.scannerDbAge }) };
     report = parsed.value.staged
       ? executeStaged({ targetDir, configPath })
       : await executeChecks(checkOptions);

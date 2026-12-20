@@ -55,14 +55,27 @@ Separate **scanner binary version** from **detection content age**. A pinned bin
 
 ### Recommended staleness tracking
 
-Until automated enforcement exists in Luregate, track freshness in your own CI/build pipeline:
+Track the origin and age of each artifact in your CI pipeline.
 
 - Record the **binary version + SHA-256**, **DB/template tag or commit SHA**, and **fetch timestamp** alongside each CI image or cache artifact.
 - Define an explicit max-age budget per data type (for example, vulnerability DBs refreshed daily/weekly and SAST rules/templates reviewed on a scheduled cadence) and fail the **image/cache build job** if a refresh stops succeeding.
 - Never silently pass a scan when a DB download fails; use `required: true` so execution errors report `incomplete` (`exit 2`).
 
-> [!IMPORTANT]
-> **Not yet enforced by Luregate:** Luregate does **not** currently inspect Trivy DB `UpdatedAt`, Nuclei template commit age, or ruleset timestamps, and does **not** enforce automated max-age gates.
+### Require fresh scanner data at check time
+
+For a project with Trivy and Semgrep already configured, the following command requires a Trivy database updated in the last day and applies the [default age limit](scanner-db-age.md) to the Semgrep rules.
+
+```sh
+luregate check ./app --json \
+  --scanner-db-age trivy:86400000:cache/db/metadata.json \
+  --scanner-db-age semgrep:default:cache/rules.json
+```
+
+Use one `--scanner-db-age <tool>:<max-ms|default>:<relative-path>` per tool. The limit is a non-negative integer in milliseconds or the word `default`. The JSON metadata path is relative to the project directory (`./app` above). Absolute paths and parent directory segments are rejected. Unknown scanner IDs, duplicate options for the same scanner and malformed limits produce a usage error (exit 2).
+
+Gate checks the timestamp before starting that scanner. A missing, invalid, future or stale timestamp marks the check incomplete, even for an optional scanner. A fresh timestamp allows execution. The scan itself must still succeed. Other configured scanners run independently. The option never enables an unconfigured scanner. Offline and staged checks skip both the external scanner and its metadata check.
+
+Provision the metadata and the corresponding data together from a trusted source. For example, mount both read-only in a dedicated subdirectory. A timestamp alone cannot establish that the scanner actually used that data. Use a trusted runner for normal scanner execution.
 
 ## Licenses and redistribution rights
 
@@ -114,6 +127,4 @@ Keep `required: true` on mandatory scanners so a missing binary, expired cache, 
 The following items from [`ROADMAP.md`](../ROADMAP.md#3--ship-portable-ci) are **not** implemented yet:
 
 - **Signed core, full, and Decoy OCI images with SBOMs** and immutable published image references.
-- **Automated database/template max-age enforcement** inside Luregate.
-- **External report import CLI / generic SARIF ingestion** and validated DefectDojo reimport workflows.
-- **Automatic generation of Bitbucket Pipelines templates** from `packages/core/src/workflows.ts`.
+- Generic SARIF import and live DefectDojo reimport validation.

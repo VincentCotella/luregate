@@ -55,7 +55,7 @@ Usage:
   luregate config schema [--version all|0.1.0|1.0]
   luregate config explain [dir] [--config <path>] [--root <path>] [--profile <name>] [--json]
   luregate config migrate [dir] [--config <path>] [--json]
-  luregate check [dir] [--offline] [--staged] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--gitlab-sast-out <file>] [--config <path>]
+  luregate check [dir] [--offline] [--staged] [--scanner-db-age <tool>:<max-ms|default>:<metadata-path>...] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--gitlab-sast-out <file>] [--config <path>]
   luregate import (--tool <tool> --input <file> | --from <tool>:<file>...) [--min-severity critical|high|medium] [--project <name>] [--json | --markdown | --sarif] [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>]
   luregate release attest --report <path> --release <version> [--config <path>] [--commit <sha>] [--decoy-file <path>] [--sign-key-env <ENV>] [--out <path>] [--json]
   luregate release verify --manifest <path> [--expect-release <version>] [--expect-policy-digest <sha256:...>] [--expect-report-digest <sha256:...>] [--max-age-ms <n>] [--require-decoy] [--expect-decoy-scenario <id>]... [--sign-key-env <ENV>] [--json]
@@ -73,6 +73,8 @@ Usage:
 
 Use check --offline for local checks only. It blocks HTTP checks and external scanners.
 Required checks blocked by offline mode count as incomplete.
+Use --scanner-db-age once per configured scanner, e.g. trivy:86400000:db/metadata.json.
+Paths are relative to the project. Offline and staged checks skip external scanners and metadata.
 
 Exit codes for check:
   0  All checks passed

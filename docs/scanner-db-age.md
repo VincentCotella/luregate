@@ -7,7 +7,7 @@ Pure, zero-dependency evaluation helpers for enforcing freshness limits on exter
 Implemented in [`packages/core/src/checks/scanner-db-age.ts`](../packages/core/src/checks/scanner-db-age.ts) with unit tests in [`packages/core/src/checks/scanner-db-age.test.ts`](../packages/core/src/checks/scanner-db-age.test.ts).
 
 > [!NOTE]
-> **Integration status:** Re-exported from `packages/core/src/index.ts` and wired into Core scanner orchestration (`executeExternalScanners`, `runExternalScanners`, `runChecks`, and `runChecksAsync`) via caller-supplied `scannerDbAge` and optional `now` options. Project configuration (`luregate.config.json`) and CLI flags are not wired yet. See [Core orchestration contract](#core-orchestration-contract) and [Remaining wiring](#remaining-wiring).
+> **Integration status:** Re-exported from `packages/core/src/index.ts` and wired into Core scanner orchestration (`executeExternalScanners`, `runExternalScanners`, `runChecks`, and `runChecksAsync`) via caller-supplied `scannerDbAge` and optional `now` options. Use [`check --scanner-db-age`](scanner-operations.md#require-fresh-scanner-data-at-check-time) to set the policy at invocation time. The project configuration cannot set or override it.
 
 ## Default max-age thresholds
 
@@ -129,14 +129,6 @@ Pass `scannerDbAge?: ScannerDbAgeMap` and optional `now?: Date | number | string
 - **Fail-closed blocking:** stale, missing, or invalid metadata (including malformed entries, invalid `maxAgeMs`, invalid `now`, symlinks, traversal, oversized JSON, missing timestamp, or future timestamp) emits `EXT-<TOOL>-DB-STALE`, `EXT-<TOOL>-DB-UNKNOWN`, or `EXT-<TOOL>-DB-INVALID` with `status: "incomplete"` and skips both the binary `--version` probe and scanner execution—even when the scanner is marked `required: false`.
 - **Fresh does not count as a pass:** a `fresh` evaluation simply allows the scanner to proceed to probing and execution without emitting a standalone `EXT-<TOOL>-DB-OK` finding. The final verdict reflects the scanner's own outcome (for example, a missing optional scanner with fresh metadata still reports `skipped`, not `pass`).
 - **Injectable clock:** `now` is forwarded directly to `inspectLocalDatabaseFileAge` for deterministic testing. It defaults to `Date.now()` in the orchestration layer only when a configured `scannerDbAge` entry is actually evaluated and `now` is `undefined`.
-
-## Remaining wiring
-
-Core helper evaluation and caller-driven scanner orchestration are implemented. Follow-up work outside this scope still needs to:
-
-1. Expose optional CLI flags in `packages/cli` and forward `scannerDbAge` to `runChecks` / `runChecksAsync`.
-2. Decide whether to add optional max-age configuration fields (e.g. metadata path, `maxAgeMs`, `enforceMaxAge`) to `luregate.config.json` schemas (`0.1.0` / `1.0`) and `config-validate.ts`.
-3. Update `docs/scanner-operations.md` and `ROADMAP.md` once the CLI/config integration lands.
 
 ## Running the tests
 

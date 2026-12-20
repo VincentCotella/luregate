@@ -87,7 +87,7 @@ Fresh temporary copies of repository fixtures are created under `TMPDIR` (shared
 6. `1.0` config declaring `profiles.staging` with `network: true` and protected `*Env` references -> `config validate --json` exits `0` (`valid: true`), `config explain --profile staging --json` reports `network.requested: true` and `network.runnerBoundRequired: true` with zero sentinel leaks, and `luregate check --json` exits `2` (`incomplete`, `CFG-01`).
 7. `luregate self-test` and `luregate exercise` without flags when the caller held dummy `LUREGATE_DECOY_URL` / `LUREGATE_TEST_SECRET` -> both exit `2` (missing required URL/secret); direct `self-test --url http://127.0.0.1:<port>` exits `1` (network unreachable), zero secret leak, zero outer requests.
 8. `luregate check --staged --json` on a repo with an untrusted `0.1.0` `apiAuth` config pointing at the outer sentinel server -> exits `0` (`ok`, `staged.offline: true`, `staged.projectCodeExecuted: false`), zero sentinel leak, zero outer requests.
-9. Repeat cases 2 and 3 with `check --offline --json`. The CLI reports an offline decision for both the HTTP check and Nuclei before the operating system can reject a connection or a binary lookup. Both runs return exit code `2` and omit the sentinel values.
+9. Repeat cases 2 and 3 with `check --offline --json`. The CLI reports an offline decision for both the HTTP check and Nuclei before the operating system can reject a connection or a binary lookup. An explicit `--scanner-db-age` policy with a missing metadata file still yields the offline decision. Both runs return exit code `2` and omit the sentinel values.
 
 ### Offline CLI test suites run inside the isolated namespace
 

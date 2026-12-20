@@ -114,6 +114,8 @@ node packages/cli/dist/bin.js check "$app" --markdown \
 
 For GitLab, add `--gitlab-sast-out gl-sast-report.json` to the same check. The [GitLab kit](kits/gitlab-ci/README.md) collects the SAST report alongside Markdown and SARIF.
 
+For pre-staged scanner data, use [`--scanner-db-age`](docs/scanner-operations.md#require-fresh-scanner-data-at-check-time) to check metadata freshness before the scanner starts.
+
 Gate can also run Gitleaks, Betterleaks, Trivy, Opengrep, Semgrep and Nuclei, import pre-generated scanner reports (`luregate import`), and build or verify release evidence manifests (`luregate release attest` / `luregate release verify`). See the [GitHub Actions](kits/github-actions/README.md), [GitLab CI](kits/gitlab-ci/README.md), [Bitbucket Pipelines](kits/bitbucket-pipelines/README.md), [OCI images](kits/oci/README.md) and [Git hooks](docs/hooks.md) guides.
 
 ## Optional staging alerts
