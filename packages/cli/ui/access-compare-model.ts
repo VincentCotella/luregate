@@ -32,6 +32,26 @@ export interface AccessImportedComparisonPayload extends AccessCompareComparison
   status: AccessVerdictStatus;
 }
 
+export interface AccessRuleChangeMetadata {
+  baseDigest: string;
+  headDigest: string;
+  headApproved: boolean;
+  changedSections: string[];
+}
+
+export type RuleChangeNoticeKind =
+  | "passing-downgraded-to-incomplete"
+  | "failing-under-base-rule"
+  | "incomplete-under-base-rule";
+
+export interface RuleChangeNotice {
+  kind: RuleChangeNoticeKind;
+  title: string;
+  message: string;
+  effectiveStatus: AccessVerdictStatus;
+  baseRuleComparisonStatus: AccessVerdictStatus | null;
+}
+
 export interface AccessCompareReport {
   contractVersion: typeof ACCESS_COMPARE_CONTRACT_VERSION;
   command: typeof ACCESS_COMPARE_COMMAND;
@@ -40,6 +60,7 @@ export interface AccessCompareReport {
   ruleChanged: boolean;
   baseScenario: string;
   headScenario: string;
+  replayCommand?: string;
   comparison: AccessCompareComparisonPayload | null;
 }
 
@@ -50,6 +71,7 @@ export interface AccessImportedCompareReport {
   status: AccessVerdictStatus;
   outcome: AccessImportedOutcome;
   exitCode: 0 | 1 | 2;
+  ruleChange?: AccessRuleChangeMetadata;
   comparison: AccessImportedComparisonPayload | null;
   error?: { code: string };
 }
@@ -96,9 +118,12 @@ export type OverallCompareClassification =
 export interface AccessLayerDiff {
   identityId: string;
   kind: AccessRuleIdentityKind;
+  resource: string | null;
   layer: AccessLayer;
   presence: "both" | "base-only" | "head-only";
   classification: LayerChangeKind;
+  changed: boolean;
+  isUnchangedViolation: boolean;
   baseStatus: AccessVerdictStatus | null;
   headStatus: AccessVerdictStatus | null;
   baseObservationStatus: AccessLayerVerdict["observationStatus"] | null;
@@ -151,6 +176,7 @@ export interface AccessLayerDiff {
 export interface AccessIdentityDiff {
   identityId: string;
   kind: AccessRuleIdentityKind;
+  resource: string | null;
   presence: "both" | "base-only" | "head-only";
   baseStatus: AccessVerdictStatus | null;
   headStatus: AccessVerdictStatus | null;
@@ -161,6 +187,8 @@ export interface AccessIdentityDiff {
 
 export type RuleDriftKind =
   | "declared-rule-changed"
+  | "rule-digest-changed"
+  | "head-rule-unapproved"
   | "rule-id-changed"
   | "resource-changed"
   | "identities-changed"
@@ -189,6 +217,11 @@ export interface AccessCompareTotals {
 export interface AccessCompareAnalysis {
   report: AnyAccessCompareReport;
   classification: OverallCompareClassification;
+  resourceLabel: string | null;
+  ruleId: string | null;
+  ruleChange: AccessRuleChangeMetadata | null;
+  ruleChangeNotice: RuleChangeNotice | null;
+  hasIncompleteEvidence: boolean;
   ruleReviewRequired: boolean;
   ruleDriftReasons: RuleDriftKind[];
   blanketDenialBase: boolean;
@@ -203,6 +236,10 @@ const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SAFE_SCENARIO_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const SAFE_RULE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
+const SAFE_RULE_DIGEST_RE = /^(?:sha256:)?[0-9a-f]{64}$/;
+const SAFE_RULE_SECTION_RE = /^[a-z][a-zA-Z0-9._-]{0,63}$/;
+const SAFE_DEMO_REPLAY_CMD_RE = /^luregate compare --demo invoices(?: --(?:base|head|base-scenario|head-scenario) [a-zA-Z0-9][a-zA-Z0-9._-]{0,63}){0,4}$/;
+const MAX_CHANGED_SECTIONS = 32;
 const SAFE_DB_IDENT_RE = /^[a-z_][a-z0-9_-]{0,63}$/i;
 const SAFE_API_PATH_RE = /^\/[a-zA-Z0-9/_:-]{0,127}$/;
 const SAFE_FIELD_NAME_RE = /^[a-z_][a-z0-9_-]{0,127}$/i;
@@ -283,6 +320,8 @@ export const VERDICT_ISSUE_LABELS: Record<AccessVerdictIssueCode, string> = Obje
 
 export const RULE_DRIFT_LABELS: Record<RuleDriftKind, string> = Object.freeze({
   "declared-rule-changed": "Report declares ruleChanged = true",
+  "rule-digest-changed": "Rule digest or sections changed between base and head",
+  "head-rule-unapproved": "Proposed head rule is not approved",
   "rule-id-changed": "Rule ID changed between base and head",
   "resource-changed": "Target resource or API route changed",
   "identities-changed": "Declared identities differ between base and head",
@@ -911,6 +950,53 @@ function validateImportedComparison(
   };
 }
 
+function isSafeRuleSection(value: unknown): value is string {
+  return typeof value === "string" && !FORBIDDEN_KEYS.has(value) && SAFE_RULE_SECTION_RE.test(value);
+}
+
+function validateRuleChangeMetadata(
+  value: unknown,
+  path: string,
+  errors: AccessValidationError[],
+): AccessRuleChangeMetadata | null {
+  if (!isPlainRecord(value) || hasForbiddenKey(value)) {
+    pushError(errors, "INVALID_RULE_CHANGE", path, "ruleChange metadata must be a plain object.");
+    return null;
+  }
+  if (!isSafeString(value.baseDigest, SAFE_RULE_DIGEST_RE)) {
+    pushError(errors, "INVALID_RULE_CHANGE_DIGEST", `${path}.baseDigest`, "baseDigest must be a lowercase SHA-256 hex digest.");
+    return null;
+  }
+  if (!isSafeString(value.headDigest, SAFE_RULE_DIGEST_RE)) {
+    pushError(errors, "INVALID_RULE_CHANGE_DIGEST", `${path}.headDigest`, "headDigest must be a lowercase SHA-256 hex digest.");
+    return null;
+  }
+  if (typeof value.headApproved !== "boolean") {
+    pushError(errors, "INVALID_RULE_CHANGE_APPROVED", `${path}.headApproved`, "headApproved must be a boolean.");
+    return null;
+  }
+  if (!Array.isArray(value.changedSections) || value.changedSections.length > MAX_CHANGED_SECTIONS) {
+    pushError(errors, "INVALID_RULE_CHANGE_SECTIONS", `${path}.changedSections`, `changedSections must be an array of at most ${MAX_CHANGED_SECTIONS} section names.`);
+    return null;
+  }
+  const changedSections = validateStringArray(
+    value.changedSections,
+    `${path}.changedSections`,
+    isSafeRuleSection,
+    "INVALID_RULE_CHANGE_SECTIONS",
+    "rule section names",
+    errors,
+  );
+  if (!changedSections) return null;
+
+  return {
+    baseDigest: value.baseDigest,
+    headDigest: value.headDigest,
+    headApproved: value.headApproved,
+    changedSections,
+  };
+}
+
 function parseImportedCompareReport(input: Record<string, unknown>, errors: AccessValidationError[]): ParseAccessCompareResult {
   if (input.contractVersion !== ACCESS_COMPARE_CONTRACT_VERSION) {
     pushError(errors, "INVALID_CONTRACT_VERSION", "$.contractVersion", `contractVersion must be "${ACCESS_COMPARE_CONTRACT_VERSION}".`);
@@ -935,6 +1021,14 @@ function parseImportedCompareReport(input: Record<string, unknown>, errors: Acce
   const exitCodeOk = input.exitCode === 0 || input.exitCode === 1 || input.exitCode === 2;
   if (!exitCodeOk) {
     pushError(errors, "INVALID_EXIT_CODE", "$.exitCode", "exitCode must be 0, 1, or 2.");
+  }
+
+  let ruleChange: AccessRuleChangeMetadata | undefined;
+  if (hasOwn(input, "ruleChange") && input.ruleChange !== undefined) {
+    const parsedRuleChange = validateRuleChangeMetadata(input.ruleChange, "$.ruleChange", errors);
+    if (parsedRuleChange) {
+      ruleChange = parsedRuleChange;
+    }
   }
 
   let error: { code: string } | undefined;
@@ -995,6 +1089,7 @@ function parseImportedCompareReport(input: Record<string, unknown>, errors: Acce
       status: input.status as AccessVerdictStatus,
       outcome: input.outcome as AccessImportedOutcome,
       exitCode: input.exitCode as 0 | 1 | 2,
+      ...(ruleChange ? { ruleChange } : {}),
       comparison,
       ...(error ? { error } : {}),
     },
@@ -1067,6 +1162,13 @@ export function parseCompareReport(input: unknown): ParseAccessCompareResult {
     return { ok: false, errors };
   }
 
+  const replayCommand =
+    hasOwn(input, "replayCommand") &&
+    typeof input.replayCommand === "string" &&
+    SAFE_DEMO_REPLAY_CMD_RE.test(input.replayCommand)
+      ? input.replayCommand
+      : undefined;
+
   return {
     ok: true,
     report: {
@@ -1077,6 +1179,7 @@ export function parseCompareReport(input: unknown): ParseAccessCompareResult {
       ruleChanged: input.ruleChanged as boolean,
       baseScenario: input.baseScenario as string,
       headScenario: input.headScenario as string,
+      ...(replayCommand ? { replayCommand } : {}),
       comparison,
     },
   };
@@ -1162,6 +1265,7 @@ function resourcesEqual(a: AccessVerdictReport["resource"], b: AccessVerdictRepo
 function buildMissingLayerDiff(
   identityId: string,
   kind: AccessRuleIdentityKind,
+  resource: string | null,
   layer: AccessLayer,
   presence: "base-only" | "head-only",
   existing: AccessLayerVerdict,
@@ -1172,9 +1276,12 @@ function buildMissingLayerDiff(
   return {
     identityId,
     kind,
+    resource,
     layer,
     presence,
     classification: "missing-identity",
+    changed: true,
+    isUnchangedViolation: false,
     baseStatus: isBase ? existing.status : null,
     headStatus: isBase ? null : existing.status,
     baseObservationStatus: isBase ? existing.observationStatus : null,
@@ -1235,6 +1342,7 @@ function buildMissingLayerDiff(
 function buildLayerDiff(
   identityId: string,
   kind: AccessRuleIdentityKind,
+  resource: string | null,
   layer: AccessLayer,
   base: AccessLayerVerdict,
   head: AccessLayerVerdict,
@@ -1348,12 +1456,36 @@ function buildLayerDiff(
     observedFieldsDelta.added.length > 0 ||
     observedFieldsDelta.removed.length > 0;
 
+  const changed =
+    base.status !== head.status ||
+    base.observationStatus !== head.observationStatus ||
+    observedDelta.added.length > 0 ||
+    observedDelta.removed.length > 0 ||
+    gainedDelta.added.length > 0 ||
+    gainedDelta.removed.length > 0 ||
+    missingDelta.added.length > 0 ||
+    missingDelta.removed.length > 0 ||
+    unknownDelta.added.length > 0 ||
+    unknownDelta.removed.length > 0 ||
+    httpStatusChanged ||
+    base.statusMismatch !== head.statusMismatch ||
+    forbiddenDelta.added.length > 0 ||
+    forbiddenDelta.removed.length > 0 ||
+    unexpectedDelta.added.length > 0 ||
+    unexpectedDelta.removed.length > 0 ||
+    observedFieldsDelta.added.length > 0 ||
+    observedFieldsDelta.removed.length > 0;
+  const isUnchangedViolation = head.status === "fail" && !changed;
+
   return {
     identityId,
     kind,
+    resource,
     layer,
     presence: "both",
     classification,
+    changed,
+    isUnchangedViolation,
     baseStatus: base.status,
     headStatus: head.status,
     baseObservationStatus: base.observationStatus,
@@ -1419,19 +1551,70 @@ function combineLayerClassifications(a: LayerChangeKind, b: LayerChangeKind): La
   return "unchanged-pass";
 }
 
+function buildRuleChangeNotice(
+  baseRuleComparisonStatus: AccessVerdictStatus | null,
+): RuleChangeNotice {
+  if (baseRuleComparisonStatus === "pass") {
+    return {
+      kind: "passing-downgraded-to-incomplete",
+      title: "Proposed rule change — explicit review required",
+      message:
+        "Passing observations under the base rule were downgraded to incomplete because the rule changed. Passing observations cannot approve a changed rule.",
+      effectiveStatus: "incomplete",
+      baseRuleComparisonStatus,
+    };
+  }
+  if (baseRuleComparisonStatus === "fail") {
+    return {
+      kind: "failing-under-base-rule",
+      title: "Proposed rule change — explicit review required",
+      message:
+        "Failing observations remain fail under the base rule. Only the base rule was evaluated; review the proposed rule change separately.",
+      effectiveStatus: "fail",
+      baseRuleComparisonStatus,
+    };
+  }
+  return {
+    kind: "incomplete-under-base-rule",
+    title: "Proposed rule change — explicit review required",
+    message:
+      "Only the base rule was evaluated and observations are incomplete. Empty or missing deltas do not prove isolation; review the proposed rule change separately.",
+    effectiveStatus: "incomplete",
+    baseRuleComparisonStatus,
+  };
+}
+
 export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessCompareAnalysis {
   const isImported = isImportedCompareReport(report);
   const declaredRuleChanged = !isImported && report.ruleChanged;
+  const ruleChange: AccessRuleChangeMetadata | null = isImported ? (report.ruleChange ?? null) : null;
+  const ruleChangeDigestChanged =
+    ruleChange !== null && (ruleChange.baseDigest !== ruleChange.headDigest || ruleChange.changedSections.length > 0);
+  const headRuleUnapproved = ruleChange !== null && !ruleChange.headApproved;
   const driftSet = new Set<RuleDriftKind>();
   if (declaredRuleChanged) {
     driftSet.add("declared-rule-changed");
   }
+  if (ruleChangeDigestChanged) {
+    driftSet.add("rule-digest-changed");
+  }
+  if (headRuleUnapproved) {
+    driftSet.add("head-rule-unapproved");
+  }
+  const hasProposedRuleChange = declaredRuleChanged || ruleChangeDigestChanged || headRuleUnapproved;
 
   if (!report.comparison) {
+    const resourceLabel = !isImported ? report.demo : null;
+    const ruleChangeNotice = hasProposedRuleChange ? buildRuleChangeNotice(null) : null;
     return {
       report,
-      classification: declaredRuleChanged ? "review-required" : "unavailable",
-      ruleReviewRequired: declaredRuleChanged,
+      classification: hasProposedRuleChange ? "review-required" : "unavailable",
+      resourceLabel,
+      ruleId: null,
+      ruleChange,
+      ruleChangeNotice,
+      hasIncompleteEvidence: true,
+      ruleReviewRequired: hasProposedRuleChange,
       ruleDriftReasons: [...driftSet],
       blanketDenialBase: false,
       blanketDenialHead: false,
@@ -1460,6 +1643,22 @@ export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessComp
   }
 
   const { base, head, changes } = report.comparison;
+  const ruleId = head.ruleId ?? base.ruleId ?? null;
+  const resourceLabel =
+    head.resource?.name ??
+    base.resource?.name ??
+    ruleId ??
+    (!isImported ? report.demo : null);
+  const baseRuleComparisonStatus: AccessVerdictStatus =
+    base.status === "incomplete" || head.status === "incomplete"
+      ? "incomplete"
+      : head.status === "fail"
+        ? "fail"
+        : base.status === "pass" || head.status === "pass"
+          ? "pass"
+          : "incomplete";
+  const ruleChangeNotice = hasProposedRuleChange ? buildRuleChangeNotice(baseRuleComparisonStatus) : null;
+
   if (base.ruleId !== head.ruleId) {
     driftSet.add("rule-id-changed");
   }
@@ -1500,8 +1699,8 @@ export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessComp
       if (baseEntry.kind !== headEntry.kind) {
         driftSet.add("identities-changed");
       }
-      const database = buildLayerDiff(identityId, headEntry.kind, "database", baseEntry.database, headEntry.database);
-      const api = buildLayerDiff(identityId, headEntry.kind, "api", baseEntry.api, headEntry.api);
+      const database = buildLayerDiff(identityId, headEntry.kind, resourceLabel, "database", baseEntry.database, headEntry.database);
+      const api = buildLayerDiff(identityId, headEntry.kind, resourceLabel, "api", baseEntry.api, headEntry.api);
       if (database.expectedRowIdsChanged || api.expectedRowIdsChanged) {
         driftSet.add("expected-rows-changed");
       }
@@ -1511,6 +1710,7 @@ export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessComp
       diff = {
         identityId,
         kind: headEntry.kind,
+        resource: resourceLabel,
         presence: "both",
         baseStatus: baseEntry.status,
         headStatus: headEntry.status,
@@ -1520,11 +1720,12 @@ export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessComp
       };
     } else if (baseEntry) {
       driftSet.add("identities-changed");
-      const database = buildMissingLayerDiff(identityId, baseEntry.kind, "database", "base-only", baseEntry.database);
-      const api = buildMissingLayerDiff(identityId, baseEntry.kind, "api", "base-only", baseEntry.api);
+      const database = buildMissingLayerDiff(identityId, baseEntry.kind, resourceLabel, "database", "base-only", baseEntry.database);
+      const api = buildMissingLayerDiff(identityId, baseEntry.kind, resourceLabel, "api", "base-only", baseEntry.api);
       diff = {
         identityId,
         kind: baseEntry.kind,
+        resource: resourceLabel,
         presence: "base-only",
         baseStatus: baseEntry.status,
         headStatus: null,
@@ -1535,11 +1736,12 @@ export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessComp
     } else {
       const onlyHead = headEntry!;
       driftSet.add("identities-changed");
-      const database = buildMissingLayerDiff(identityId, onlyHead.kind, "database", "head-only", onlyHead.database);
-      const api = buildMissingLayerDiff(identityId, onlyHead.kind, "api", "head-only", onlyHead.api);
+      const database = buildMissingLayerDiff(identityId, onlyHead.kind, resourceLabel, "database", "head-only", onlyHead.database);
+      const api = buildMissingLayerDiff(identityId, onlyHead.kind, resourceLabel, "api", "head-only", onlyHead.api);
       diff = {
         identityId,
         kind: onlyHead.kind,
+        resource: resourceLabel,
         presence: "head-only",
         baseStatus: null,
         headStatus: onlyHead.status,
@@ -1601,9 +1803,22 @@ export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessComp
     classification = "incomplete";
   }
 
+  const hasIncompleteEvidence =
+    report.status === "incomplete" ||
+    (isImported && report.comparison.status === "incomplete") ||
+    base.status === "incomplete" ||
+    head.status === "incomplete" ||
+    totals.incompleteLayers > 0 ||
+    ruleChangeNotice?.effectiveStatus === "incomplete";
+
   return {
     report,
     classification,
+    resourceLabel,
+    ruleId,
+    ruleChange,
+    ruleChangeNotice,
+    hasIncompleteEvidence,
     ruleReviewRequired,
     ruleDriftReasons,
     blanketDenialBase: base.summary.blanketDenialDetected,

@@ -31,6 +31,22 @@ interface LoadedUiModules {
     | { ok: false; errors: Array<{ code: string; path: string; message: string }> };
   analyzeAccessCompare: (report: unknown) => {
     classification: string;
+    resourceLabel: string | null;
+    ruleId: string | null;
+    ruleChange: {
+      baseDigest: string;
+      headDigest: string;
+      headApproved: boolean;
+      changedSections: string[];
+    } | null;
+    ruleChangeNotice: {
+      kind: string;
+      title: string;
+      message: string;
+      effectiveStatus: string;
+      baseRuleComparisonStatus: string | null;
+    } | null;
+    hasIncompleteEvidence: boolean;
     ruleReviewRequired: boolean;
     ruleDriftReasons: string[];
     blanketDenialBase: boolean;
@@ -38,6 +54,7 @@ interface LoadedUiModules {
     ownerControlBrokenHead: boolean;
     identities: Array<{
       identityId: string;
+      resource: string | null;
       classification: string;
       presence: string;
       database: Record<string, unknown>;
@@ -859,6 +876,237 @@ test("imported-observations rejects demo fields, invalid envelopes, contradictor
     summary: { ...passComparison.summary, totalPairs: 99 },
   };
   assert.equal(ui.parseCompareReport(makeImportedPayload(badSummary)).ok, false);
+});
+
+test("compare demo invoices with ruleChanged: true distinguishes passing downgraded to incomplete vs failing remaining fail", () => {
+  const passingDowngraded = makeComparePayload("database-leak", "correct", {
+    ruleChanged: true,
+    status: "incomplete",
+    replayCommand: "luregate compare --demo invoices --base abc1234 --head def5678",
+  });
+  const parsedPass = ui.parseCompareReport(passingDowngraded);
+  assert.equal(parsedPass.ok, true);
+  if (!parsedPass.ok) return;
+  assert.equal(parsedPass.report.replayCommand, "luregate compare --demo invoices --base abc1234 --head def5678");
+
+  const passAnalysis = ui.analyzeAccessCompare(parsedPass.report);
+  assert.equal(passAnalysis.classification, "review-required");
+  assert.equal(passAnalysis.resourceLabel, "invoices");
+  assert.equal(passAnalysis.hasIncompleteEvidence, true);
+  assert.ok(passAnalysis.ruleChangeNotice);
+  assert.equal(passAnalysis.ruleChangeNotice.kind, "passing-downgraded-to-incomplete");
+  assert.equal(passAnalysis.ruleChangeNotice.effectiveStatus, "incomplete");
+  assert.equal(passAnalysis.ruleChangeNotice.baseRuleComparisonStatus, "pass");
+
+  const passHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis: passAnalysis },
+  }));
+  assert.match(passHtml, /Proposed rule change — explicit review required/);
+  assert.match(passHtml, /Effective status: incomplete/);
+  assert.match(passHtml, /downgraded to incomplete/i);
+  assert.match(passHtml, /Resource: invoices/);
+  assert.match(passHtml, /luregate compare --demo invoices --base abc1234 --head def5678/);
+  assert.doesNotMatch(passHtml, /Checks passed/);
+  assert.doesNotMatch(passHtml, /Base violations resolved/);
+  assert.doesNotMatch(passHtml, /Access fix verified/);
+
+  const failingRuleChanged = makeComparePayload("correct", "database-leak", {
+    ruleChanged: true,
+    status: "fail",
+    replayCommand: "luregate compare --demo invoices; rm -rf /",
+  });
+  const parsedFail = ui.parseCompareReport(failingRuleChanged);
+  assert.equal(parsedFail.ok, true);
+  if (!parsedFail.ok) return;
+  assert.equal("replayCommand" in parsedFail.report, false);
+
+  const failAnalysis = ui.analyzeAccessCompare(parsedFail.report);
+  assert.equal(failAnalysis.classification, "review-required");
+  assert.ok(failAnalysis.ruleChangeNotice);
+  assert.equal(failAnalysis.ruleChangeNotice.kind, "failing-under-base-rule");
+  assert.equal(failAnalysis.ruleChangeNotice.effectiveStatus, "fail");
+  assert.equal(failAnalysis.ruleChangeNotice.baseRuleComparisonStatus, "fail");
+
+  const failHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis: failAnalysis },
+  }));
+  assert.match(failHtml, /Proposed rule change — explicit review required/);
+  assert.match(failHtml, /Effective status: fail/);
+  assert.match(failHtml, /remain fail under the base rule/i);
+  assert.doesNotMatch(failHtml, /rm -rf/);
+});
+
+test("imported rule compare validates optional ruleChange metadata and safely rejects invalid or malicious values", () => {
+  const rule = makeSyntheticRule();
+  const cleanObs = makeSyntheticObservations("clean");
+  const passComparison = compareAccess(rule, cleanObs, cleanObs);
+  const baseDigest = `sha256:${"1".repeat(64)}`;
+  const headDigest = `sha256:${"2".repeat(64)}`;
+
+  // Valid changed + unapproved ruleChange triggers review banner
+  const withChangedRule = makeImportedPayload(passComparison, {
+    ruleChange: {
+      baseDigest,
+      headDigest,
+      headApproved: false,
+      changedSections: ["protectedFields", "expectedRows"],
+      extraNote: "<script>RAW_RULE_CHANGE_SENTINEL</script>",
+    },
+  });
+  const parsedChanged = ui.parseCompareReport(withChangedRule);
+  assert.equal(parsedChanged.ok, true);
+  if (!parsedChanged.ok) return;
+
+  const changedAnalysis = ui.analyzeAccessCompare(parsedChanged.report);
+  assert.equal(changedAnalysis.classification, "review-required");
+  assert.equal(changedAnalysis.ruleReviewRequired, true);
+  assert.equal(changedAnalysis.resourceLabel, "orders");
+  assert.ok(changedAnalysis.ruleDriftReasons.includes("rule-digest-changed"));
+  assert.ok(changedAnalysis.ruleDriftReasons.includes("head-rule-unapproved"));
+  assert.deepEqual(changedAnalysis.ruleChange, {
+    baseDigest,
+    headDigest,
+    headApproved: false,
+    changedSections: ["expectedRows", "protectedFields"],
+  });
+  assert.ok(changedAnalysis.ruleChangeNotice);
+  assert.equal(changedAnalysis.ruleChangeNotice.effectiveStatus, "incomplete");
+
+  const changedHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis: changedAnalysis },
+  }));
+  assert.match(changedHtml, /Unverified imported observation/);
+  assert.match(changedHtml, /Proposed rule change — explicit review required/);
+  assert.match(changedHtml, /Head rule unapproved/);
+  assert.match(changedHtml, /expectedRows/);
+  assert.match(changedHtml, /protectedFields/);
+  assert.match(changedHtml, new RegExp(baseDigest));
+  assert.match(changedHtml, new RegExp(headDigest));
+  assert.doesNotMatch(changedHtml, /RAW_RULE_CHANGE_SENTINEL/);
+  assert.doesNotMatch(changedHtml, /No violations in imported data/);
+
+  // Valid unchanged + approved ruleChange stays clean pass
+  const withUnchangedRule = makeImportedPayload(passComparison, {
+    ruleChange: {
+      baseDigest,
+      headDigest: baseDigest,
+      headApproved: true,
+      changedSections: [],
+    },
+  });
+  const parsedUnchanged = ui.parseCompareReport(withUnchangedRule);
+  assert.equal(parsedUnchanged.ok, true);
+  if (!parsedUnchanged.ok) return;
+  const unchangedAnalysis = ui.analyzeAccessCompare(parsedUnchanged.report);
+  assert.equal(unchangedAnalysis.classification, "unchanged-pass");
+  assert.equal(unchangedAnalysis.ruleReviewRequired, false);
+  assert.equal(unchangedAnalysis.ruleChangeNotice, null);
+
+  // Invalid or malicious ruleChange payloads are rejected
+  const invalidRuleChanges: unknown[] = [
+    null,
+    "changed",
+    { baseDigest: "not-a-digest", headDigest, headApproved: true, changedSections: [] },
+    { baseDigest, headDigest: `sha256:${"Z".repeat(64)}`, headApproved: true, changedSections: [] },
+    { baseDigest, headDigest, headApproved: "true", changedSections: [] },
+    { baseDigest, headDigest, headApproved: true, changedSections: ["<script>alert(1)</script>"] },
+    { baseDigest, headDigest, headApproved: true, changedSections: ["__proto__"] },
+    { baseDigest, headDigest, headApproved: true, changedSections: "owner" },
+    {
+      baseDigest,
+      headDigest,
+      headApproved: true,
+      changedSections: Array.from({ length: 33 }, (_, i) => `section${i}`),
+    },
+  ];
+  for (const ruleChange of invalidRuleChanges) {
+    const res = ui.parseCompareReport(makeImportedPayload(passComparison, { ruleChange }));
+    assert.equal(res.ok, false, `Expected rejection for invalid ruleChange: ${JSON.stringify(ruleChange)}`);
+  }
+
+  const protoRuleChange = ui.parseCompareReportJson(
+    JSON.stringify(withUnchangedRule).replace('"baseDigest"', '"__proto__":{},"baseDigest"'),
+  );
+  assert.equal(protoRuleChange.ok, false);
+});
+
+test("unchanged violation is explicitly flagged even when base equals head", () => {
+  const payload = makeComparePayload("database-leak", "database-leak");
+  const parsed = ui.parseCompareReport(payload);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const analysis = ui.analyzeAccessCompare(parsed.report);
+  const aliceDb = analysis.identities.find((i) => i.identityId === "alice")?.database;
+  assert.ok(aliceDb);
+  assert.equal(aliceDb.changed, false);
+  assert.equal(aliceDb.isUnchangedViolation, true);
+  assert.equal(aliceDb.classification, "unchanged-violation");
+  assert.equal(aliceDb.resource, "invoices");
+
+  const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis },
+  }));
+  assert.match(html, /Unchanged violation/);
+  assert.match(html, /Violations unchanged/);
+});
+
+test("incomplete evidence with empty deltas is never labeled as no regressions or isolated", () => {
+  const aliceDb = makeLayer("database", [ALICE_ROW], {
+    observationStatus: "incomplete",
+    observedRowIds: null,
+    gainedRowIds: [],
+    missingRowIds: [],
+    unknownRowIds: [],
+    reason: "OBSERVATION_UNREADABLE",
+  });
+  const aliceApi = makeLayer("api", [ALICE_ROW], {
+    observationStatus: "incomplete",
+    observedRowIds: null,
+    gainedRowIds: [],
+    missingRowIds: [],
+    unknownRowIds: [],
+    observedFields: [],
+    forbiddenFields: [],
+    unexpectedFields: [],
+    reason: "OBSERVATION_UNREADABLE",
+  });
+  const base = makeScenarioVerdict("correct", {
+    status: "incomplete",
+    identities: [{ identityId: "alice", kind: "authenticated", status: "incomplete", database: aliceDb, api: aliceApi }],
+  });
+  const head = makeScenarioVerdict("correct", {
+    status: "incomplete",
+    identities: [{ identityId: "alice", kind: "authenticated", status: "incomplete", database: aliceDb, api: aliceApi }],
+  });
+
+  const parsed = ui.parseCompareReport({
+    contractVersion: "1.0",
+    command: "compare",
+    demo: "invoices",
+    status: "incomplete",
+    ruleChanged: false,
+    baseScenario: "correct",
+    headScenario: "correct",
+    comparison: { base, head, changes: [] },
+  });
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const analysis = ui.analyzeAccessCompare(parsed.report);
+  assert.equal(analysis.classification, "incomplete");
+  assert.equal(analysis.hasIncompleteEvidence, true);
+
+  const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis },
+  }));
+  assert.match(html, /Incomplete evidence/);
+  assert.match(html, /do not prove isolation or no regressions/i);
+  assert.match(html, /empty row delta does not prove isolation or no regressions/i);
+  assert.match(html, /empty field delta does not prove isolation or no regressions/i);
+  assert.doesNotMatch(html, /No row ID changes or violations on this layer/);
+  assert.doesNotMatch(html, /No forbidden, unexpected, or changed fields/);
+  assert.doesNotMatch(html, /No access violations/);
 });
 
 test("new UI modules perform zero network calls, zero persistence, and zero raw HTML injection", () => {

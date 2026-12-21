@@ -96,7 +96,7 @@ const OVERALL_META: Record<
     tone: "incomplete",
     eyebrow: "Verification incomplete",
     title: "Cannot confirm access change",
-    description: "One or more layer observations are incomplete or missing. Empty or missing checks are never treated as passed.",
+    description: "One or more layer observations are incomplete or missing. Empty or missing deltas are never proof of isolation or no regressions.",
     ArtStatus: "incomplete",
     Icon: ShieldAlert,
   },
@@ -283,10 +283,21 @@ function LayerDiffPanel({
   const Icon = diff.layer === "database" ? Database : Globe;
   const layerLabel = diff.layer === "database" ? "Database" : "API";
   const isRuleGuardedFix = ruleReviewRequired && (diff.classification === "fixed" || diff.classification === "partial-fix");
-  const changeMeta = isRuleGuardedFix
-    ? { label: "Review required", badgeClass: "caution" }
-    : LAYER_CHANGE_META[diff.classification];
+  const changeMeta = diff.isUnchangedViolation
+    ? LAYER_CHANGE_META["unchanged-violation"]
+    : isRuleGuardedFix
+      ? { label: "Review required", badgeClass: "caution" }
+      : LAYER_CHANGE_META[diff.classification];
   const httpMeta = HTTP_TRANSITION_LABELS[diff.httpStatusTransition];
+  const isIncompleteLayer =
+    diff.classification === "incomplete" ||
+    diff.classification === "missing-identity" ||
+    diff.baseStatus === "incomplete" ||
+    diff.headStatus === "incomplete" ||
+    diff.baseObservationStatus !== "observed" ||
+    diff.headObservationStatus !== "observed" ||
+    diff.baseObservedRowIds === null ||
+    diff.headObservedRowIds === null;
 
   const baseStatusLabel = diff.baseStatus ? STATUS_META[diff.baseStatus].label : "Absent";
   const headStatusLabel = diff.headStatus ? STATUS_META[diff.headStatus].label : "Absent";
@@ -331,6 +342,7 @@ function LayerDiffPanel({
     </div>
 
     <div className="access-layer-obs">
+      {diff.resource && <span>Resource: <code>{diff.resource}</code></span>}
       <span>Observation: <code>{baseObsLabel}</code> <ArrowRight size={11} aria-hidden="true" /> <code>{headObsLabel}</code></span>
       {diff.expectedRowIdsChanged && <span className="badge caution">Expected rows changed</span>}
       {(diff.baseReason || diff.headReason) && (
@@ -394,7 +406,11 @@ function LayerDiffPanel({
           <TagList title="Resolved unknown row ID" items={diff.resolvedUnknownRowIds} tone="good" />
         </div>
       ) : (
-        <p className="access-subtle">No row ID changes or violations on this layer.</p>
+        <p className="access-subtle">
+          {isIncompleteLayer
+            ? "Incomplete evidence — empty row delta does not prove isolation or no regressions."
+            : "No row ID changes or violations on this layer."}
+        </p>
       )}
     </div>
 
@@ -419,7 +435,11 @@ function LayerDiffPanel({
             <TagList title="Observed fields removed" items={diff.observedFieldsRemoved} prefix="-" tone="neutral" />
           </div>
         ) : (
-          <p className="access-subtle">No forbidden, unexpected, or changed fields.</p>
+          <p className="access-subtle">
+            {isIncompleteLayer
+              ? "Incomplete evidence — empty field delta does not prove isolation or no regressions."
+              : "No forbidden, unexpected, or changed fields."}
+          </p>
         )}
       </div>
     )}
@@ -459,6 +479,7 @@ function matchesFilter(diff: AccessLayerDiff, filter: FilterKey, query: string):
   const tokens = [
     diff.identityId,
     diff.kind,
+    diff.resource ?? "",
     diff.layer,
     diff.baseReason ?? "",
     diff.headReason ?? "",
@@ -506,6 +527,7 @@ function IdentityCard({
       <div className="access-identity-title">
         <h3><code>{identity.identityId}</code></h3>
         <span className="meta-cat">{identity.kind}</span>
+        {identity.resource && <span className="meta-cat">{identity.resource}</span>}
         {identity.presence !== "both" && (
           <span className="badge caution">{identity.presence === "base-only" ? "Removed in head" : "Added in head"}</span>
         )}
@@ -712,6 +734,13 @@ export function AccessComparePanel({
     }))
     .filter(item => item.showDatabase || item.showApi);
 
+  const hasIncompleteObservations = report.comparison !== null && (
+    report.status === "incomplete" ||
+    (isImported && report.comparison.status === "incomplete") ||
+    report.comparison.base.status === "incomplete" ||
+    report.comparison.head.status === "incomplete" ||
+    totals.incompleteLayers > 0
+  );
   const meterLabel = `${totals.newViolations} new violations, ${totals.unchangedViolations} unchanged violations, ${totals.resolvedViolations} resolved violations, ${totals.incompleteLayers} incomplete layers`;
 
   return <div className="access-loaded">
@@ -727,7 +756,7 @@ export function AccessComparePanel({
               <span className="access-scenario-pill">Base</span>
               <ArrowRight size={13} aria-hidden="true" />
               <span className="access-scenario-pill">Head</span>
-              <span className="badge caution">Imported observations · Unauthenticated</span>
+              <span className="badge caution">Unverified imported observation</span>
             </>
           ) : (
             <>
@@ -736,6 +765,9 @@ export function AccessComparePanel({
               <code className="access-scenario-pill">{report.headScenario}</code>
               <span className="badge neutral">Demo trial · {report.demo}</span>
             </>
+          )}
+          {analysis.resourceLabel && (
+            <span className="badge neutral">Resource: {analysis.resourceLabel}</span>
           )}
           <span className={`badge ${analysis.ruleReviewRequired && report.status === "pass" ? "caution" : report.status}`}>
             Root status: {analysis.ruleReviewRequired && report.status === "pass" ? "pass (review required)" : report.status}
@@ -817,7 +849,48 @@ export function AccessComparePanel({
       </section>
     )}
 
-    {analysis.ruleReviewRequired && (
+    {analysis.ruleChangeNotice ? (
+      <section className="access-banner is-warn" role="region" aria-label="Proposed rule change — explicit review required">
+        <Scale size={16} aria-hidden="true" />
+        <div>
+          <h3>{analysis.ruleChangeNotice.title}</h3>
+          <div className="access-hero-badges">
+            <span className={`badge ${analysis.ruleChangeNotice.effectiveStatus === "fail" ? "fail" : "caution"}`}>
+              Effective status: {analysis.ruleChangeNotice.effectiveStatus}
+            </span>
+            {analysis.ruleChangeNotice.baseRuleComparisonStatus && (
+              <span className="badge neutral">
+                Base-rule observations: {analysis.ruleChangeNotice.baseRuleComparisonStatus}
+              </span>
+            )}
+            <span className="badge caution">Independent review required</span>
+          </div>
+          <p>{analysis.ruleChangeNotice.message}</p>
+          {analysis.ruleChange && (
+            <div className="access-block">
+              <div className="access-block-head">
+                <span>Rule change metadata</span>
+                <span className={`badge ${analysis.ruleChange.headApproved ? "pass no-dot" : "caution"}`}>
+                  {analysis.ruleChange.headApproved ? "Head rule approved" : "Head rule unapproved"}
+                </span>
+              </div>
+              <div className="access-http-grid">
+                <span>Base digest: <code>{analysis.ruleChange.baseDigest}</code></span>
+                <span>Head digest: <code>{analysis.ruleChange.headDigest}</code></span>
+              </div>
+              {analysis.ruleChange.changedSections.length > 0 && (
+                <TagList title="Changed sections" items={analysis.ruleChange.changedSections} tone="warn" />
+              )}
+            </div>
+          )}
+          <ul>
+            {analysis.ruleDriftReasons.map(reason => (
+              <li key={reason}>{RULE_DRIFT_LABELS[reason]}</li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    ) : analysis.ruleReviewRequired && (
       <section className="access-banner is-warn" role="status">
         <Scale size={16} aria-hidden="true" />
         <div>
@@ -830,6 +903,18 @@ export function AccessComparePanel({
               <li key={reason}>{RULE_DRIFT_LABELS[reason]}</li>
             ))}
           </ul>
+        </div>
+      </section>
+    )}
+
+    {hasIncompleteObservations && (
+      <section className="access-banner is-warn" role="status" aria-label="Incomplete evidence notice">
+        <CircleAlert size={16} aria-hidden="true" />
+        <div>
+          <strong>Incomplete evidence</strong>
+          <p>
+            One or more observations or verdicts are incomplete. Empty or missing deltas do not prove isolation or no regressions.
+          </p>
         </div>
       </section>
     )}
@@ -1001,7 +1086,20 @@ export function AccessComparePanel({
         {report.comparison && (
           <span className="badge neutral">verdict schema {report.comparison.head.schemaVersion}</span>
         )}
+        {analysis.ruleChange && !analysis.ruleChangeNotice && (
+          <span className="badge neutral">
+            rule digest unchanged · {analysis.ruleChange.headApproved ? "approved" : "unapproved"}
+          </span>
+        )}
       </div>
+      {!isImported && report.replayCommand && (
+        <div className="insight-cmd access-cmd-box">
+          <span className="insight-cmd-text">
+            <code>{report.replayCommand}</code>
+          </span>
+          <CommandCopy text={report.replayCommand} />
+        </div>
+      )}
       {onPickFile && onClear && (
         <div className="access-footer-actions">
           <button type="button" className="secondary compact" onClick={onPickFile}>
