@@ -49,7 +49,8 @@ The following work is proposed. Start with one private resource and complete the
   - [Invoice snapshot checks](packages/cli/src/invoice-snapshots.ts) cover the bundled scenarios only. Running independently isolated application revisions remains open.
 - [ ] Show who gained or lost access, to which resource and through which layer, in a GitHub Actions summary, CLI, JSON and local UI. Separate proposed rule changes for explicit review. Editing a rule in the same PR must never silently approve a new permission.
   - CLI, JSON, local **Access diff** and a [GitHub summary kit](kits/access-review/README.md) cover the invoice demo. Live Actions ingestion and reviews on real projects remain unverified.
-- [ ] Give a fresh coding agent the redacted failure and a replay command. Confirm it can restore owner access and prevent cross-user reads with the original tests intact. Reject a blanket denial, a weakened assertion and a reduced test set. Keep the existing read-only MCP interface optional.
+- [x] Give a fresh coding agent the redacted failure and a replay command. Confirm it can restore owner access and prevent cross-user reads with the original tests intact. Reject a blanket denial, a weakened assertion and a reduced test set. Keep the existing read-only MCP interface optional.
+  - One [synthetic repair trial](docs/invoice-repair.md#one-local-repair-trial) restored owner access with unchanged fixtures. The [exercise tests](scripts/prepare-invoice-repair.test.mjs) cover blanket denial, edited assertions, deleted tests and changed rules.
 
 ### C · Verify tenant boundaries and writes
 
