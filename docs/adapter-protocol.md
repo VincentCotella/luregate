@@ -11,8 +11,10 @@
 | [`schemas/luregate.adapter-protocol.0.1.0.schema.json`](../schemas/luregate.adapter-protocol.0.1.0.schema.json) | Draft 2020-12 schema for one protocol message (request **or** response). Every object is a strict allowlist (`additionalProperties: false`). Compiles under full Ajv strict mode offline. |
 | [`packages/core/src/adapter-protocol.ts`](../packages/core/src/adapter-protocol.ts) | Zero-dependency, pure TypeScript module: message types, fail-closed validators (`validateAdapterRequest`, `validateAdapterResponse`), the pure `convertAdapterResponseToFindings` bridge to `Finding[]`, JSON-lines framing helpers, and `executeAdapterCompatibilitySuite`. |
 | [`packages/core/src/adapter-protocol.test.ts`](../packages/core/src/adapter-protocol.test.ts) | Validator tests, schema ↔ validator agreement battery (every case is checked by both Ajv and the TypeScript validators), fail-closed `offline: true` tests, framing tests, and the compatibility suite run against a reference adapter and deliberately defective adapters. |
+| [`packages/core/src/adapter-process-runner.ts`](../packages/core/src/adapter-process-runner.ts) | Experimental fail-closed subprocess runner (`runAdapterProcess`) for one protocol `0.1.0` exchange over stdio: `shell: false`, strict executable validation, minimal env allowlist, `offline: true` enforcement, hard timeout with SIGTERM→SIGKILL escalation, bounded stdout/stderr, strict single-line framing, full protocol validation, and redacted failure mapping. |
+| [`packages/core/src/adapter-process-runner.test.ts`](../packages/core/src/adapter-process-runner.test.ts) | Subprocess runner tests using synthetic inline Node fixtures covering handshake, env isolation, `offline: true` refusal, timeouts, stdout/stderr limits with redaction, framing errors, spoofed rule IDs, relative/symlinked executables, and non-zero exits. |
 
-The module is **not** re-exported from the `@luregate/core` entry point and no CLI command spawns adapter processes yet. The pilot validates the contract; the host runner, the export surface and any SDK are separate decisions.
+Neither module is re-exported from the `@luregate/core` entry point yet and no CLI command invokes `runAdapterProcess` yet. OS-level sandbox execution and external pilot feedback remain pending.
 
 ## Transport: JSON lines over stdin/stdout
 
@@ -133,7 +135,40 @@ Issue messages, compatibility-suite reports and `parseAdapterJsonLine` errors us
 | Text lengths | title 200, summary/prompt/message 1 000, evidence 2 000, path 1 024, identifiers 128 | Schema (`maxLength`) and validators |
 | Suite handler call | Fixture `timeoutMs` (default 5 s) | `executeAdapterCompatibilitySuite` |
 
-`timeoutMs` is advisory for the adapter and mandatory for the host: the future process runner kills the adapter after the budget and reports an execution error. The pure suite can only bound handlers that return a promise; a synchronous handler that blocks the event thread cannot be interrupted, which is one more reason real adapters run in their own process.
+`timeoutMs` is advisory for the adapter and mandatory for the host: `runAdapterProcess` kills the adapter after the budget (SIGTERM, then SIGKILL after `killGraceMs`) and reports `ADAPTER-PROCESS-TIMEOUT`. The pure suite can only bound handlers that return a promise; a synchronous handler that blocks the event thread cannot be interrupted, which is one more reason real adapters run in their own process.
+
+## Experimental process runner (`runAdapterProcess`)
+
+`packages/core/src/adapter-process-runner.ts` implements a strict, fail-closed subprocess runner for a single protocol `0.1.0` JSON-lines exchange over stdin/stdout:
+
+```ts
+import { runAdapterProcess } from "./adapter-process-runner.js";
+
+const result = await runAdapterProcess(
+  { protocolVersion: "0.1.0", kind: "run", target: ".", offline: true, timeoutMs: 5000, config: {} },
+  {
+    executable: "/opt/adapters/my-adapter",
+    cwd: "/workspace/project",
+    path: "/usr/bin:/bin",
+    env: { MY_ADAPTER_MODE: "fast" },
+    allowedEnvKeys: ["MY_ADAPTER_MODE"],
+    maxStdoutBytes: 4 * 1024 * 1024,
+    maxStderrBytes: 64 * 1024,
+    stderrOverflowPolicy: "fail", // or "truncate"
+  },
+);
+```
+
+Application-level guarantees enforced by `runAdapterProcess`:
+
+- **No shell execution:** always spawns with `shell: false`.
+- **Strict executable validation:** requires an absolute path without control characters or NUL bytes, checks via `lstat` that it is a regular executable file, and rejects symbolic links by default (`rejectSymlink: true`).
+- **Minimal explicit environment allowlist:** never reads or copies the ambient parent environment. Always forces `LC_ALL="C"`, sets `PATH` only when `options.path` is explicitly provided, and accepts only caller-supplied `options.env` keys (optionally restricted further by `options.allowedEnvKeys`).
+- **Offline guard:** defaults to `requireOffline: true` and rejects requests with `offline: false` before spawning. Under `offline: true`, responses declaring `requiresNetwork: true` or carrying network evidence (`http-status`, `live-database`) are rejected via `validateAdapterResponse`.
+- **Bounded lifecycle and I/O:** sends one JSON-lines frame, closes stdin immediately, enforces `min(options.timeoutMs, request.timeoutMs)` with SIGTERM→SIGKILL escalation (process-group kill on POSIX), enforces strict `maxStdoutBytes` and `maxStderrBytes` caps, requires a single newline-terminated UTF-8 JSON-lines frame, and validates every frame with `parseAdapterJsonLine` and `validateAdapterResponse` (including `EXT-<ID>-` rule ID anti-spoofing).
+- **Fail-closed redacted errors:** every failure mode (`ADAPTER-PROCESS-EXECUTABLE`, `ADAPTER-PROCESS-CWD`, `ADAPTER-PROCESS-ENV`, `ADAPTER-PROCESS-OFFLINE`, `ADAPTER-PROCESS-REQUEST`, `ADAPTER-PROCESS-OPTIONS`, `ADAPTER-PROCESS-SPAWN`, `ADAPTER-PROCESS-TIMEOUT`, `ADAPTER-PROCESS-STDOUT-LIMIT`, `ADAPTER-PROCESS-STDERR-LIMIT`, `ADAPTER-PROCESS-SIGNAL`, `ADAPTER-PROCESS-EXIT`, `ADAPTER-PROCESS-FRAMING`, `ADAPTER-PROCESS-PROTOCOL`) returns `{ ok: false, status: "incomplete", error, findings }` with an `EXT-<LABEL>-RUNNER-ERROR` incomplete finding and redacted diagnostics/stderr preview.
+
+> **Not an OS sandbox:** `runAdapterProcess` provides application-level hardening only. It does **not** enforce OS-level network namespaces, filesystem jails/read-only mounts, or syscall filtering. Wrap untrusted executions in an OS sandbox (for example `bwrap --unshare-net --clearenv`; see [offline isolation](offline-isolation.md)).
 
 ### Isolation and trust
 
@@ -214,17 +249,17 @@ Fixture fields (all optional): `target` (default `.`), `timeoutMs` (default 5 00
 
 `report.adapterId` is taken from the first valid response (or `null`), `report.ok` is true only when every executed case passed, and each case lists `AdapterProtocolIssue` objects with the same codes the host produces (`ADAPTER-PROTOCOL-VERSION`, `ADAPTER-PROTOCOL-OFFLINE-NETWORK`, `ADAPTER-PROTOCOL-HANDLER`, `ADAPTER-PROTOCOL-TIMEOUT`, `ADAPTER-PROTOCOL-SECRET-LEAK`, …). A network-requiring adapter fails every exchange because the suite never lifts `offline: true`; that is the intended verdict for the offline protocol.
 
-Run the in-repo suite against the reference adapter and its defective variants:
+Run the in-repo protocol and process-runner suites:
 
 ```sh
 npm run build
-node --test packages/core/dist/adapter-protocol.test.js
+node --test packages/core/dist/adapter-protocol.test.js packages/core/dist/adapter-process-runner.test.js
 ```
 
 ## Limitations and non-goals for 0.1.0
 
-- No process runner: spawning, stdin/stdout plumbing, exit-code handling, environment scrubbing and OS-level isolation are left to a future host.
-- No entry-point export: the module lives at `packages/core/src/adapter-protocol.ts` and is exercised in-repo; publishing it from `@luregate/core` is deferred until the contract stabilizes.
+- No OS-level sandboxing: `runAdapterProcess` enforces application-level limits only; OS network/filesystem sandbox execution and external pilot feedback remain pending.
+- No entry-point export or CLI wiring: `adapter-protocol.ts` and `adapter-process-runner.ts` live under `packages/core/src/` and are exercised in-repo; publishing them from `@luregate/core` is deferred until the contract stabilizes.
 - No streaming, multiplexing, cancellation or correlation IDs; one exchange per process.
 - No adapter-declared `config` schema, no environment capability flag (`requiresEnv`), no version negotiation beyond the `protocolVersion` const.
 - `offline` and `requiresNetwork` are declarations; only an OS-level boundary makes them true.
