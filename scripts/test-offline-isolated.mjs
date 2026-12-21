@@ -30,6 +30,9 @@ const REQUIRED_BUILD_ARTIFACTS = Object.freeze([
   "packages/cli/dist/agent-workflow.test.js",
   "packages/cli/dist/agent-json.test.js",
   "packages/cli/dist/fixtures.test.js",
+  "packages/cli/dist/access-discovery.test.js",
+  "packages/cli/dist/access-review.test.js",
+  "packages/cli/dist/rule.test.js",
   "packages/cli/dist/mcp.test.js",
 ]);
 

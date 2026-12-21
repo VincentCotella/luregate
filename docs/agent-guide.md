@@ -14,7 +14,13 @@ Editors can optionally launch the [local MCP server](local-mcp.md) with `luregat
 - **Offline setup** — Pass `--offline` to `luregate check` (or `offline: true` to Core `runChecks` / `runChecksAsync`) to block `api-auth`, network/env-capable native checks, external scanner binary probes, external scanner subprocesses, and reads/forwarding of protected environment variables regardless of project config. This is an application-level guard, not an OS sandbox; without `--offline`, isolate `PATH` and network access externally because installed tools may perform network requests or write to their own caches.
 - **Writes** — Preview `init`, `hooks install` and `hooks uninstall` before passing `--apply`. The configuration commands only inspect files. Report export options such as `--json-out` write files directly (and stay byte-for-byte consistent with `--json` stdout).
 - **Preserve user edits**: Existing `luregate.config.json`, `.github/workflows/luregate.yml`, `.cursor/rules/luregate.mdc`, and `supabase/tests/rls_*.sql` are never overwritten. `AGENTS.md`, `CLAUDE.md`, and supported Git hooks receive one delimited block (`<!-- luregate:start -->`…`<!-- luregate:end -->` or `# luregate:hook:start`…`# luregate:hook:end`) without altering surrounding text.
-- **No assumed ownership**: Luregate never infers private tables or owner columns; pass `--table <name> --owner <column>` only after explicit confirmation.
+- **No assumed ownership**: Initialization never assumes a private table or owner column; pass `--table <name> --owner <column>` only after explicit confirmation.
+
+## Review a read change with closed stdin
+
+Use [rule preview](access-rule.md#review-a-local-rule) to propose a table, owner column and GET route. Show the six questions to a reviewer. Never supply `--confirm` or name a reviewer without their explicit approval. A proposed rule in the same change cannot authorize new access.
+
+From a trusted Luregate checkout, run `luregate compare --demo invoices --json` to see the intentional leak. Read `comparison.head.identities` for current violations and `comparison.changes` for observed gains and losses. An unchanged violation still blocks the change. Exit 2 requires checking the evidence and `ruleChanged` before drawing conclusions. Follow the [comparison guide](access-comparison.md) for Git replay, and the [repair exercise](invoice-repair.md) to practice fixing the handler while preserving the original checks.
 
 ## End-to-End Local Workflow
 

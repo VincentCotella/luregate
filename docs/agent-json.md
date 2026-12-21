@@ -11,6 +11,8 @@ This document defines the versioned, redacted JSON contract emitted by Luregate'
 
 All commands run non-interactively with stdin closed (`< /dev/null`), no TTY, and `NO_COLOR=1`. Default terminal output without `--json` is unchanged.
 
+The [read-rule commands](access-rule.md#review-a-local-rule), [invoice verification](invoice-evidence.md#verify-database-and-api-reads-together) and [comparison](access-comparison.md) also expose `contractVersion`, `command`, `outcome` and `exitCode`. Use their command-specific reports for details. These commands do not all include `diagnostics`.
+
 ## Shared Contract Header
 
 Every stabilized JSON response (success, finding, skipped, incomplete, or CLI error) preserves its existing root object and adds five minimal top-level fields:

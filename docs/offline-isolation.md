@@ -93,6 +93,7 @@ Fresh temporary copies of repository fixtures are created under `TMPDIR` (shared
 
 - `packages/cli/dist/agent-workflow.test.js` (5 fixtures x 10 steps = 50/50 workflow matrix, plus removal/RLS/uninitialized checks)
 - `packages/cli/dist/agent-json.test.js` (5-state exit/JSON matrix, error envelopes, redaction, `--json-out` parity, large piped JSON)
+- `packages/cli/dist/access-discovery.test.js`, `access-review.test.js` and `rule.test.js` (local draft discovery, review, explicit save and overwrite refusal)
 - `packages/cli/dist/mcp.test.js` (local stdio transport, root restrictions, offline checks and shutdown)
 - `packages/cli/dist/fixtures.test.js` (`init --json` detection checks across the 5 fixtures)
 
