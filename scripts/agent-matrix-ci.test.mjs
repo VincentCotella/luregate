@@ -81,7 +81,13 @@ function assertAgentMatrixJob(label, workflowText) {
   );
   assert.doesNotMatch(jobBlock, /secrets\./i, `${label} must not reference secrets.`);
   assert.doesNotMatch(jobBlock, /continue-on-error:\s*true/, `${label} must not ignore failures.`);
-  assert.doesNotMatch(jobBlock, /--baseline\b/, `${label} must not pass an unverified/missing baseline.`);
+  if (workflowText === CI_WORKFLOW) {
+    assert.match(jobBlock, /runs-on: ubuntu-26\.04/);
+    assert.match(jobBlock, /node-version: "22\.24\.0"/);
+    assert.match(jobBlock, /--baseline\s+docs\/agent-matrix-baseline\.json\s/);
+  } else {
+    assert.doesNotMatch(jobBlock, /--baseline\b/, "The release runner needs its own baseline.");
+  }
 
   // Only already-pinned checkout and setup-node actions are allowed in agent-matrix
   const usesSpecs = [...jobBlock.matchAll(/uses:\s*([^\s#]+)/g)].map((m) => m[1]);

@@ -23,7 +23,7 @@ jobs:
       - run: npm run check:workflows
   agent-matrix:
     name: Agent workflow matrix & budgets
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -35,7 +35,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 22
+          node-version: "22.24.0"
           package-manager-cache: false
       - name: Install dependencies and build
         run: npm ci --ignore-scripts && npm run build
@@ -46,6 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/benchmark-agent-matrix.mjs \
+            --baseline docs/agent-matrix-baseline.json \
             --samples 3 \
             --budget-ms 3000 \
             --budget-bytes 32768 \
