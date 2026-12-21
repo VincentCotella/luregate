@@ -6,7 +6,7 @@ import { delimiter, join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { AccessComparison, AccessComparisonChange, AccessObservation } from "@luregate/core";
-import { runCompareCommand } from "./compare.js";
+import { escapeMarkdownCell, runCompareCommand } from "./compare.js";
 import { InvoiceSnapshotError } from "./invoice-snapshots.js";
 import type { DemoInvoiceAdapters } from "./verify.js";
 
@@ -220,8 +220,10 @@ describe("luregate compare CLI (without PostgreSQL)", () => {
       );
       assert.equal(md.status, 2);
       assertNoLeaks(md.stdout + md.stderr);
+      assert.match(md.stdout, /### Luregate · Invoice read comparison · \*\*INCOMPLETE\*\*/);
       assert.match(md.stdout, /MISSING_PREREQUISITES/);
       assert.match(md.stdout, /PG_BIN_DIR/);
+      assert.match(md.stdout, /#### Replay\n\n```sh\nluregate compare --demo invoices --base-scenario correct --head-scenario api-leak\n```/);
     } finally {
       rmSync(emptyPgBin, { recursive: true, force: true });
     }
@@ -319,9 +321,12 @@ describe("luregate compare CLI (without PostgreSQL)", () => {
     assert.equal(mdCode, 2);
     const mdText = mdOut.join("\n");
     assertNoLeaks(mdText);
-    assert.match(mdText, /INCOMPLETE/);
-    assert.match(mdText, /incomplete evidence \(READ_FAILED\)/);
+    assert.match(mdText, /### Luregate · Invoice read comparison · \*\*INCOMPLETE\*\*/);
+    assert.match(mdText, /- \*\*Resource:\*\* `invoices`/);
+    assert.match(mdText, /\| Identity \| Layer \| Base \| Head \| HTTP \| Gained \/ Lost rows \| Fields \/ Violations \|/);
+    assert.match(mdText, /\| bob \| api \| pass \| incomplete \| — \| — \| incomplete evidence \(READ_FAILED\) \|/);
     assert.match(mdText, /empty deltas do not establish isolation/i);
+    assert.equal(mdText.includes("Proposed rule change"), false);
 
     const ruleOut: string[] = [];
     const ruleCode = await runCompareCommand(
@@ -375,7 +380,7 @@ describe("luregate compare CLI (without PostgreSQL)", () => {
         expectedStatus: "incomplete",
         expectedExit: 2,
         expectedOutcome: "incomplete",
-        expectedText: /Passing observations cannot approve a changed rule/i,
+        expectedText: /Passing observations cannot silently approve a changed rule/i,
       },
       {
         label: "failing head remains fail under base rule",
@@ -448,9 +453,63 @@ describe("luregate compare CLI (without PostgreSQL)", () => {
       assert.equal(mdCode, sc.expectedExit, `${sc.label} (markdown)`);
       const mdText = mdOut.join("\n");
       assertNoLeaks(mdText);
+      assert.match(mdText, /#### Proposed rule change — explicit review required/);
       assert.match(mdText, /Rule changed\. Review separately\. Only the base rule was used\./);
+      assert.match(mdText, new RegExp(`\`${shaA}\` → \`${shaB}\``));
       assert.match(mdText, sc.expectedText);
+      assert.match(mdText, new RegExp(`#### Replay\\n\\n\`\`\`sh\\nluregate compare --demo invoices --base ${shaA} --head ${shaB}\\n\`\`\``));
     }
+  });
+
+  test("escapes markdown special characters and renders forbidden/unexpected fields and unchanged violations", async () => {
+    assert.equal(
+      escapeMarkdownCell("meta|col\nwith\r\n`ticks`\\end"),
+      "meta\\|col with \\`ticks\\`\\\\end",
+    );
+    const baseWithLeak: AccessObservation[] = [
+      { identityId: "alice", layer: "database", status: "observed", rowIds: [ALICE_ID] },
+      { identityId: "bob", layer: "database", status: "observed", rowIds: [BOB_ID] },
+      { identityId: "visitor", layer: "database", status: "observed", rowIds: [] },
+      { identityId: "alice", layer: "api", status: "observed", httpStatus: 200, rowIds: [ALICE_ID], fields: ["id", "reference", "amount_cents"] },
+      { identityId: "bob", layer: "api", status: "observed", httpStatus: 200, rowIds: [ALICE_ID, BOB_ID], fields: ["id", "reference", "amount_cents"] },
+      { identityId: "visitor", layer: "api", status: "observed", httpStatus: 401, rowIds: [], fields: [] },
+    ];
+    const headWithExtraFields: AccessObservation[] = [
+      { identityId: "alice", layer: "database", status: "observed", rowIds: [ALICE_ID] },
+      { identityId: "bob", layer: "database", status: "observed", rowIds: [BOB_ID] },
+      { identityId: "visitor", layer: "database", status: "observed", rowIds: [] },
+      { identityId: "alice", layer: "api", status: "observed", httpStatus: 200, rowIds: [ALICE_ID], fields: ["id", "reference", "amount_cents", "user_id", "internal_note"] },
+      { identityId: "bob", layer: "api", status: "observed", httpStatus: 200, rowIds: [ALICE_ID, BOB_ID], fields: ["id", "reference", "amount_cents"] },
+      { identityId: "visitor", layer: "api", status: "observed", httpStatus: 401, rowIds: [], fields: [] },
+    ];
+    let idx = 0;
+    const mdOut: string[] = [];
+    const code = await runCompareCommand(
+      ["--demo", "invoices", "--base-scenario", "api-leak", "--head-scenario", "unexpected-field", "--markdown"],
+      {
+        loadAdapters: async () => STUB_ADAPTERS,
+        observeScenario: async () => {
+          idx += 1;
+          return idx === 1 ? baseWithLeak : headWithExtraFields;
+        },
+        writeStdout: (line) => mdOut.push(line),
+      },
+    );
+    assert.equal(code, 1);
+    const mdText = mdOut.join("\n");
+    assertNoLeaks(mdText);
+    assert.match(mdText, /### Luregate · Invoice read comparison · \*\*FAIL\*\*/);
+    assert.match(mdText, /forbidden field user_id/);
+    assert.match(mdText, /unexpected field internal_note/);
+    assert.match(mdText, /unchanged violation/);
+    // Every data row in the table must have exactly 7 cells (8 unescaped pipes).
+    const tableRows = mdText.split("\n").filter((line) => line.startsWith("| "));
+    assert.ok(tableRows.length >= 8, `Expected header + separator + 6 rows, got ${tableRows.length}`);
+    for (const row of tableRows) {
+      const unescapedPipes = row.match(/(?<!\\)\|/g) ?? [];
+      assert.equal(unescapedPipes.length, 8, `Malformed markdown table row: ${row}`);
+    }
+    assert.equal(mdText.includes("Proposed rule change"), false);
   });
 });
 
@@ -472,10 +531,14 @@ describe("luregate compare CLI (real PostgreSQL e2e)", { skip: !hasRealPgBinarie
     const md = runCli(["compare", "--demo", "invoices", "--base-scenario", "correct", "--head-scenario", "api-leak", "--markdown"]);
     assert.equal(md.status, 1);
     assertNoLeaks(md.stdout + md.stderr);
-    const lower = md.stdout.toLowerCase();
-    for (const needle of ["bob", "api", "200", ALICE_ID]) {
-      assert.ok(lower.includes(needle), `Markdown missing token: ${needle}`);
-    }
+    assert.match(md.stdout, /### Luregate · Invoice read comparison · \*\*FAIL\*\*/);
+    assert.match(md.stdout, /- \*\*Resource:\*\* `invoices`/);
+    assert.match(md.stdout, /- \*\*Database:\*\* `pass` → `pass`/);
+    assert.match(md.stdout, /- \*\*API:\*\* `pass` → `fail`/);
+    assert.match(md.stdout, /\| Identity \| Layer \| Base \| Head \| HTTP \| Gained \/ Lost rows \| Fields \/ Violations \|/);
+    assert.match(md.stdout, new RegExp(`\\| bob \\| api \\| pass \\| fail \\| 200 → 200 \\| gained ${ALICE_ID} \\| unexpected row ${ALICE_ID} \\|`));
+    assert.match(md.stdout, /#### Replay\n\n```sh\nluregate compare --demo invoices --base-scenario correct --head-scenario api-leak\n```/);
+    assert.equal(md.stdout.includes("Proposed rule change"), false);
   });
 
   test("flags unchanged violation, accepts fix, and catches blanket denial", () => {

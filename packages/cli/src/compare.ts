@@ -68,6 +68,134 @@ function safeCode(value: string | undefined): string | null {
   return value;
 }
 
+export function escapeMarkdownCell(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/`/g, "\\`")
+    .replace(/[\r\n]+/g, " ");
+}
+
+function formatComparisonIssues(result: AccessComparison): string[] {
+  const lines: string[] = [];
+  if (result.changes.length === 0 && result.issues.length > 0) {
+    for (const issue of result.issues) {
+      const code = safeCode(issue.code) ?? "COMPARISON_ISSUE";
+      const reason = safeCode(issue.reason);
+      const side = safeCode(issue.side);
+      const meta = [side, reason ? `reason=${reason}` : null].filter(Boolean).join(", ");
+      lines.push(meta ? `${code} (${meta})` : code);
+      if (code === "RULE_UNAVAILABLE") {
+        lines.push("Check examples/demo-invoices/access-rule.json in the trusted checkout.");
+      } else if (code === "RULE_INCOMPATIBLE") {
+        lines.push("Ensure both sides are evaluated against the same approved rule and identities.");
+      }
+    }
+  }
+  return lines;
+}
+
+function formatMarkdownReport(options: {
+  status: AccessVerdictStatus;
+  pair: ReturnType<typeof resolvePair> | undefined;
+  ruleChanged: boolean;
+  comparison: AccessComparison | null;
+  error: { code: string; message: string } | undefined;
+}): string {
+  const { status, pair, ruleChanged, comparison, error } = options;
+  const resourceName = escapeMarkdownCell(comparison?.resource?.name ?? "invoices");
+  const lines: string[] = [
+    `### Luregate · Invoice read comparison · **${status.toUpperCase()}**`,
+    "",
+    `- **Resource:** \`${resourceName}\``,
+  ];
+  if (pair?.base && pair.head) {
+    lines.push(`- **Commits:** \`${escapeMarkdownCell(pair.base)}\` → \`${escapeMarkdownCell(pair.head)}\``);
+  }
+  if (pair) {
+    lines.push(`- **Scenarios:** \`${escapeMarkdownCell(pair.baseScenario)}\` → \`${escapeMarkdownCell(pair.headScenario)}\``);
+  }
+  if (comparison) {
+    lines.push(`- **Database:** \`${escapeMarkdownCell(comparison.base.layers.database)}\` → \`${escapeMarkdownCell(comparison.head.layers.database)}\``);
+    lines.push(`- **API:** \`${escapeMarkdownCell(comparison.base.layers.api)}\` → \`${escapeMarkdownCell(comparison.head.layers.api)}\``);
+  }
+  if (ruleChanged) {
+    const ruleDetail = comparison?.status === "pass"
+      ? "Verdict is held at `INCOMPLETE` (exit 2) until the rule diff is reviewed separately."
+      : "Findings remain evaluated against the trusted base rule.";
+    lines.push(
+      "",
+      "#### Proposed rule change — explicit review required",
+      "",
+      `> **Warning:** Rule changed. Review separately. Only the base rule was used. Passing observations cannot silently approve a changed rule. ${ruleDetail}`,
+    );
+  }
+  if (error) {
+    lines.push("", `- **Error:** \`${escapeMarkdownCell(error.code)}\` — ${escapeMarkdownCell(error.message)}`);
+  }
+  if (comparison) {
+    const issues = formatComparisonIssues(comparison);
+    if (issues.length > 0) {
+      lines.push("");
+      for (const issueLine of issues) {
+        lines.push(`- ${escapeMarkdownCell(issueLine)}`);
+      }
+    }
+    if (comparison.changes.length > 0) {
+      lines.push(
+        "",
+        "| Identity | Layer | Base | Head | HTTP | Gained / Lost rows | Fields / Violations |",
+        "| --- | --- | :---: | :---: | :---: | --- | --- |",
+      );
+      for (const change of comparison.changes) {
+        const http = change.comparable && change.httpStatus
+          ? `${change.httpStatus.before ?? "—"} → ${change.httpStatus.after ?? "—"}`
+          : "—";
+        const rowParts: string[] = [];
+        const detailParts: string[] = [];
+        if (!change.comparable) {
+          const reason = safeCode(change.reason);
+          detailParts.push(reason ? `incomplete evidence (${reason})` : "incomplete evidence");
+        } else {
+          for (const id of change.gainedRowIds) rowParts.push(`gained ${escapeMarkdownCell(id)}`);
+          for (const id of change.lostRowIds) rowParts.push(`lost ${escapeMarkdownCell(id)}`);
+          for (const field of change.fields?.added ?? []) detailParts.push(`added field ${escapeMarkdownCell(field)}`);
+          for (const field of change.fields?.removed ?? []) detailParts.push(`removed field ${escapeMarkdownCell(field)}`);
+          const verdict = comparison.head.identities.find((i) => i.identityId === change.identityId)?.[change.layer];
+          if (verdict) {
+            for (const id of verdict.gainedRowIds) detailParts.push(`unexpected row ${escapeMarkdownCell(id)}`);
+            for (const id of verdict.missingRowIds) detailParts.push(`missing row ${escapeMarkdownCell(id)}`);
+            for (const field of verdict.forbiddenFields) detailParts.push(`forbidden field ${escapeMarkdownCell(field)}`);
+            for (const field of verdict.unexpectedFields) detailParts.push(`unexpected field ${escapeMarkdownCell(field)}`);
+            if (verdict.statusMismatch) {
+              detailParts.push(`expected HTTP ${verdict.expectedHttpStatus ?? "?"}, got ${verdict.observedHttpStatus ?? "?"}`);
+            }
+          }
+          if (change.headStatus === "fail" && !change.changed) detailParts.push("unchanged violation");
+        }
+        const rowsCell = change.comparable ? (rowParts.length > 0 ? rowParts.join("; ") : "none") : "—";
+        const detailsCell = detailParts.length > 0 ? detailParts.join("; ") : "none";
+        lines.push(
+          `| ${escapeMarkdownCell(change.identityId)} | ${escapeMarkdownCell(change.layer)} | ${escapeMarkdownCell(change.baseStatus)} | ${escapeMarkdownCell(change.headStatus)} | ${escapeMarkdownCell(http)} | ${rowsCell} | ${detailsCell} |`,
+        );
+      }
+    }
+    const notes: string[] = [];
+    if (comparison.head.summary.blanketDenialDetected) notes.push("- **Warning:** Blanket denial detected.");
+    if (comparison.status === "incomplete") {
+      notes.push("- Incomplete evidence: empty deltas do not establish isolation. Re-run in a trusted checkout with complete observations.");
+    }
+    if (notes.length > 0) {
+      lines.push("", ...notes);
+    }
+  }
+  if (pair) {
+    const safeReplay = pair.replayCommand.replace(/[\r\n`]+/g, " ");
+    lines.push("", "#### Replay", "", "```sh", safeReplay, "```");
+  }
+  return lines.join("\n");
+}
+
 function classifySnapshotError(error: InvoiceSnapshotError): { code: string; message: string } {
   const message = Object.hasOwn(SNAPSHOT_ERROR_MESSAGES, error.code)
     ? SNAPSHOT_ERROR_MESSAGES[error.code]
@@ -145,21 +273,8 @@ function describeComparison(result: AccessComparison): string[] {
   const lines = [
     `Database  ${result.base.layers.database} → ${result.head.layers.database}`,
     `API       ${result.base.layers.api} → ${result.head.layers.api}`,
+    ...formatComparisonIssues(result),
   ];
-  if (result.changes.length === 0 && result.issues.length > 0) {
-    for (const issue of result.issues) {
-      const code = safeCode(issue.code) ?? "COMPARISON_ISSUE";
-      const reason = safeCode(issue.reason);
-      const side = safeCode(issue.side);
-      const meta = [side, reason ? `reason=${reason}` : null].filter(Boolean).join(", ");
-      lines.push(meta ? `${code} (${meta})` : code);
-      if (code === "RULE_UNAVAILABLE") {
-        lines.push("Check examples/demo-invoices/access-rule.json in the trusted checkout.");
-      } else if (code === "RULE_INCOMPATIBLE") {
-        lines.push("Ensure both sides are evaluated against the same approved rule and identities.");
-      }
-    }
-  }
   for (const change of result.changes) {
     const details = [`${change.identityId} · ${change.layer} · ${change.baseStatus} → ${change.headStatus}`];
     if (!change.comparable) {
@@ -231,7 +346,9 @@ export async function runCompareCommand(
     comparison, error,
   };
   if (format === "json") writeStdout(JSON.stringify(report, null, 2));
-  else {
+  else if (format === "markdown") {
+    writeStdout(formatMarkdownReport({ status, pair, ruleChanged: report.ruleChanged, comparison, error }));
+  } else {
     const lines = [`Invoice read comparison · ${status.toUpperCase()}`];
     if (pair) lines.push(`${pair.baseScenario} → ${pair.headScenario}`);
     if (report.ruleChanged) {
@@ -244,8 +361,7 @@ export async function runCompareCommand(
     if (error) lines.push(error.code, error.message);
     if (comparison) lines.push(...describeComparison(comparison));
     if (pair) lines.push("", "Replay", pair.replayCommand);
-    if (format === "markdown") writeStdout(["### Luregate · Invoice demo", "", "```text", ...lines, "```"].join("\n"));
-    else writeStdout(lines.join("\n"));
+    writeStdout(lines.join("\n"));
   }
   return exitCode;
 }

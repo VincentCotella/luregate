@@ -42,6 +42,13 @@ The workflow runs:
 node packages/cli/dist/bin.js compare --demo invoices --base "$BASE_SHA" --head "$HEAD_SHA" --markdown >> "$GITHUB_STEP_SUMMARY"
 ```
 
+The command writes a structured Markdown summary to `GITHUB_STEP_SUMMARY`:
+
+- A verdict header (`PASS` / `FAIL` / `INCOMPLETE`), resource (`invoices`), commit/scenario pair, and layer summary (Database and API base → head).
+- A table listing every identity and layer (`Identity`, `Layer`, `Base`, `Head`, `HTTP`, `Gained / Lost rows`, `Fields / Violations`), escaping table-breaking characters.
+- When `ruleChanged` is `true`, a separate `Proposed rule change — explicit review required` warning section stating that only the base rule was used and passing observations cannot silently approve a changed rule.
+- A fenced `Replay` command without raw errors, payloads, tokens, or local paths.
+
 The command's exit code is preserved verbatim and controls the job status:
 
 | Exit code | Meaning | Job status |

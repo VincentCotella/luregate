@@ -30,7 +30,14 @@ Run from the trusted base checkout. Each commit needs a tracked [revision.json](
 node "$cli" compare --demo invoices --base HEAD --head HEAD --markdown
 ```
 
-Replace the second `HEAD` with the local commit to review. A missing commit, removed test, modified adapter or changed seed yields incomplete evidence. The trusted rule must match the base. An edited head rule sets `ruleChanged`, turns a passing observation into exit 2 (`incomplete`), and keeps any violation under the base rule at exit 1 (`fail`). Review the proposed rule separately. The original expectations still determine findings. The [GitHub Actions example](../kits/access-review/README.md) appends Markdown to the job summary.
+Replace the second `HEAD` with the local commit to review. A missing commit, removed test, modified adapter or changed seed yields incomplete evidence. The trusted rule must match the base. An edited head rule sets `ruleChanged`, turns a passing observation into exit 2 (`incomplete`), and keeps any violation under the base rule at exit 1 (`fail`). Review the proposed rule separately. The original expectations still determine findings.
+
+`--markdown` emits a structured summary suited for pull-request review and GitHub Actions job summaries (used by the [GitHub Actions example](../kits/access-review/README.md)):
+
+- Verdict header (`PASS` / `FAIL` / `INCOMPLETE`), resource (`invoices`), commit/scenario pair, and Database vs API base → head status summary.
+- Markdown table covering each identity and layer (`Identity`, `Layer`, `Base`, `Head`, `HTTP`, `Gained / Lost rows`, `Fields / Violations`), including unexpected or missing rows, forbidden or unexpected fields, unchanged violations, and redacted incomplete reasons. Special Markdown table characters are escaped.
+- When `ruleChanged` is `true`, a dedicated `#### Proposed rule change — explicit review required` section explaining that only the base rule was used and passing observations cannot silently approve a changed rule.
+- A fenced `Replay` command without raw errors, payloads, tokens, or local paths.
 
 ## Inspect the results
 

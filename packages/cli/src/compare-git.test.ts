@@ -66,14 +66,19 @@ function commitDemo(repo: string, branch: string, msg: string, mutate: () => voi
   return sha;
 }
 
-function runTempCli(repo: string, base: string, head: string): CliReport {
-  const res = spawnSync(process.execPath, [join(repo, "packages/cli/dist/bin.js"), "compare", "--demo", "invoices", "--base", base, "--head", head, "--json"], {
+function runTempCliRaw(repo: string, base: string, head: string, format: "--json" | "--markdown") {
+  const res = spawnSync(process.execPath, [join(repo, "packages/cli/dist/bin.js"), "compare", "--demo", "invoices", "--base", base, "--head", head, format], {
     cwd: tmpdir(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000, env: { ...process.env, NO_COLOR: "1" },
   });
   if (res.error) throw res.error;
   assert.equal(res.signal, null);
   assert.equal(res.stderr, "");
   for (const token of FORBIDDEN) assert.equal(res.stdout.includes(token), false, `Leaked ${token}`);
+  return res;
+}
+
+function runTempCli(repo: string, base: string, head: string): CliReport {
+  const res = runTempCliRaw(repo, base, head, "--json");
   const report = JSON.parse(res.stdout) as CliReport;
   assert.equal(res.status, report.exitCode);
   return report;
@@ -171,6 +176,14 @@ describe("compare --base --head git integration (snapshot -> CLI -> UI model)", 
     assert.equal(view.classification, "review-required");
     assert.equal(view.ruleReviewRequired, true);
     assert.ok(view.ruleDriftReasons.includes("declared-rule-changed"));
+    const md = runTempCliRaw(repo, baseSha, draftRuleSha, "--markdown");
+    assert.equal(md.status, 2);
+    assert.match(md.stdout, /### Luregate · Invoice read comparison · \*\*INCOMPLETE\*\*/);
+    assert.match(md.stdout, new RegExp(`- \\*\\*Commits:\\*\\* \`${baseSha}\` → \`${draftRuleSha}\``));
+    assert.match(md.stdout, /#### Proposed rule change — explicit review required/);
+    assert.match(md.stdout, /Only the base rule was used/);
+    assert.match(md.stdout, /Passing observations cannot silently approve a changed rule/);
+    assert.match(md.stdout, new RegExp(`#### Replay\\n\\n\`\`\`sh\\nluregate compare --demo invoices --base ${baseSha} --head ${draftRuleSha}\\n\`\`\``));
   });
 
   test("deleted test file on head is rejected as incomplete and UI unavailable", () => {

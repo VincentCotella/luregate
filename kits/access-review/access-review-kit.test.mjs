@@ -443,6 +443,10 @@ test("English README documents scope, predefined variants, base rule, limits, an
   assert.match(README, /pull_request_target/);
   assert.match(README, /access-comparison\.md/);
   assert.match(README, /GITHUB_STEP_SUMMARY/);
+  assert.match(README, /Gained \/ Lost rows/);
+  assert.match(README, /Fields \/ Violations/);
+  assert.match(README, /Proposed rule change — explicit review required/);
+  assert.match(README, /Replay/);
 
   // Verify every relative markdown link points to an existing file
   const links = [...README.matchAll(/\[[^\]]+\]\((?!https?:\/\/|#)([^)#]+)(?:#[^)]+)?\)/g)].map(

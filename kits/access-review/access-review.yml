@@ -139,6 +139,8 @@ jobs:
       - name: Install dependencies and build on trusted base commit
         run: npm ci --ignore-scripts && npm run build
 
+      # Appends the structured Markdown summary (verdict header, identity/layer table,
+      # separate rule-change review warning when applicable, and replay command).
       - name: Compare demo invoices revisions (exit 0 pass / 1 findings / 2 incomplete)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
