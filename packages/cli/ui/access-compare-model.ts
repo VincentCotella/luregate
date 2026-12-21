@@ -71,6 +71,7 @@ export interface AccessImportedCompareReport {
   status: AccessVerdictStatus;
   outcome: AccessImportedOutcome;
   exitCode: 0 | 1 | 2;
+  ruleChanged?: boolean;
   ruleChange?: AccessRuleChangeMetadata;
   comparison: AccessImportedComparisonPayload | null;
   error?: { code: string };
@@ -251,7 +252,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const VALID_STATUSES = new Set<string>(["pass", "fail", "incomplete"]);
 const VALID_IMPORTED_OUTCOMES = new Set<string>(["ok", "finding", "incomplete", "error"]);
-const DEMO_ONLY_KEYS = ["demo", "ruleChanged", "baseScenario", "headScenario"] as const;
+const DEMO_ONLY_KEYS = ["demo", "baseScenario", "headScenario"] as const;
 const COMPARISON_COUNT_KEYS = [
   "totalPairs",
   "comparablePairs",
@@ -1023,6 +1024,15 @@ function parseImportedCompareReport(input: Record<string, unknown>, errors: Acce
     pushError(errors, "INVALID_EXIT_CODE", "$.exitCode", "exitCode must be 0, 1, or 2.");
   }
 
+  let ruleChanged: boolean | undefined;
+  if (hasOwn(input, "ruleChanged") && input.ruleChanged !== undefined) {
+    if (typeof input.ruleChanged !== "boolean") {
+      pushError(errors, "INVALID_RULE_CHANGED", "$.ruleChanged", "ruleChanged must be a boolean when provided.");
+    } else {
+      ruleChanged = input.ruleChanged;
+    }
+  }
+
   let ruleChange: AccessRuleChangeMetadata | undefined;
   if (hasOwn(input, "ruleChange") && input.ruleChange !== undefined) {
     const parsedRuleChange = validateRuleChangeMetadata(input.ruleChange, "$.ruleChange", errors);
@@ -1049,8 +1059,8 @@ function parseImportedCompareReport(input: Record<string, unknown>, errors: Acce
     const status = input.status as AccessVerdictStatus;
     const outcome = input.outcome as AccessImportedOutcome;
     const exitCode = input.exitCode as 0 | 1 | 2;
-    if (status === "pass" && (outcome !== "ok" || exitCode !== 0 || error !== undefined)) {
-      pushError(errors, "FALSE_PASS_ENVELOPE", "$.status", "Imported report cannot claim \"pass\" unless outcome is \"ok\", exitCode is 0, and no error is present.");
+    if (status === "pass" && (outcome !== "ok" || exitCode !== 0 || error !== undefined || ruleChanged === true)) {
+      pushError(errors, "FALSE_PASS_ENVELOPE", "$.status", "Imported report cannot claim \"pass\" unless outcome is \"ok\", exitCode is 0, no error is present, and ruleChanged is not true.");
     } else if (status === "fail" && (outcome !== "finding" || exitCode !== 1 || error !== undefined)) {
       pushError(errors, "INCONSISTENT_ENVELOPE", "$.status", "Imported report with status \"fail\" requires outcome \"finding\", exitCode 1, and no error.");
     } else if (status === "incomplete" && ((outcome !== "incomplete" && outcome !== "error") || exitCode !== 2)) {
@@ -1089,6 +1099,7 @@ function parseImportedCompareReport(input: Record<string, unknown>, errors: Acce
       status: input.status as AccessVerdictStatus,
       outcome: input.outcome as AccessImportedOutcome,
       exitCode: input.exitCode as 0 | 1 | 2,
+      ...(ruleChanged !== undefined ? { ruleChanged } : {}),
       ...(ruleChange ? { ruleChange } : {}),
       comparison,
       ...(error ? { error } : {}),
@@ -1586,7 +1597,7 @@ function buildRuleChangeNotice(
 
 export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessCompareAnalysis {
   const isImported = isImportedCompareReport(report);
-  const declaredRuleChanged = !isImported && report.ruleChanged;
+  const declaredRuleChanged = report.ruleChanged === true;
   const ruleChange: AccessRuleChangeMetadata | null = isImported ? (report.ruleChange ?? null) : null;
   const ruleChangeDigestChanged =
     ruleChange !== null && (ruleChange.baseDigest !== ruleChange.headDigest || ruleChange.changedSections.length > 0);

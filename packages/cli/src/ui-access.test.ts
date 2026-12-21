@@ -844,7 +844,6 @@ test("imported-observations rejects demo fields, invalid envelopes, contradictor
 
   for (const [key, value] of [
     ["demo", "invoices"],
-    ["ruleChanged", false],
     ["baseScenario", "correct"],
     ["headScenario", "correct"],
   ] as const) {
@@ -1107,6 +1106,44 @@ test("incomplete evidence with empty deltas is never labeled as no regressions o
   assert.doesNotMatch(html, /No row ID changes or violations on this layer/);
   assert.doesNotMatch(html, /No forbidden, unexpected, or changed fields/);
   assert.doesNotMatch(html, /No access violations/);
+});
+
+test("imported reports accept ruleChanged with matching ruleChange metadata and reject false pass when ruleChanged is true", () => {
+  const rule = makeSyntheticRule();
+  const cleanObs = makeSyntheticObservations("clean");
+  const passComparison = compareAccess(rule, cleanObs, cleanObs);
+  const baseDigest = `sha256:${"a".repeat(64)}`;
+  const headDigest = `sha256:${"b".repeat(64)}`;
+
+  const validIncomplete = makeImportedPayload(passComparison, {
+    status: "incomplete",
+    outcome: "incomplete",
+    exitCode: 2,
+    ruleChanged: true,
+    ruleChange: {
+      baseDigest,
+      headDigest,
+      headApproved: true,
+      changedSections: ["identities"],
+    },
+  });
+  const parsedValid = ui.parseCompareReport(validIncomplete);
+  assert.equal(parsedValid.ok, true);
+  if (!parsedValid.ok) return;
+  const analysis = ui.analyzeAccessCompare(parsedValid.report);
+  assert.equal(analysis.ruleReviewRequired, true);
+  assert.equal(analysis.ruleChangeNotice?.kind, "passing-downgraded-to-incomplete");
+
+  const falsePass = makeImportedPayload(passComparison, {
+    status: "pass",
+    outcome: "ok",
+    exitCode: 0,
+    ruleChanged: true,
+  });
+  assert.equal(ui.parseCompareReport(falsePass).ok, false);
+
+  const nonBool = makeImportedPayload(passComparison, { ruleChanged: "true" });
+  assert.equal(ui.parseCompareReport(nonBool).ok, false);
 });
 
 test("new UI modules perform zero network calls, zero persistence, and zero raw HTML injection", () => {

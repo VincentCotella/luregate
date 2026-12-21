@@ -31,6 +31,7 @@ export * from "./access-rule.js";
 export * from "./access-verdict.js";
 export * from "./access-comparison.js";
 export * from "./adapter-protocol.js";
+export * from "./adapter-process-runner.js";
 export * from "./mcp-server.js";
 export * from "./checks/scanner-db-age.js";
 export { runRlsChecks, generatePgTapSql } from "./checks/rls.js";
