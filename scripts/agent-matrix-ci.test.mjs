@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_BUDGETS } from "./benchmark-agent-matrix.mjs";
+import { buildWorkflowMatrix, validateBaselineReport, DEFAULT_BUDGETS } from "./benchmark-agent-matrix.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
@@ -305,8 +305,24 @@ test("docs/agent-matrix.md documents actual CI and release workflow gating witho
   assert.match(AGENT_MATRIX_DOCS, /--budget-ms 3000/);
   assert.match(AGENT_MATRIX_DOCS, /--budget-bytes 32768/);
   assert.match(AGENT_MATRIX_DOCS, /GITHUB_STEP_SUMMARY/);
-  assert.match(AGENT_MATRIX_DOCS, /REPLACE_WITH_VERIFIED_40_HEX_SHA_/);
+  assert.match(AGENT_MATRIX_DOCS, /agent-matrix-baseline\.json/);
   assert.doesNotMatch(AGENT_MATRIX_DOCS, /actions\/checkout@v4/);
   assert.doesNotMatch(AGENT_MATRIX_DOCS, /actions\/setup-node@v4/);
   assert.doesNotMatch(AGENT_MATRIX_DOCS, /actions\/upload-artifact@v4/);
+});
+
+test("the pinned CI summary covers the measured workflow set", () => {
+  const baseline = JSON.parse(readFileSync(resolve(REPO_ROOT, "docs/agent-matrix-baseline.json"), "utf8"));
+  validateBaselineReport(baseline);
+  assert.match(baseline.source.commit, /^[a-f0-9]{40}$/);
+  assert.equal(baseline.source.runner, "ubuntu-26.04");
+  assert.equal(baseline.versions.node, "v22.24.0");
+  const matrix = new Map(buildWorkflowMatrix().map(w => [w.id, w.expectedExitCode]));
+  assert.equal(baseline.workflows.length, 36);
+  for (const w of baseline.workflows) {
+    assert.equal(w.expected.exitCode, matrix.get(w.id), w.id);
+    assert.equal(w.passedSamples, 3);
+    assert.ok(w.elapsedMs.p95 <= DEFAULT_BUDGETS.budgetMs);
+    assert.ok(w.outputBytes.total.max <= DEFAULT_BUDGETS.budgetBytes);
+  }
 });

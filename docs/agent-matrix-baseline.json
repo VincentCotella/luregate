@@ -1,0 +1,675 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-21T10:55:20.2740476Z",
+  "source": {
+    "commit": "7db11e039f6e4d67c0066e6fa8c2847edb98f78f",
+    "job": "https://github.com/VincentCotella/luregate/actions/runs/50784822070/job/156720146221",
+    "runner": "ubuntu-26.04",
+    "measurements": "Published CLI summary only. All stderr maxima were zero. Times are rounded to 0.1 ms."
+  },
+  "versions": {
+    "cli": "0.1.0",
+    "node": "v22.24.0",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "config": {
+    "samples": 3
+  },
+  "ok": true,
+  "exitCode": 0,
+  "coverage": {
+    "totalWorkflows": 36,
+    "passedWorkflows": 36
+  },
+  "workflows": [
+    {
+      "id": "init-dry-run",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 82.4,
+        "p95": 84
+      },
+      "outputBytes": {
+        "total": {
+          "max": 10914
+        }
+      }
+    },
+    {
+      "id": "init-apply",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 83.2,
+        "p95": 88.3
+      },
+      "outputBytes": {
+        "total": {
+          "max": 10912
+        }
+      }
+    },
+    {
+      "id": "hooks-status-initial",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 87.5,
+        "p95": 90.4
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1441
+        }
+      }
+    },
+    {
+      "id": "hooks-install-dry-run",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 87.7,
+        "p95": 88.3
+      },
+      "outputBytes": {
+        "total": {
+          "max": 902
+        }
+      }
+    },
+    {
+      "id": "hooks-install-apply",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 90.2,
+        "p95": 91.1
+      },
+      "outputBytes": {
+        "total": {
+          "max": 900
+        }
+      }
+    },
+    {
+      "id": "hooks-status-installed",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 89.9,
+        "p95": 93.6
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1482
+        }
+      }
+    },
+    {
+      "id": "config-validate",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 81.9,
+        "p95": 83.7
+      },
+      "outputBytes": {
+        "total": {
+          "max": 666
+        }
+      }
+    },
+    {
+      "id": "config-validate-invalid",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 80.6,
+        "p95": 81.2
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1035
+        }
+      }
+    },
+    {
+      "id": "config-explain",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 81.5,
+        "p95": 81.9
+      },
+      "outputBytes": {
+        "total": {
+          "max": 3478
+        }
+      }
+    },
+    {
+      "id": "config-migrate",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 82.4,
+        "p95": 85.4
+      },
+      "outputBytes": {
+        "total": {
+          "max": 2931
+        }
+      }
+    },
+    {
+      "id": "check-offline-clean",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 82.7,
+        "p95": 84.9
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1915
+        }
+      }
+    },
+    {
+      "id": "check-offline-with-skips",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 83.3,
+        "p95": 85.5
+      },
+      "outputBytes": {
+        "total": {
+          "max": 3669
+        }
+      }
+    },
+    {
+      "id": "check-offline-finding",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 87.5,
+        "p95": 87.9
+      },
+      "outputBytes": {
+        "total": {
+          "max": 3002
+        }
+      }
+    },
+    {
+      "id": "check-ci-exports",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 87.6,
+        "p95": 88.8
+      },
+      "outputBytes": {
+        "total": {
+          "max": 2997
+        }
+      }
+    },
+    {
+      "id": "release-attest",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 83.8,
+        "p95": 85.2
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1607
+        }
+      }
+    },
+    {
+      "id": "release-verify",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 83,
+        "p95": 87
+      },
+      "outputBytes": {
+        "total": {
+          "max": 585
+        }
+      }
+    },
+    {
+      "id": "release-verify-missing-policy",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 84.3,
+        "p95": 84.8
+      },
+      "outputBytes": {
+        "total": {
+          "max": 852
+        }
+      }
+    },
+    {
+      "id": "release-attest-decoy",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 83.8,
+        "p95": 84.3
+      },
+      "outputBytes": {
+        "total": {
+          "max": 2175
+        }
+      }
+    },
+    {
+      "id": "release-verify-decoy-ok",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 82.8,
+        "p95": 83.1
+      },
+      "outputBytes": {
+        "total": {
+          "max": 585
+        }
+      }
+    },
+    {
+      "id": "release-verify-decoy-version-mismatch",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 84.1,
+        "p95": 86.3
+      },
+      "outputBytes": {
+        "total": {
+          "max": 844
+        }
+      }
+    },
+    {
+      "id": "release-verify-decoy-scenario-missing",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 83.9,
+        "p95": 86
+      },
+      "outputBytes": {
+        "total": {
+          "max": 825
+        }
+      }
+    },
+    {
+      "id": "release-verify-decoy-channel-unverified",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 82.3,
+        "p95": 84
+      },
+      "outputBytes": {
+        "total": {
+          "max": 868
+        }
+      }
+    },
+    {
+      "id": "rule-preview",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 89.2,
+        "p95": 89.4
+      },
+      "outputBytes": {
+        "total": {
+          "max": 2793
+        }
+      }
+    },
+    {
+      "id": "rule-review-dry-run",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 84.4,
+        "p95": 84.9
+      },
+      "outputBytes": {
+        "total": {
+          "max": 5016
+        }
+      }
+    },
+    {
+      "id": "rule-review-confirm-save",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 84.5,
+        "p95": 85.2
+      },
+      "outputBytes": {
+        "total": {
+          "max": 4845
+        }
+      }
+    },
+    {
+      "id": "rule-review-refuse-overwrite",
+      "ok": true,
+      "expected": {
+        "exitCode": 2
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 82.5,
+        "p95": 83.2
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1143
+        }
+      }
+    },
+    {
+      "id": "check-staged-clean",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 97,
+        "p95": 97.9
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1893
+        }
+      }
+    },
+    {
+      "id": "check-staged-finding",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 92,
+        "p95": 95.9
+      },
+      "outputBytes": {
+        "total": {
+          "max": 2574
+        }
+      }
+    },
+    {
+      "id": "hooks-run-clean",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 91.7,
+        "p95": 92.2
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1891
+        }
+      }
+    },
+    {
+      "id": "check-stale-scanner-data",
+      "ok": true,
+      "expected": {
+        "exitCode": 2
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 82.5,
+        "p95": 89.2
+      },
+      "outputBytes": {
+        "total": {
+          "max": 2690
+        }
+      }
+    },
+    {
+      "id": "check-offline-incomplete",
+      "ok": true,
+      "expected": {
+        "exitCode": 2
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 81.9,
+        "p95": 84.6
+      },
+      "outputBytes": {
+        "total": {
+          "max": 2423
+        }
+      }
+    },
+    {
+      "id": "cli-error-envelope",
+      "ok": true,
+      "expected": {
+        "exitCode": 2
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 83.1,
+        "p95": 83.6
+      },
+      "outputBytes": {
+        "total": {
+          "max": 892
+        }
+      }
+    },
+    {
+      "id": "import-gitleaks-clean",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 81.2,
+        "p95": 86
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1488
+        }
+      }
+    },
+    {
+      "id": "import-gitleaks-finding",
+      "ok": true,
+      "expected": {
+        "exitCode": 1
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 80.7,
+        "p95": 80.9
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1615
+        }
+      }
+    },
+    {
+      "id": "hooks-uninstall-dry-run",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 86.8,
+        "p95": 90.6
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1657
+        }
+      }
+    },
+    {
+      "id": "hooks-uninstall-apply",
+      "ok": true,
+      "expected": {
+        "exitCode": 0
+      },
+      "samplesCount": 3,
+      "passedSamples": 3,
+      "elapsedMs": {
+        "median": 84.9,
+        "p95": 85.8
+      },
+      "outputBytes": {
+        "total": {
+          "max": 1655
+        }
+      }
+    }
+  ]
+}

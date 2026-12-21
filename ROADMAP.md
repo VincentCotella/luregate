@@ -94,7 +94,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
 - [x] **Milestone 1** — Publish a short [agent guide](docs/agent-guide.md) and test discovery, initialization, configuration validation, offline checks, fixing a sample finding, rechecking and clean removal from a fresh checkout. Preserve user edits and require explicit opt-in for writes.
 - [x] **Milestone 2** — Document [stable exit codes and versioned, redacted JSON](docs/agent-json.md) for each step. Include compact diagnostics with file locations and remediation guidance where applicable. Test that agents can distinguish a clean run, findings, skipped checks and execution failures without parsing prose.
 - [ ] **Milestone 5** — Gate releases on the full workflow matrix with stdin closed. Publish coverage and track elapsed time and output size to keep agent feedback fast and concise. Add a test for each new local workflow.
-  - The [agent matrix](docs/agent-matrix.md) checks 36 local JSON workflows with stdin closed, including rule preview, review and opt-in saving, stale scanner data, SARIF/GitLab export parity and release attestation and verification. It rejects invalid baselines and failed samples before comparing budgets. The CI and OCI release workflows check p95 latency and output size, write GitHub job summaries and require the matrix before image publication. Live CI validation and a pinned runner baseline remain pending.
+  - The [agent matrix](docs/agent-matrix.md) checks 36 local JSON workflows with stdin closed, including rule preview, review and opt-in saving, stale scanner data, SARIF/GitLab export parity and release attestation and verification. It rejects invalid baselines and failed samples before comparing budgets. The CI and OCI release workflows check p95 latency and output size, write GitHub job summaries and require the matrix before image publication. All 36 workflows passed in [GitHub CI](https://github.com/VincentCotella/luregate/actions/runs/50784822070). The [Ubuntu 26.04 baseline](docs/agent-matrix-baseline.json) covers the CI runner. A release-runner baseline remains pending.
 
 ## Practical benchmarks
 
@@ -103,7 +103,7 @@ Coding agents (including vibe coding workflows) should be able to complete 100% 
   - The [comparison harness](scripts/benchmark-comparison.mjs) separates time spent on attempts from time to a verified fix and checks the task mix before reporting differences. The [protocol](docs/comparison-benchmark.md) still needs cold-start agent trials and live runs against installed scanners.
 - [x] **Milestone 2** — Use [labeled clean and seeded fixtures](docs/accuracy.md) to publish false positives, missed findings and duplicate reports per native check. Report incomplete runs separately.
 - [ ] **Milestone 5** — Publish scripts, sanitized raw results, environment, versions, sample counts, median and p95 timings. Compare releases against a pinned baseline and flag regressions against published budgets.
-  - [`scripts/benchmark-agent-matrix.mjs`](scripts/benchmark-agent-matrix.mjs) provides sanitized JSON results, environment/version metadata, median/p95 stats and baseline/budget comparison; published CI baselines remain pending.
+  - [`scripts/benchmark-agent-matrix.mjs`](scripts/benchmark-agent-matrix.mjs) provides sanitized JSON results, environment/version metadata, median/p95 stats and baseline/budget comparison. The published CI summary contains aggregates. Raw release samples remain pending.
 
 ## 0 · Make results trustworthy
 
