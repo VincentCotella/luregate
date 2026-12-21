@@ -5,6 +5,7 @@ import {
   compareCodePoint,
   previewAccessRule,
   redactSecretText,
+  validateSafeRelativePath,
 } from "@luregate/core";
 
 /**
@@ -68,6 +69,7 @@ const MAX_ROUTE_LENGTH = 256;
 const MAX_ROUTE_DEPTH = 16;
 const MAX_IDENTIFIER_LENGTH = 128;
 const MAX_ROOT_LENGTH = 4096;
+const MAX_RELATIVE_ROOT_LENGTH = 512;
 
 const SQL_IDENT_RE = /^[a-z_][a-z0-9_]*$/i;
 const ROUTE_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -119,9 +121,16 @@ export class AccessDiscoveryError extends Error {
   }
 }
 
+export interface AccessDiscoveryOptions {
+  schemaRoot?: string;
+  appRoot?: string;
+}
+
 interface ValidatedInputs {
   resolvedRoot: string;
   realRoot: string;
+  schemaRootSegments: string[];
+  appRootSegments: string[];
   table: string;
   tableLower: string;
   route: string;
@@ -164,10 +173,47 @@ function assertValidSegment(segment: string, context: string): void {
   }
 }
 
+function parseRelativeSubroot(
+  raw: string | undefined,
+  optionName: string,
+): string[] {
+  if (raw === undefined) {
+    return [];
+  }
+  if (
+    typeof raw !== "string" ||
+    raw.length > MAX_RELATIVE_ROOT_LENGTH ||
+    CONTROL_CHAR_RE.test(raw) ||
+    raw.includes("://") ||
+    isAbsolute(raw)
+  ) {
+    throw new AccessDiscoveryError(
+      "DISCOVERY_INVALID_INPUT",
+      `${optionName} must be a relative directory path under root.`,
+    );
+  }
+  const checked = validateSafeRelativePath(raw);
+  if (!checked.ok) {
+    throw new AccessDiscoveryError(
+      "DISCOVERY_INVALID_INPUT",
+      `${optionName}: ${checked.error}`,
+    );
+  }
+  if (checked.value === ".") {
+    return [];
+  }
+  const segments = checked.value.split("/");
+  for (const seg of segments) {
+    assertValidSegment(seg, optionName);
+  }
+  return segments;
+}
+
 async function validateInputs(
   root: string,
   table: string,
   route: string,
+  options: AccessDiscoveryOptions = {},
 ): Promise<ValidatedInputs> {
   if (
     typeof root !== "string" ||
@@ -286,9 +332,14 @@ async function validateInputs(
     );
   }
 
+  const schemaRootSegments = parseRelativeSubroot(options.schemaRoot, "schemaRoot");
+  const appRootSegments = parseRelativeSubroot(options.appRoot, "appRoot");
+
   return {
     resolvedRoot,
     realRoot,
+    schemaRootSegments,
+    appRootSegments,
     table,
     tableLower: table.toLowerCase(),
     route,
@@ -1287,7 +1338,8 @@ function inspectMigrationSql(
 async function discoverTableSchema(
   inputs: ValidatedInputs,
 ): Promise<DiscoveredTable> {
-  const migrationsSegments = ["supabase", "migrations"] as const;
+  const migrationsSegments = [...inputs.schemaRootSegments, "supabase", "migrations"];
+  const migrationsLabel = migrationsSegments.join("/");
   const migrationsDir = await resolveSafeDirectory(
     inputs.resolvedRoot,
     inputs.realRoot,
@@ -1296,7 +1348,7 @@ async function discoverTableSchema(
   if (!migrationsDir) {
     throw new AccessDiscoveryError(
       "DISCOVERY_MISSING_MIGRATIONS",
-      "Directory supabase/migrations was not found under discovery root.",
+      `Directory ${migrationsLabel} was not found under discovery root.`,
     );
   }
 
@@ -1306,14 +1358,14 @@ async function discoverTableSchema(
   } catch {
     throw new AccessDiscoveryError(
       "DISCOVERY_MISSING_MIGRATIONS",
-      "Unable to read supabase/migrations directory.",
+      `Unable to read ${migrationsLabel} directory.`,
     );
   }
 
   if (entries.length > MAX_MIGRATION_DIR_ENTRIES) {
     throw new AccessDiscoveryError(
       "DISCOVERY_TOO_MANY_FILES",
-      `supabase/migrations exceeds maximum directory entry limit (${MAX_MIGRATION_DIR_ENTRIES}).`,
+      `${migrationsLabel} exceeds maximum directory entry limit (${MAX_MIGRATION_DIR_ENTRIES}).`,
     );
   }
 
@@ -1321,7 +1373,7 @@ async function discoverTableSchema(
 
   const sqlFileNames: string[] = [];
   for (const entry of entries) {
-    assertValidSegment(entry.name, `supabase/migrations/${entry.name}`);
+    assertValidSegment(entry.name, `${migrationsLabel}/${entry.name}`);
     const entryPath = join(migrationsDir, entry.name);
     let info;
     try {
@@ -1329,20 +1381,20 @@ async function discoverTableSchema(
     } catch {
       throw new AccessDiscoveryError(
         "DISCOVERY_PATH_OUT_OF_BOUNDS",
-        `Unable to inspect supabase/migrations/${entry.name}.`,
+        `Unable to inspect ${migrationsLabel}/${entry.name}.`,
       );
     }
     if (info.isSymbolicLink()) {
       throw new AccessDiscoveryError(
         "DISCOVERY_SYMLINK_FORBIDDEN",
-        `Refusing symbolic link "supabase/migrations/${entry.name}".`,
+        `Refusing symbolic link "${migrationsLabel}/${entry.name}".`,
       );
     }
     if (entry.name.toLowerCase().endsWith(".sql")) {
       if (!info.isFile()) {
         throw new AccessDiscoveryError(
           "DISCOVERY_PATH_OUT_OF_BOUNDS",
-          `Migration entry "supabase/migrations/${entry.name}" is not a regular file.`,
+          `Migration entry "${migrationsLabel}/${entry.name}" is not a regular file.`,
         );
       }
       sqlFileNames.push(entry.name);
@@ -1352,13 +1404,13 @@ async function discoverTableSchema(
   if (sqlFileNames.length === 0) {
     throw new AccessDiscoveryError(
       "DISCOVERY_MISSING_MIGRATIONS",
-      "No .sql migration files found in supabase/migrations.",
+      `No .sql migration files found in ${migrationsLabel}.`,
     );
   }
   if (sqlFileNames.length > MAX_MIGRATION_FILES) {
     throw new AccessDiscoveryError(
       "DISCOVERY_TOO_MANY_FILES",
-      `supabase/migrations contains too many SQL files (max ${MAX_MIGRATION_FILES}).`,
+      `${migrationsLabel} contains too many SQL files (max ${MAX_MIGRATION_FILES}).`,
     );
   }
 
@@ -1391,7 +1443,7 @@ async function discoverTableSchema(
   if (allMatches.length === 0) {
     throw new AccessDiscoveryError(
       "DISCOVERY_MISSING_TABLE",
-      `No CREATE TABLE public.${inputs.table} definition found in supabase/migrations.`,
+      `No CREATE TABLE public.${inputs.table} definition found in ${migrationsLabel}.`,
     );
   }
   if (allMatches.length > 1) {
@@ -2158,7 +2210,7 @@ async function discoverRouteFile(inputs: ValidatedInputs): Promise<string> {
   const candidates: string[] = [];
 
   for (const appRootSegments of APP_ROOT_CANDIDATES) {
-    const dirSegments = [...appRootSegments, ...inputs.routeSegments];
+    const dirSegments = [...inputs.appRootSegments, ...appRootSegments, ...inputs.routeSegments];
     const routeDir = await resolveSafeDirectory(
       inputs.resolvedRoot,
       inputs.realRoot,
@@ -2200,9 +2252,10 @@ async function discoverRouteFile(inputs: ValidatedInputs): Promise<string> {
   }
 
   if (candidates.length === 0) {
+    const appPrefix = inputs.appRootSegments.length > 0 ? `${inputs.appRootSegments.join("/")}/` : "";
     throw new AccessDiscoveryError(
       "DISCOVERY_MISSING_ROUTE",
-      `No Next.js App Router route file found for "${inputs.route}" under app/ or src/app/.`,
+      `No Next.js App Router route file found for "${inputs.route}" under ${appPrefix}app/ or ${appPrefix}src/app/.`,
     );
   }
   if (candidates.length > 1) {
@@ -2238,8 +2291,9 @@ export async function discoverAccessRule(
   root: string,
   table: string,
   route: string,
+  options: AccessDiscoveryOptions = {},
 ): Promise<ReturnType<typeof previewAccessRule>> {
-  const inputs = await validateInputs(root, table, route);
+  const inputs = await validateInputs(root, table, route, options);
   const discoveredTable = await discoverTableSchema(inputs);
   const routeSourceFile = await discoverRouteFile(inputs);
 

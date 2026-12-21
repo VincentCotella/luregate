@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -48,4 +48,46 @@ test("closed stdin: discover, review and explicitly save a synthetic read rule",
   run(2, ...approve);
   assert.equal(readFileSync(join(cwd, "approved.json"), "utf8"), approved);
   assert.equal(readFileSync(file, "utf8"), JSON.stringify(rule));
+});
+
+test("CLI rule preview supports split --schema-root and --app-root and refuses escapes and symlinks", (t) => {
+  const base = mkdtempSync(join(tmpdir(), "lg-rule-split-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const cwd = join(base, "cwd");
+  const repo = join(base, "repo");
+  const outside = join(base, "outside");
+  mkdirSync(cwd);
+  mkdirSync(join(repo, "apps/database/supabase/migrations"), { recursive: true });
+  mkdirSync(join(repo, "apps/web/src/app/api/invoices"), { recursive: true });
+  mkdirSync(join(outside, "supabase/migrations"), { recursive: true });
+  writeFileSync(
+    join(repo, "apps/database/supabase/migrations/001_invoices.sql"),
+    "CREATE TABLE public.invoices (id uuid PRIMARY KEY, user_id uuid NOT NULL);\n",
+  );
+  writeFileSync(join(repo, "apps/web/src/app/api/invoices/route.ts"), "export async function GET() { return new Response(); }\n");
+  symlinkSync(outside, join(repo, "apps/escaped"));
+
+  function run(status: number, ...args: string[]) {
+    const child = spawnSync(process.execPath, [join(import.meta.dirname, "bin.js"), "rule", "preview", "--root", repo, ...args, "--json"],
+      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000 });
+    assert.equal(child.status, status, child.stderr + child.stdout);
+    assert.equal(child.stderr, "");
+    const report = JSON.parse(child.stdout);
+    assert.equal(report.exitCode, status);
+    return report;
+  }
+
+  const target = ["--table", "invoices", "--route", "/api/invoices"];
+  const ok = run(0, "--schema-root", "apps/database", "--app-root", "apps/web", ...target);
+  assert.deepEqual(readdirSync(cwd), []);
+  assert.equal(ok.rule.status, "draft");
+  assert.equal(ok.rule.resource.ownerColumn, "user_id");
+  assert.deepEqual(ok.rule.expectations, []);
+  assert.deepEqual(ok.rule.source.schemaFiles, ["apps/database/supabase/migrations/001_invoices.sql"]);
+  assert.deepEqual(ok.rule.source.routeFiles, ["apps/web/src/app/api/invoices/route.ts"]);
+  assert.equal(run(2, "--schema-root", "../outside", "--app-root", "apps/web", ...target).error.code, "DISCOVERY_INVALID_INPUT");
+  assert.equal(run(2, "--schema-root", "apps/database", "--app-root", outside, ...target).error.code, "DISCOVERY_INVALID_INPUT");
+  assert.equal(run(2, "--schema-root", "apps/escaped", "--app-root", "apps/web", ...target).error.code, "DISCOVERY_SYMLINK_FORBIDDEN");
+  assert.equal(run(2, "--schema-root", "apps/database", "--app-root", "apps/escaped", ...target).error.code, "DISCOVERY_SYMLINK_FORBIDDEN");
+  assert.equal(run(2, "--schema-root", "apps/database", "--schema-root", "apps/database", ...target).error.code, "INVALID_ARGUMENTS");
 });

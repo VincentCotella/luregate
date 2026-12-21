@@ -673,3 +673,54 @@ test("refuses oversized files, too many migration files, and invalid encodings",
     },
   );
 });
+
+test("supports split schemaRoot and appRoot relative to root and rejects escapes/symlinks", async () => {
+  const outside = await mkdtemp(join(tmpdir(), "luregate-split-outside-"));
+  try {
+    await withTempProject(
+      {
+        "apps/database/supabase/migrations/001_invoices.sql": VALID_INVOICES_SQL,
+        "apps/web/src/app/api/invoices/route.ts": VALID_ROUTE_TS,
+      },
+      async (root) => {
+        const preview = await discoverAccessRule(root, "invoices", "/api/invoices", {
+          schemaRoot: "apps/database",
+          appRoot: "apps/web",
+        });
+        assert.equal(preview.rule.status, "draft");
+        assert.deepEqual(preview.rule.source.schemaFiles, [
+          "apps/database/supabase/migrations/001_invoices.sql",
+        ]);
+        assert.deepEqual(preview.rule.source.routeFiles, [
+          "apps/web/src/app/api/invoices/route.ts",
+        ]);
+        assert.equal(validateAccessRule(preview.rule).valid, true);
+
+        for (const bad of ["", " ", "..", "../outside", "apps/../web", "/abs", "C:/foo", "apps\\web", "file:///etc", "apps/web\n"]) {
+          await assertDiscoveryError(
+            discoverAccessRule(root, "invoices", "/api/invoices", { schemaRoot: bad }),
+            "DISCOVERY_INVALID_INPUT",
+          );
+          await assertDiscoveryError(
+            discoverAccessRule(root, "invoices", "/api/invoices", { appRoot: bad }),
+            "DISCOVERY_INVALID_INPUT",
+          );
+        }
+
+        await mkdir(join(root, "link-parent"), { recursive: true });
+        await symlink(join(root, "apps/database"), join(root, "link-parent/db"));
+        await symlink(outside, join(root, "link-parent/web"));
+        await assertDiscoveryError(
+          discoverAccessRule(root, "invoices", "/api/invoices", { schemaRoot: "link-parent/db", appRoot: "apps/web" }),
+          "DISCOVERY_SYMLINK_FORBIDDEN",
+        );
+        await assertDiscoveryError(
+          discoverAccessRule(root, "invoices", "/api/invoices", { schemaRoot: "apps/database", appRoot: "link-parent/web" }),
+          "DISCOVERY_SYMLINK_FORBIDDEN",
+        );
+      },
+    );
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
+});
