@@ -255,7 +255,13 @@ class SafeVerifyError extends Error {
   }
 }
 
-function classifySafeError(error: unknown): { code: string; message: string } {
+export function classifySafeError(
+  error: unknown,
+  fallback: { code: string; message: string } = {
+    code: FALLBACK_ERROR_CODE,
+    message: FALLBACK_ERROR_MESSAGE,
+  },
+): { code: string; message: string } {
   const candidate =
     error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
       ? (error as { code: string }).code
@@ -263,7 +269,7 @@ function classifySafeError(error: unknown): { code: string; message: string } {
   if (candidate && Object.hasOwn(SAFE_ERROR_MESSAGES, candidate)) {
     return { code: candidate, message: SAFE_ERROR_MESSAGES[candidate]! };
   }
-  return { code: FALLBACK_ERROR_CODE, message: FALLBACK_ERROR_MESSAGE };
+  return fallback;
 }
 
 function resolveTrustedDemoFiles(demoDir: string): {

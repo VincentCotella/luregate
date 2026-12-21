@@ -127,6 +127,15 @@ describe("compare --base --head git integration (snapshot -> CLI -> UI model)", 
     for (const dir of [repo, uiTemp]) if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
+  test("identical trusted commits with clean observations pass", () => {
+    const report = runTempCli(repo, "HEAD", "HEAD");
+    assert.equal(report.status, "pass");
+    assert.equal(report.exitCode, 0);
+    assert.equal(report.base, baseSha);
+    assert.equal(report.head, baseSha);
+    assert.equal(report.ruleChanged, false);
+  });
+
   test("correct -> api-leak and SHA replay preserve regression end-to-end", () => {
     const snap = readInvoiceSnapshots(repo, baseSha.slice(0, 7), "head/api-leak");
     assert.deepEqual(snap, { base: baseSha, head: apiLeakSha, baseScenario: "correct", headScenario: "api-leak", ruleChanged: false });
