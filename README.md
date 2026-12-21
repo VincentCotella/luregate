@@ -88,6 +88,10 @@ Using a coding assistant? Give it the suggested fix and ask it to preserve exist
 
 The [offline benchmark](docs/accuracy.md) records the results for 24 labeled cases and the four verdicts that changed. External scanners and HTTP checks may use the network. See the [configuration guide](docs/configuration.md) and [coverage proposal](docs/coverage-map.md) for configuration details and planned work.
 
+## Test organization boundaries
+
+The [tenant examples](examples/demo-tenants/README.md) test membership changes, administrator scope and cross-organization reads on disposable PostgreSQL. Write checks require an explicit `--disposable` flag and an isolated Linux network namespace. No external database is accepted.
+
 ## CLI commands
 
 [Preview and review a read rule](docs/access-rule.md#review-a-local-rule) from a Supabase migration and a Next.js GET route. The CLI writes an approved rule only with explicit confirmation. Live execution currently covers the invoice demo.

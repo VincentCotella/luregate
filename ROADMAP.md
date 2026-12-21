@@ -54,9 +54,11 @@ The following work is proposed. Start with one private resource and complete the
 
 ### C · Verify tenant boundaries and writes
 
-- [ ] Model two organizations with members and administrators. Test same-organization sharing, cross-organization isolation, membership removal and role changes. Check that administrators retain their intended scope.
-- [ ] Add create, update and delete tests only on explicitly disposable local environments with synthetic records, isolated dependencies and outbound traffic blocked. Refuse external targets and reset state between cases.
-- [ ] Verify stored state after each action. Catch a rejected request that still changed data, an allowed update that did nothing and a member granting themselves administrator rights. Pair every forbidden action with an allowed control.
+- [x] Model two organizations with members and administrators. Test same-organization sharing, cross-organization isolation, membership removal and role changes. Check that administrators retain their intended scope.
+- [x] Add create, update and delete tests only on explicitly disposable local environments with synthetic records, isolated dependencies and outbound traffic blocked. Refuse external targets and reset state between cases.
+- [x] Verify stored state after each action. Catch a rejected request that still changed data, an allowed update that did nothing and a member granting themselves administrator rights. Pair every forbidden action with an allowed control.
+
+The [standalone tenant exercises](examples/demo-tenants/README.md) passed 16 read checks and nine write cases with PostgreSQL 18.7. Four write-policy variants ran in a Linux network namespace. The checks cover synthetic database roles and stored state only. HTTP writes and live projects remain unverified.
 
 ### Validate on real repositories without external participants
 
