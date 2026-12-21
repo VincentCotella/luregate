@@ -71,6 +71,8 @@ Usage:
   luregate catalog validate [custom-dir]
   luregate catalog plan [--stack <s1,s2>] [--packs <p1,p2>] [--max <n>] [--json]
   luregate canary mint --type <type> [--url <decoy-url>] [--out <dir>] [--registry <file>] [--label <name>]
+  luregate rule preview [--root <dir>] --table <name> --route </api/path> [--json]
+  luregate rule review --file <draft.json> [--confirm --reviewer <name> --save <new.json>] [--json]
   luregate verify --demo invoices [--scenario correct|api-leak|database-leak|missing-owner|unexpected-field|deny-all] [--json]
   luregate demo
   luregate help
@@ -673,6 +675,11 @@ async function dispatch(command: string | undefined, rest: string[]): Promise<nu
 
   if (command === "canary") {
     return cmdCanary(rest);
+  }
+
+  if (command === "rule") {
+    const { runRuleCommand } = await import("./rule.js");
+    return runRuleCommand(rest);
   }
 
   if (command === "verify") {

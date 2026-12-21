@@ -36,8 +36,8 @@ The following work is proposed. Start with one private resource and complete the
 
 ### A · Verify the same read through PostgreSQL and the app
 
-- [ ] Preview a rule from local schema and route information. Ask the developer to confirm the resource, owner, test identities, allowed rows and protected fields. Save it in version control only on request. Existing policies and current responses cannot define the expected result by themselves.
-  - The [rule preview](docs/access-rule.md) accepts caller-supplied metadata. Local discovery, developer review and opt-in saving remain open.
+- [x] Preview a rule from local schema and route information. Ask the developer to confirm the resource, owner, test identities, allowed rows and protected fields. Save it in version control only on request. Existing policies and current responses cannot define the expected result by themselves.
+  - [Local discovery and review](docs/access-rule.md#review-a-local-rule) support simple public tables and static Next.js GET routes. A [closed-stdin CLI test](packages/cli/src/rule.test.ts) checks preview, explicit confirmation and refusal to overwrite. Live project execution remains open.
 - [x] Extend the invoice example with a local app route. Use the same synthetic records and verified identities in both layers. Check Alice, Bob and a signed-out visitor. Assert exact record IDs and forbidden fields as well as HTTP status. Keep raw payloads and credentials out of reports.
 - [x] Exercise the example above, a database-only regression, a missing owner row, an unexpected field and a correct revision. A missing seed, invalid session, unreadable response or skipped required layer must yield incomplete evidence. Never accept an empty result as proof of isolation without a successful owner read.
 - [x] Provide one local command (`luregate verify --demo invoices --json`) with a non-interactive JSON mode. Preserve `check --offline` and distinguish static analysis, observed database results and observed API results.

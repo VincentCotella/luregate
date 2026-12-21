@@ -11,11 +11,14 @@ import {
   formatConfigJsonSchema,
   loadConfig,
   planInit,
+  previewAccessRule,
   previewConfigMigrationObject,
   RELEASE_EVIDENCE_SCHEMA_ID,
   runChecks,
   runChecksAsync,
   runStagedChecks,
+  validateAccessRule,
+  validateApprovedAccessRule,
   validateConfigObject,
 } from "../packages/core/dist/index.js";
 import {
@@ -36,6 +39,7 @@ const SCHEMA_FILES = {
   checkReport010: "luregate.check-report.0.1.0.schema.json",
   decoyAlert010: "luregate.decoy-alert.0.1.0.schema.json",
   releaseEvidence010: "luregate.release-evidence.0.1.0.schema.json",
+  accessRule010: "luregate.access-rule.0.1.0.schema.json",
 };
 
 function loadSchemaJson(filename) {
@@ -121,6 +125,7 @@ const config10 = createValidator(SCHEMA_FILES.config10, { strictRequired: false 
 const checkReport010 = createValidator(SCHEMA_FILES.checkReport010);
 const decoyAlert010 = createValidator(SCHEMA_FILES.decoyAlert010);
 const releaseEvidence010 = createValidator(SCHEMA_FILES.releaseEvidence010);
+const accessRule010 = createValidator(SCHEMA_FILES.accessRule010);
 
 describe("Published Draft 2020-12 JSON Schemas", () => {
   test("all published schemas are valid Draft 2020-12 with unique $id and config schemas match Core emitters byte-for-byte", () => {
@@ -132,6 +137,7 @@ describe("Published Draft 2020-12 JSON Schemas", () => {
       [SCHEMA_FILES.checkReport010, "https://luregate.dev/schemas/luregate.check-report.0.1.0.schema.json", {}],
       [SCHEMA_FILES.decoyAlert010, "https://luregate.dev/schemas/luregate.decoy-alert.0.1.0.schema.json", {}],
       [SCHEMA_FILES.releaseEvidence010, RELEASE_EVIDENCE_SCHEMA_ID, {}],
+      [SCHEMA_FILES.accessRule010, "https://luregate.dev/schemas/luregate.access-rule.0.1.0.schema.json", {}],
     ];
 
     for (const [filename, expectedId, ajvOptions] of expectedIds) {
@@ -1359,6 +1365,359 @@ describe("ReleaseEvidenceManifest 0.1.0 schema compatibility", () => {
     ];
     for (const [label, candidate] of invalidManifests) {
       assertInvalid(releaseEvidence010.validate, candidate, label);
+    }
+  });
+});
+
+describe("AccessRule 0.1.0 schema compatibility", () => {
+  const DEMO_ACCESS_RULE_PATH = resolve(REPO_ROOT, "examples/demo-invoices/access-rule.json");
+  const loadDemoAccessRule = () => JSON.parse(readFileSync(DEMO_ACCESS_RULE_PATH, "utf8"));
+  const ALL_SECTIONS = [
+    "resource",
+    "owner",
+    "identities",
+    "expectedRows",
+    "statuses",
+    "protectedFields",
+  ];
+
+  test("accepts the checked-in demo-invoices approved rule and valid approved variations", () => {
+    const demoRule = loadDemoAccessRule();
+    assertValid(accessRule010.validate, demoRule, "examples/demo-invoices/access-rule.json");
+    assert.equal(validateAccessRule(demoRule).valid, true);
+    assert.equal(validateApprovedAccessRule(demoRule).valid, true);
+
+    const richApproved = structuredClone(demoRule);
+    richApproved.ruleId = "orders.v1_read-check";
+    richApproved.api.protectedFields = [];
+    richApproved.identities.push(
+      {
+        id: "charlie",
+        kind: "authenticated",
+        dbRole: "authenticated",
+        userId: "33333333-3333-3333-3333-333333333333",
+      },
+      {
+        id: "auditor_anon",
+        kind: "anonymous",
+        dbRole: "anon",
+      },
+    );
+    richApproved.expectations[2].api.expectedStatus = 403;
+    richApproved.expectations.push(
+      {
+        identityId: "charlie",
+        database: { expectedRowIds: [] },
+        api: { expectedStatus: 200, expectedRowIds: [] },
+      },
+      {
+        identityId: "auditor_anon",
+        database: { expectedRowIds: [] },
+        api: { expectedStatus: 404, expectedRowIds: [] },
+      },
+    );
+    richApproved.source.routeFiles = ["app/api/invoices/route.ts"];
+    richApproved.approval.confirmedAt = "2026-12-20T14:30:15.123456+02:00";
+
+    assertValid(accessRule010.validate, richApproved, "approved AccessRule with 200-empty, 403, 404, offset");
+    assert.equal(validateApprovedAccessRule(richApproved).valid, true);
+  });
+
+  test("accepts real full and partial draft previews emitted by previewAccessRule()", () => {
+    const previews = [
+      ["empty preview", previewAccessRule({})],
+      [
+        "full local metadata preview",
+        previewAccessRule({
+          ruleId: "invoices-preview",
+          schema: {
+            schema: "public",
+            table: "invoices",
+            columns: ["id", "user_id", "reference", "amount_cents"],
+            sourceFile: "examples/demo-invoices/revisions/03-fixed-rls/supabase/migrations/001_invoices.sql",
+          },
+          route: {
+            method: "GET",
+            path: "/api/invoices",
+            collectionKey: "invoices",
+            responseFields: ["id", "reference", "amount_cents"],
+            sourceFile: "examples/demo-invoices/app/api/invoices/route.ts",
+          },
+        }),
+      ],
+      [
+        "schema-only partial preview",
+        previewAccessRule({
+          schema: {
+            table: "invoices",
+            columns: ["id", "user_id", "amount_cents"],
+          },
+        }),
+      ],
+      [
+        "route-only partial preview",
+        previewAccessRule({
+          route: {
+            method: "GET",
+            path: "/api/invoices",
+          },
+        }),
+      ],
+      [
+        "write-refused partial preview",
+        previewAccessRule({
+          route: {
+            method: "POST",
+            path: "/api/invoices",
+          },
+        }),
+      ],
+      [
+        "ambiguous-owner partial preview",
+        previewAccessRule({
+          schema: {
+            table: "invoices",
+            columns: ["id", "user_id", "owner_id", "amount_cents"],
+          },
+        }),
+      ],
+      [
+        "permissive policy + observed statuses preview (remains draft)",
+        previewAccessRule({
+          schema: {
+            schema: "public",
+            table: "invoices",
+            columns: ["id", "user_id", "reference", "amount_cents"],
+            rlsEnabled: true,
+            policies: [
+              {
+                name: "allow_authenticated_read_invoices",
+                command: "SELECT",
+                roles: ["authenticated"],
+                usingExpr: "true",
+              },
+            ],
+          },
+          route: {
+            method: "GET",
+            path: "/api/invoices",
+            collectionKey: "invoices",
+            responseFields: ["id", "reference", "amount_cents"],
+            observedStatuses: [200, 401],
+          },
+        }),
+      ],
+    ];
+
+    for (const [label, preview] of previews) {
+      const ruleJson = toJson(preview.rule);
+      assertValid(accessRule010.validate, ruleJson, label);
+      assert.equal(validateAccessRule(ruleJson).valid, true, `Core rejected ${label}`);
+      assert.equal(validateApprovedAccessRule(ruleJson).valid, false, `Core approved ${label}`);
+    }
+
+    // Synthetic partial draft carrying explicit identities, records, and expectations
+    const populatedDraft = structuredClone(loadDemoAccessRule());
+    populatedDraft.status = "draft";
+    populatedDraft.approval = null;
+    populatedDraft.pendingConfirmations = ["statuses", "protectedFields"];
+    populatedDraft.resource.ownerColumn = null;
+    populatedDraft.api.collectionKey = null;
+    populatedDraft.api.allowedFields = [];
+    assertValid(accessRule010.validate, populatedDraft, "populated partial draft AccessRule");
+    assert.equal(validateAccessRule(populatedDraft).valid, true);
+  });
+
+  test("rejects invalid versions, unknown or sensitive keys, writes, malformed fields, and draft/approved violations", () => {
+    const mutateApproved = (fn) => {
+      const copy = structuredClone(loadDemoAccessRule());
+      fn(copy);
+      return copy;
+    };
+    const mutateDraft = (fn) => {
+      const copy = toJson(previewAccessRule({}).rule);
+      fn(copy);
+      return copy;
+    };
+
+    const invalidRules = [
+      // Versions & top-level strictness
+      ["wrong schemaVersion 0.2.0", mutateApproved((r) => { r.schemaVersion = "0.2.0"; })],
+      ["wrong schemaVersion 1.0", mutateApproved((r) => { r.schemaVersion = "1.0"; })],
+      ["missing schemaVersion", mutateApproved((r) => { delete r.schemaVersion; })],
+      ["$schema forbidden by strict allowlist", mutateApproved((r) => { r.$schema = "./schemas/luregate.access-rule.0.1.0.schema.json"; })],
+      ["unknown top-level key", mutateApproved((r) => { r.extra = true; })],
+      ["unknown nested resource key", mutateApproved((r) => { r.resource.extra = "x"; })],
+      ["unknown nested api key", mutateApproved((r) => { r.api.extra = "x"; })],
+      ["unknown nested record key", mutateApproved((r) => { r.records[0].extra = "x"; })],
+      ["unknown nested expectation key", mutateApproved((r) => { r.expectations[0].extra = "x"; })],
+      ["unknown nested database expectation key", mutateApproved((r) => { r.expectations[0].database.extra = "x"; })],
+      ["unknown nested api expectation key", mutateApproved((r) => { r.expectations[0].api.extra = "x"; })],
+      ["unknown nested source key", mutateApproved((r) => { r.source.extra = "x"; })],
+      ["unknown nested approval key", mutateApproved((r) => { r.approval.extra = "x"; })],
+      ["sensitive accessToken on identity", mutateApproved((r) => { r.identities[0].accessToken = "redacted-placeholder"; })],
+      ["sensitive apiKey on api", mutateApproved((r) => { r.api.apiKey = "redacted-placeholder"; })],
+      ["unknown status", mutateApproved((r) => { r.status = "pending"; })],
+
+      // Read-only enforcement
+      ["write operation", mutateApproved((r) => { r.operation = "write"; })],
+      ["delete operation", mutateApproved((r) => { r.operation = "delete"; })],
+      ["POST api.method", mutateApproved((r) => { r.api.method = "POST"; })],
+      ["DELETE api.method on draft", mutateDraft((r) => { r.api.method = "DELETE"; })],
+
+      // Identifiers, field names, paths, UUIDs
+      ["ruleId starting with hyphen", mutateApproved((r) => { r.ruleId = "-bad-id"; })],
+      ["identity id with space", mutateApproved((r) => { r.identities[0].id = "alice smith"; })],
+      ["invalid SQL table identifier", mutateApproved((r) => { r.resource.table = "public.invoices"; })],
+      ["invalid SQL dbRole", mutateApproved((r) => { r.identities[0].dbRole = "app-user"; })],
+      ["forbidden __proto__ field name", mutateApproved((r) => { r.api.allowedFields = ["__proto__"]; })],
+      ["forbidden constructor collectionKey", mutateApproved((r) => { r.api.collectionKey = "constructor"; })],
+      ["forbidden prototype resource name", mutateApproved((r) => { r.resource.name = "prototype"; })],
+      ["duplicate api.allowedFields", mutateApproved((r) => { r.api.allowedFields = ["id", "id"]; })],
+      ["duplicate api.protectedFields", mutateApproved((r) => { r.api.protectedFields = ["user_id", "user_id"]; })],
+      ["api.path missing leading slash", mutateApproved((r) => { r.api.path = "api/invoices"; })],
+      ["api.path with query string", mutateApproved((r) => { r.api.path = "/api/invoices?all=1"; })],
+      ["api.path with fragment", mutateApproved((r) => { r.api.path = "/api/invoices#top"; })],
+      ["api.path with scheme", mutateApproved((r) => { r.api.path = "/proxy/https://example.invalid"; })],
+      ["api.path with traversal", mutateApproved((r) => { r.api.path = "/api/../secret"; })],
+      ["api.path with space", mutateApproved((r) => { r.api.path = "/api/my invoices"; })],
+      ["source.schemaFiles absolute POSIX path", mutateApproved((r) => { r.source.schemaFiles = ["/etc/passwd"]; })],
+      ["source.schemaFiles trailing slash", mutateApproved((r) => { r.source.schemaFiles = ["supabase/migrations/"]; })],
+      ["source.schemaFiles double slash", mutateApproved((r) => { r.source.schemaFiles = ["supabase//seed.sql"]; })],
+      ["source.schemaFiles Windows drive path", mutateApproved((r) => { r.source.schemaFiles = ["C:/repo/seed.sql"]; })],
+      ["source.schemaFiles traversal", mutateApproved((r) => { r.source.schemaFiles = ["../outside/seed.sql"]; })],
+      ["source.routeFiles with URL scheme", mutateApproved((r) => { r.source.routeFiles = ["https://example.invalid/route.ts"]; })],
+      ["source.schemaFiles duplicate entry", mutateApproved((r) => { r.source.schemaFiles = ["a.sql", "a.sql"]; })],
+      ["invalid record UUID", mutateApproved((r) => { r.records[0].id = "not-a-uuid"; })],
+      ["invalid identity userId UUID", mutateApproved((r) => { r.identities[0].userId = "1234"; })],
+
+      // Timestamps & reviewer identifier
+      ["confirmedAt date-only", mutateApproved((r) => { r.approval.confirmedAt = "2026-12-20"; })],
+      ["confirmedAt missing timezone", mutateApproved((r) => { r.approval.confirmedAt = "2026-12-20T00:00:00"; })],
+      ["confirmedAt lowercase z", mutateApproved((r) => { r.approval.confirmedAt = "2026-12-20T00:00:00z"; })],
+      ["confirmedAt month 13", mutateApproved((r) => { r.approval.confirmedAt = "2026-13-01T00:00:00Z"; })],
+      ["confirmedAt day 32", mutateApproved((r) => { r.approval.confirmedAt = "2026-01-32T00:00:00Z"; })],
+      ["confirmedAt hour 24", mutateApproved((r) => { r.approval.confirmedAt = "2026-01-01T24:00:00Z"; })],
+      ["confirmedAt offset +24:00", mutateApproved((r) => { r.approval.confirmedAt = "2026-01-01T00:00:00+24:00"; })],
+      ["confirmedBy blank", mutateApproved((r) => { r.approval.confirmedBy = "   "; })],
+      ["confirmedBy with control char", mutateApproved((r) => { r.approval.confirmedBy = "reviewer\u0000name"; })],
+
+      // Source derivation & auto-approval
+      ["source.derivedFromPolicyOrResponse true", mutateApproved((r) => { r.source.derivedFromPolicyOrResponse = true; })],
+      ["draft source.derivedFromPolicyOrResponse true", mutateDraft((r) => { r.source.derivedFromPolicyOrResponse = true; })],
+      ["unknown source.kind", mutateApproved((r) => { r.source.kind = "runtime-observed"; })],
+      ["auto-approval confirmationSource", mutateApproved((r) => { r.approval.confirmationSource = "policy"; })],
+      ["approval.status draft on approved", mutateApproved((r) => { r.approval.status = "draft"; })],
+
+      // Draft / approved lifecycle separation
+      ["draft with non-null approval", mutateDraft((r) => {
+        r.approval = {
+          status: "approved",
+          confirmedBy: "reviewer",
+          confirmedAt: "2026-12-20T00:00:00Z",
+          confirmationSource: "explicit-human",
+          confirmedSections: ALL_SECTIONS,
+        };
+      })],
+      ["draft with empty pendingConfirmations", mutateDraft((r) => { r.pendingConfirmations = []; })],
+      ["draft with duplicate pendingConfirmations", mutateDraft((r) => { r.pendingConfirmations = ["owner", "owner"]; })],
+      ["draft with unknown pendingConfirmations section", mutateDraft((r) => { r.pendingConfirmations = ["unknown"]; })],
+      ["approved with null approval", mutateApproved((r) => { r.approval = null; })],
+      ["approved with pendingConfirmations", mutateApproved((r) => { r.pendingConfirmations = ["protectedFields"]; })],
+      ["approved missing one confirmedSection", mutateApproved((r) => { r.approval.confirmedSections = ALL_SECTIONS.slice(0, 5); })],
+      ["approved duplicate confirmedSection", mutateApproved((r) => { r.approval.confirmedSections = [...ALL_SECTIONS.slice(0, 5), "resource"]; })],
+      ["approved with null resource.ownerColumn", mutateApproved((r) => { r.resource.ownerColumn = null; })],
+      ["approved with null api.method", mutateApproved((r) => { r.api.method = null; })],
+      ["approved with null api.path", mutateApproved((r) => { r.api.path = null; })],
+      ["approved with null api.collectionKey", mutateApproved((r) => { r.api.collectionKey = null; })],
+      ["approved with empty api.allowedFields", mutateApproved((r) => { r.api.allowedFields = []; })],
+      ["approved with empty identities", mutateApproved((r) => { r.identities = []; })],
+      ["approved with only anonymous identities", mutateApproved((r) => {
+        r.identities = [{ id: "visitor", kind: "anonymous", dbRole: "anon" }];
+      })],
+      ["approved with empty records", mutateApproved((r) => { r.records = []; })],
+      ["approved with empty expectations", mutateApproved((r) => { r.expectations = []; })],
+      ["approved blanket denial (no 200 non-empty positive control)", mutateApproved((r) => {
+        r.expectations = [
+          { identityId: "alice", database: { expectedRowIds: [] }, api: { expectedStatus: 401, expectedRowIds: [] } },
+          { identityId: "bob", database: { expectedRowIds: [] }, api: { expectedStatus: 403, expectedRowIds: [] } },
+          { identityId: "visitor", database: { expectedRowIds: [] }, api: { expectedStatus: 404, expectedRowIds: [] } },
+        ];
+      })],
+
+      // Identity & expectation structural contradictions
+      ["authenticated identity missing userId", mutateApproved((r) => { delete r.identities[0].userId; })],
+      ["anonymous identity with userId", mutateApproved((r) => { r.identities[2].userId = "33333333-3333-3333-3333-333333333333"; })],
+      ["deny 401 with non-empty api.expectedRowIds", mutateApproved((r) => {
+        r.expectations[2].api.expectedRowIds = ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"];
+      })],
+      ["deny 401 with non-empty database.expectedRowIds", mutateApproved((r) => {
+        r.expectations[2].database.expectedRowIds = ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"];
+      })],
+      ["deny 403 with non-empty database.expectedRowIds", mutateApproved((r) => {
+        r.expectations[2].api.expectedStatus = 403;
+        r.expectations[2].database.expectedRowIds = ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"];
+      })],
+      ["deny 404 with non-empty api.expectedRowIds", mutateApproved((r) => {
+        r.expectations[2].api.expectedStatus = 404;
+        r.expectations[2].api.expectedRowIds = ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"];
+      })],
+      ["unsupported api.expectedStatus 201", mutateApproved((r) => { r.expectations[0].api.expectedStatus = 201; })],
+      ["unsupported api.expectedStatus 500", mutateApproved((r) => { r.expectations[2].api.expectedStatus = 500; })],
+    ];
+
+    for (const [label, candidate] of invalidRules) {
+      assertInvalid(accessRule010.validate, candidate, label);
+    }
+  });
+
+  test("documents runtime-only semantic invariants accepted structurally by JSON Schema but rejected by validateAccessRule()", () => {
+    const mutate = (fn) => {
+      const copy = structuredClone(loadDemoAccessRule());
+      fn(copy);
+      return copy;
+    };
+
+    const runtimeOnlyCases = [
+      ["ownerColumn equals idColumn", mutate((r) => { r.resource.ownerColumn = "ID"; })],
+      ["allowedFields overlaps protectedFields", mutate((r) => { r.api.protectedFields = ["user_id", "amount_cents"]; })],
+      ["duplicate identity id", mutate((r) => { r.identities[1].id = "alice"; })],
+      ["case-insensitive duplicate userId", mutate((r) => { r.identities[1].userId = "11111111-1111-1111-1111-111111111111"; })],
+      ["case-insensitive duplicate record UUID", mutate((r) => { r.records[1].id = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"; })],
+      ["case-insensitive duplicate expectedRowId", mutate((r) => {
+        r.expectations[0].api.expectedRowIds = [
+          "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+        ];
+      })],
+      ["record owned by anonymous identity", mutate((r) => { r.records[0].ownerIdentityId = "visitor"; })],
+      ["expectation referencing unknown identity", mutate((r) => { r.expectations[2].identityId = "ghost"; })],
+      ["missing expectation for declared identity", mutate((r) => { r.expectations = r.expectations.slice(0, 2); })],
+      ["unknown record UUID in expectedRowIds", mutate((r) => {
+        r.expectations[0].database.expectedRowIds = ["cccccccc-cccc-cccc-cccc-cccccccccccc"];
+      })],
+      ["mismatched DB vs API expectedRowIds on HTTP 200", mutate((r) => {
+        r.expectations[0].api.expectedRowIds = [
+          "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        ];
+      })],
+      ["non-existent calendar date 2026-02-30", mutate((r) => { r.approval.confirmedAt = "2026-02-30T00:00:00Z"; })],
+      ["positive control belongs to non-owner identity", mutate((r) => {
+        r.expectations[0].database.expectedRowIds = ["bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"];
+        r.expectations[0].api.expectedRowIds = ["bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"];
+        r.expectations[1].database.expectedRowIds = ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"];
+        r.expectations[1].api.expectedRowIds = ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"];
+      })],
+    ];
+
+    for (const [label, candidate] of runtimeOnlyCases) {
+      assertValid(accessRule010.validate, candidate, `schema structural pass for ${label}`);
+      assert.equal(
+        validateAccessRule(candidate).valid,
+        false,
+        `Expected validateAccessRule to reject runtime-only case: ${label}`,
+      );
     }
   });
 });

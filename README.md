@@ -88,6 +88,9 @@ The [offline benchmark](docs/accuracy.md) records the results for 24 labeled cas
 
 ## CLI commands
 
+[Preview and review a read rule](docs/access-rule.md#review-a-local-rule) from a Supabase migration and a Next.js GET route. The CLI writes an approved rule only with explicit confirmation. Live execution currently covers the invoice demo.
+
+
 For Supabase, specify the private table and its owner column during initial setup. This example previews the plan for an `invoices` table owned through `user_id`. Add `--apply` after reviewing it.
 
 ```sh

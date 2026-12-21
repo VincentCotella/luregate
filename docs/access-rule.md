@@ -4,6 +4,29 @@ An `AccessRule` captures **explicit, human-confirmed read access expectations** 
 
 The `@luregate/core` package exports the [contract, validator and preview builder](../packages/core/src/access-rule.ts) and the [verdict evaluator](../packages/core/src/access-verdict.ts). The [invoice demo](invoice-evidence.md#verify-database-and-api-reads-together) uses `evaluateAccess` to compare observed database and API reads with the bundled rule.
 
+## Review a local rule
+
+Build the CLI from a trusted checkout with `npm ci --ignore-scripts && npm run build`. Run this example from the repository root with `jq` installed. The shell saves the draft only when you redirect the output.
+
+```bash
+cli=packages/cli/dist/bin.js
+node "$cli" rule preview --root fixtures/nextjs-supabase --table documents --route /api/documents
+node "$cli" rule preview --root fixtures/nextjs-supabase --table documents --route /api/documents --json \
+  | jq -e '.rule' > documents.draft.json
+```
+
+Discovery reads direct SQL files under `supabase/migrations` and looks for a static App Router GET export under `app` or `src/app`. It never runs project code. Use a simple public table name and a literal route. Ambiguous definitions, schema-altering migrations on the target, symlinks, dynamic routes and re-exports may be rejected. Check proposed columns and the collection key yourself. Static discovery cannot verify the handler or infer the returned fields.
+
+Edit the draft using the [six sections](#confirmation-sections) below. Keep its draft status, pending confirmations and null approval. For this fixture, review `owner_id` as a protected field and `id` and `title` as allowed fields. Fill in synthetic identities, records and per-identity expectations independently of current responses. The [JSON Schema](../schemas/luregate.access-rule.0.1.0.schema.json) can guide editing. The runtime validator also checks relationships between sections.
+
+```bash
+node "$cli" rule review --file documents.draft.json
+# Only after the reviewer has checked all six sections
+node "$cli" rule review --file documents.draft.json --confirm --reviewer "reviewer-name" --save rules/documents.json
+```
+
+Both commands accept `--json` with closed stdin. Exit 2 means invalid arguments, incomplete input or failure. Review prints the proposed access without writing. Confirmation creates a new file under the current directory and refuses to replace an existing file. Inspect and commit it yourself. A reviewer name records a declaration and does not authenticate a person. Keep the directory under trusted control during review and saving.
+
 ## Core principles
 
 - **Draft and approved states are strictly separated.** A preview built from local schema and route metadata is always a `draft` with `approval: null`, empty `identities`, `records`, and `expectations`, and all six confirmation sections listed under `pendingConfirmations`.
@@ -99,5 +122,5 @@ Do not reuse the demo identities or synthetic UUIDs as defaults for real applica
 ## Current limits
 
 - Read-only (`GET` / `SELECT`) contract only; writes and tenant/organization roles are deferred.
-- The CLI runs the bundled invoice rule only. Interactive review, saving rules and a standalone JSON Schema are still pending.
-- `previewAccessRule` consumes caller-supplied declarative metadata rather than parsing SQL or TypeScript files directly.
+- Live execution is limited to the bundled invoice demo. Saving a project rule does not run the app or change `check --offline`.
+- The pure builder accepts caller-supplied metadata. The CLI adds bounded static discovery for the subset described above.

@@ -1,0 +1,740 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://luregate.dev/schemas/luregate.access-rule.0.1.0.schema.json",
+  "title": "Luregate AccessRule (0.1.0)",
+  "description": "Versioned Draft 2020-12 JSON Schema for Luregate 0.1.0 read-only AccessRule documents (draft and explicitly human-approved). Enforces strict key allowlists (no $schema or unknown/sensitive keys), read-only operation and GET method, explicit non-derived source metadata, and separation between draft and approved states. Semantic invariants beyond Draft 2020-12 (such as ownerColumn != idColumn, disjoint allowedFields/protectedFields, cross-collection references, case-insensitive UUID uniqueness, HTTP 200 DB/API row-set equality, owner positive control ownership, calendar date validation, and secret-field issue classification) remain enforced by validateAccessRule and validateApprovedAccessRule in @luregate/core.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/DraftAccessRule"
+    },
+    {
+      "$ref": "#/$defs/ApprovedAccessRule"
+    }
+  ],
+  "$defs": {
+    "RuleId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "description": "Identifier starting with an alphanumeric character followed by up to 127 letters, digits, dots, underscores, or hyphens."
+    },
+    "IdentityId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "description": "Synthetic identity identifier starting with an alphanumeric character followed by up to 63 letters, digits, dots, underscores, or hyphens."
+    },
+    "SqlIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "Unquoted SQL identifier for schema, table, column, or role names."
+    },
+    "FieldName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$",
+      "not": {
+        "enum": [
+          "__proto__",
+          "constructor",
+          "prototype"
+        ]
+      },
+      "description": "Safe JSON field, resource, or collection property name (excludes __proto__, constructor, and prototype)."
+    },
+    "Uuid": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "description": "Canonical 8-4-4-4-12 hexadecimal UUID string."
+    },
+    "ApiPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^/[^\\u0000-\\u001f\\u007f\\s?#\\\\]*$",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "://"
+          },
+          {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          }
+        ]
+      },
+      "description": "Relative API route starting with '/' without whitespace, control characters, query string, fragment, scheme, backslash, or '..' traversal segments."
+    },
+    "RelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\u0000-\\u001f\\u007f/\\\\]+(?:/[^\\u0000-\\u001f\\u007f/\\\\]+)*$",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z]:"
+          },
+          {
+            "pattern": "://"
+          },
+          {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          }
+        ]
+      },
+      "description": "Workspace-relative POSIX file path without empty, leading, trailing, or '..' segments, control characters, backslashes, drive prefixes, or URL schemes."
+    },
+    "Rfc3339Timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$",
+      "description": "RFC 3339 timestamp with explicit timezone designator (uppercase 'T' and 'Z' or +/-HH:MM). Non-existent calendar dates matching the syntax (e.g. 2026-02-30T00:00:00Z) are rejected by the runtime validator."
+    },
+    "ReviewerId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      },
+      "description": "Non-blank human reviewer identifier without ASCII control characters."
+    },
+    "ConfirmationSection": {
+      "type": "string",
+      "enum": [
+        "resource",
+        "owner",
+        "identities",
+        "expectedRows",
+        "statuses",
+        "protectedFields"
+      ]
+    },
+    "DraftResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "schema",
+        "table",
+        "idColumn",
+        "ownerColumn"
+      ],
+      "properties": {
+        "name": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FieldName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SqlIdentifier"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "table": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SqlIdentifier"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idColumn": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SqlIdentifier"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ownerColumn": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SqlIdentifier"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ApprovedResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "schema",
+        "table",
+        "idColumn",
+        "ownerColumn"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/FieldName"
+        },
+        "schema": {
+          "$ref": "#/$defs/SqlIdentifier"
+        },
+        "table": {
+          "$ref": "#/$defs/SqlIdentifier"
+        },
+        "idColumn": {
+          "$ref": "#/$defs/SqlIdentifier"
+        },
+        "ownerColumn": {
+          "$ref": "#/$defs/SqlIdentifier"
+        }
+      }
+    },
+    "FieldNameList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FieldName"
+      },
+      "uniqueItems": true
+    },
+    "DraftApiRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "path",
+        "collectionKey",
+        "allowedFields",
+        "protectedFields"
+      ],
+      "properties": {
+        "method": {
+          "enum": [
+            "GET",
+            null
+          ]
+        },
+        "path": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ApiPath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "collectionKey": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FieldName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allowedFields": {
+          "$ref": "#/$defs/FieldNameList"
+        },
+        "protectedFields": {
+          "$ref": "#/$defs/FieldNameList"
+        }
+      }
+    },
+    "ApprovedApiRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "path",
+        "collectionKey",
+        "allowedFields",
+        "protectedFields"
+      ],
+      "properties": {
+        "method": {
+          "const": "GET"
+        },
+        "path": {
+          "$ref": "#/$defs/ApiPath"
+        },
+        "collectionKey": {
+          "$ref": "#/$defs/FieldName"
+        },
+        "allowedFields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/FieldName"
+          },
+          "uniqueItems": true
+        },
+        "protectedFields": {
+          "$ref": "#/$defs/FieldNameList"
+        }
+      }
+    },
+    "AuthenticatedIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "dbRole",
+        "userId"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/IdentityId"
+        },
+        "kind": {
+          "const": "authenticated"
+        },
+        "dbRole": {
+          "$ref": "#/$defs/SqlIdentifier"
+        },
+        "userId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      }
+    },
+    "AnonymousIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "dbRole"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/IdentityId"
+        },
+        "kind": {
+          "const": "anonymous"
+        },
+        "dbRole": {
+          "$ref": "#/$defs/SqlIdentifier"
+        }
+      }
+    },
+    "Identity": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AuthenticatedIdentity"
+        },
+        {
+          "$ref": "#/$defs/AnonymousIdentity"
+        }
+      ]
+    },
+    "SyntheticRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "ownerIdentityId"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "ownerIdentityId": {
+          "$ref": "#/$defs/IdentityId"
+        }
+      }
+    },
+    "UuidList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Uuid"
+      },
+      "uniqueItems": true
+    },
+    "EmptyUuidList": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "DatabaseExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedRowIds"
+      ],
+      "properties": {
+        "expectedRowIds": {
+          "$ref": "#/$defs/UuidList"
+        }
+      }
+    },
+    "EmptyDatabaseExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedRowIds"
+      ],
+      "properties": {
+        "expectedRowIds": {
+          "$ref": "#/$defs/EmptyUuidList"
+        }
+      }
+    },
+    "AllowApiExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedStatus",
+        "expectedRowIds"
+      ],
+      "properties": {
+        "expectedStatus": {
+          "const": 200
+        },
+        "expectedRowIds": {
+          "$ref": "#/$defs/UuidList"
+        }
+      }
+    },
+    "DenyApiExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedStatus",
+        "expectedRowIds"
+      ],
+      "properties": {
+        "expectedStatus": {
+          "type": "integer",
+          "enum": [
+            401,
+            403,
+            404
+          ]
+        },
+        "expectedRowIds": {
+          "$ref": "#/$defs/EmptyUuidList"
+        }
+      }
+    },
+    "AllowExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identityId",
+        "database",
+        "api"
+      ],
+      "properties": {
+        "identityId": {
+          "$ref": "#/$defs/IdentityId"
+        },
+        "database": {
+          "$ref": "#/$defs/DatabaseExpectation"
+        },
+        "api": {
+          "$ref": "#/$defs/AllowApiExpectation"
+        }
+      }
+    },
+    "DenyExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identityId",
+        "database",
+        "api"
+      ],
+      "properties": {
+        "identityId": {
+          "$ref": "#/$defs/IdentityId"
+        },
+        "database": {
+          "$ref": "#/$defs/EmptyDatabaseExpectation"
+        },
+        "api": {
+          "$ref": "#/$defs/DenyApiExpectation"
+        }
+      }
+    },
+    "Expectation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AllowExpectation"
+        },
+        {
+          "$ref": "#/$defs/DenyExpectation"
+        }
+      ]
+    },
+    "PositiveControlCandidateExpectation": {
+      "type": "object",
+      "required": [
+        "database",
+        "api"
+      ],
+      "properties": {
+        "database": {
+          "type": "object",
+          "required": [
+            "expectedRowIds"
+          ],
+          "properties": {
+            "expectedRowIds": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        },
+        "api": {
+          "type": "object",
+          "required": [
+            "expectedStatus",
+            "expectedRowIds"
+          ],
+          "properties": {
+            "expectedStatus": {
+              "const": 200
+            },
+            "expectedRowIds": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        }
+      },
+      "description": "Structural necessary condition for the owner positive control; runtime validation additionally verifies the identity is authenticated and owns at least one expected record."
+    },
+    "RelativePathList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RelativePath"
+      },
+      "uniqueItems": true
+    },
+    "Source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "derivedFromPolicyOrResponse"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "human-authored",
+            "preview-from-local-metadata"
+          ]
+        },
+        "schemaFiles": {
+          "$ref": "#/$defs/RelativePathList"
+        },
+        "routeFiles": {
+          "$ref": "#/$defs/RelativePathList"
+        },
+        "derivedFromPolicyOrResponse": {
+          "const": false
+        }
+      }
+    },
+    "Approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "confirmedBy",
+        "confirmedAt",
+        "confirmationSource",
+        "confirmedSections"
+      ],
+      "properties": {
+        "status": {
+          "const": "approved"
+        },
+        "confirmedBy": {
+          "$ref": "#/$defs/ReviewerId"
+        },
+        "confirmedAt": {
+          "$ref": "#/$defs/Rfc3339Timestamp"
+        },
+        "confirmationSource": {
+          "const": "explicit-human"
+        },
+        "confirmedSections": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/ConfirmationSection"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "DraftAccessRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "ruleId",
+        "status",
+        "operation",
+        "resource",
+        "api",
+        "identities",
+        "records",
+        "expectations",
+        "source",
+        "approval",
+        "pendingConfirmations"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "0.1.0"
+        },
+        "ruleId": {
+          "$ref": "#/$defs/RuleId"
+        },
+        "status": {
+          "const": "draft"
+        },
+        "operation": {
+          "const": "read"
+        },
+        "resource": {
+          "$ref": "#/$defs/DraftResource"
+        },
+        "api": {
+          "$ref": "#/$defs/DraftApiRoute"
+        },
+        "identities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Identity"
+          }
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SyntheticRecord"
+          }
+        },
+        "expectations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Expectation"
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "approval": {
+          "type": "null"
+        },
+        "pendingConfirmations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/ConfirmationSection"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "ApprovedAccessRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "ruleId",
+        "status",
+        "operation",
+        "resource",
+        "api",
+        "identities",
+        "records",
+        "expectations",
+        "source",
+        "approval",
+        "pendingConfirmations"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "0.1.0"
+        },
+        "ruleId": {
+          "$ref": "#/$defs/RuleId"
+        },
+        "status": {
+          "const": "approved"
+        },
+        "operation": {
+          "const": "read"
+        },
+        "resource": {
+          "$ref": "#/$defs/ApprovedResource"
+        },
+        "api": {
+          "$ref": "#/$defs/ApprovedApiRoute"
+        },
+        "identities": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Identity"
+          },
+          "contains": {
+            "$ref": "#/$defs/AuthenticatedIdentity"
+          }
+        },
+        "records": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/SyntheticRecord"
+          }
+        },
+        "expectations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Expectation"
+          },
+          "contains": {
+            "$ref": "#/$defs/PositiveControlCandidateExpectation"
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "approval": {
+          "$ref": "#/$defs/Approval"
+        },
+        "pendingConfirmations": {
+          "type": "array",
+          "maxItems": 0
+        }
+      }
+    }
+  }
+}
