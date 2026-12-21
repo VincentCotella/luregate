@@ -631,11 +631,11 @@ test("refuses oversized files, too many migration files, and invalid encodings",
     },
   );
 
-  // Too many SQL files (> 256)
+  // Too many SQL files (> 1024)
   const manyFiles: Record<string, string> = {
     "app/api/invoices/route.ts": VALID_ROUTE_TS,
   };
-  for (let i = 0; i < 257; i++) {
+  for (let i = 0; i < 1025; i++) {
     manyFiles[`supabase/migrations/${String(i).padStart(4, "0")}.sql`] = "SELECT 1;\n";
   }
   await withTempProject(manyFiles, async (root) => {
@@ -723,4 +723,240 @@ test("supports split schemaRoot and appRoot relative to root and rejects escapes
   } finally {
     await rm(outside, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Lot 2: Raised migration bounds & Next.js App Router route groups
+// ---------------------------------------------------------------------------
+
+test("discovers schema cleanly across more than 256 migration files (270 tiny SQL files)", async () => {
+  const files: Record<string, string> = {
+    "app/api/invoices/route.ts": VALID_ROUTE_TS,
+    "supabase/migrations/0269_invoices.sql": VALID_INVOICES_SQL,
+  };
+  for (let i = 0; i < 269; i++) {
+    files[`supabase/migrations/${String(i).padStart(4, "0")}_noop.sql`] = "SELECT 1;\n";
+  }
+  await withTempProject(files, async (root) => {
+    const preview = await discoverAccessRule(root, "invoices", "/api/invoices");
+    assert.deepEqual(preview.rule.source.schemaFiles, [
+      "supabase/migrations/0269_invoices.sql",
+    ]);
+    assert.equal(preview.rule.resource.table, "invoices");
+    assert.equal(preview.rule.resource.idColumn, "id");
+    assert.equal(preview.rule.resource.ownerColumn, "user_id");
+    assert.equal(validateAccessRule(preview.rule).valid, true);
+  });
+});
+
+test("resolves unambiguous single, nested, and interleaved Next.js App Router (group) segments", async () => {
+  // Single route group
+  await withTempProject(
+    {
+      "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+      "app/(dashboard)/api/invoices/route.ts": VALID_ROUTE_TS,
+    },
+    async (root) => {
+      const preview = await discoverAccessRule(root, "invoices", "/api/invoices");
+      assert.deepEqual(preview.rule.source.routeFiles, [
+        "app/(dashboard)/api/invoices/route.ts",
+      ]);
+      assert.equal(preview.rule.api.path, "/api/invoices");
+    },
+  );
+
+  // Nested route groups under src/app
+  await withTempProject(
+    {
+      "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+      "src/app/(api)/(v1)/invoices/route.ts": VALID_ROUTE_TS,
+    },
+    async (root) => {
+      const preview = await discoverAccessRule(root, "invoices", "/invoices");
+      assert.deepEqual(preview.rule.source.routeFiles, [
+        "src/app/(api)/(v1)/invoices/route.ts",
+      ]);
+      assert.equal(preview.rule.api.path, "/invoices");
+    },
+  );
+
+  // Nested and interleaved route groups including trailing group
+  await withTempProject(
+    {
+      "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+      "app/(platform)/(billing)/api/(v1)/invoices/(list)/route.ts": VALID_ROUTE_TS,
+    },
+    async (root) => {
+      const preview = await discoverAccessRule(root, "invoices", "/api/invoices");
+      assert.deepEqual(preview.rule.source.routeFiles, [
+        "app/(platform)/(billing)/api/(v1)/invoices/(list)/route.ts",
+      ]);
+      assert.equal(preview.rule.api.path, "/api/invoices");
+    },
+  );
+});
+
+test("rejects ambiguous duplicate routes across ungrouped and (group) paths", async () => {
+  // Ungrouped vs route group
+  await withTempProject(
+    {
+      "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+      "app/api/invoices/route.ts": VALID_ROUTE_TS,
+      "app/(group)/api/invoices/route.ts": VALID_ROUTE_TS,
+    },
+    async (root) => {
+      await assertDiscoveryError(
+        discoverAccessRule(root, "invoices", "/api/invoices"),
+        "DISCOVERY_AMBIGUOUS_ROUTE",
+      );
+    },
+  );
+
+  // Two distinct route groups matching the same URL
+  await withTempProject(
+    {
+      "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+      "app/(a)/api/invoices/route.ts": VALID_ROUTE_TS,
+      "app/(b)/api/invoices/route.ts": VALID_ROUTE_TS,
+    },
+    async (root) => {
+      await assertDiscoveryError(
+        discoverAccessRule(root, "invoices", "/api/invoices"),
+        "DISCOVERY_AMBIGUOUS_ROUTE",
+      );
+    },
+  );
+
+  // Group in app/ vs group in src/app/
+  await withTempProject(
+    {
+      "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+      "app/(a)/api/invoices/route.ts": VALID_ROUTE_TS,
+      "src/app/(b)/api/invoices/route.ts": VALID_ROUTE_TS,
+    },
+    async (root) => {
+      await assertDiscoveryError(
+        discoverAccessRule(root, "invoices", "/api/invoices"),
+        "DISCOVERY_AMBIGUOUS_ROUTE",
+      );
+    },
+  );
+});
+
+test("rejects symlinks at or inside a Next.js route group", async () => {
+  const outside = await mkdtemp(join(tmpdir(), "luregate-group-outside-"));
+  try {
+    await mkdir(join(outside, "api/invoices"), { recursive: true });
+    await writeFile(join(outside, "api/invoices/route.ts"), VALID_ROUTE_TS);
+
+    // Symlinked route-group directory
+    await withTempProject(
+      { "supabase/migrations/001.sql": VALID_INVOICES_SQL },
+      async (root) => {
+        await mkdir(join(root, "app"), { recursive: true });
+        await symlink(outside, join(root, "app/(group)"));
+        await assertDiscoveryError(
+          discoverAccessRule(root, "invoices", "/api/invoices"),
+          "DISCOVERY_SYMLINK_FORBIDDEN",
+        );
+      },
+    );
+
+    // Symlinked segment inside a real route group
+    await withTempProject(
+      { "supabase/migrations/001.sql": VALID_INVOICES_SQL },
+      async (root) => {
+        await mkdir(join(root, "app/(group)"), { recursive: true });
+        await symlink(join(outside, "api"), join(root, "app/(group)/api"));
+        await assertDiscoveryError(
+          discoverAccessRule(root, "invoices", "/api/invoices"),
+          "DISCOVERY_SYMLINK_FORBIDDEN",
+        );
+      },
+    );
+
+    // Symlinked route.ts inside a real route group
+    await withTempProject(
+      { "supabase/migrations/001.sql": VALID_INVOICES_SQL },
+      async (root) => {
+        await mkdir(join(root, "app/(group)/api/invoices"), { recursive: true });
+        await symlink(
+          join(outside, "api/invoices/route.ts"),
+          join(root, "app/(group)/api/invoices/route.ts"),
+        );
+        await assertDiscoveryError(
+          discoverAccessRule(root, "invoices", "/api/invoices"),
+          "DISCOVERY_SYMLINK_FORBIDDEN",
+        );
+      },
+    );
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("rejects dynamic, parallel, and intercepting segments and gives actionable missing-route guidance", async () => {
+  const nonGroupDirs = [
+    "app/api/[id]/route.ts",
+    "app/api/[...slug]/route.ts",
+    "app/@slot/api/invoices/route.ts",
+    "app/(.)api/invoices/route.ts",
+    "app/(..)api/invoices/route.ts",
+    "app/(...)api/invoices/route.ts",
+    "app/api/(.)invoices/route.ts",
+    "app/(group)/(.)api/invoices/route.ts",
+    "app/()/api/invoices/route.ts",
+    "app/((nested))/api/invoices/route.ts",
+    "pages/api/invoices.ts",
+  ];
+
+  for (const routeFile of nonGroupDirs) {
+    await withTempProject(
+      {
+        "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+        [routeFile]: VALID_ROUTE_TS,
+      },
+      async (root) => {
+        const err = await assertDiscoveryError(
+          discoverAccessRule(root, "invoices", "/api/invoices"),
+          "DISCOVERY_MISSING_ROUTE",
+        );
+        assert.match(err.message, /pages\/api/i);
+        assert.match(err.message, /Hono/i);
+        assert.match(err.message, /manual/i);
+      },
+    );
+  }
+
+  // Missing GET export also mentions manual definition for non-App-Router layouts
+  await withTempProject(
+    {
+      "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+      "app/api/invoices/route.ts": "export const POST = async () => new Response('nope');\n",
+    },
+    async (root) => {
+      const err = await assertDiscoveryError(
+        discoverAccessRule(root, "invoices", "/api/invoices"),
+        "DISCOVERY_MISSING_ROUTE_GET",
+      );
+      assert.match(err.message, /pages\/api/i);
+      assert.match(err.message, /Hono/i);
+      assert.match(err.message, /manual/i);
+    },
+  );
+
+  // Route-group nesting beyond MAX_ROUTE_GROUP_DEPTH (8) is rejected
+  const deepGroupPath = `app/${Array.from({ length: 9 }, (_, i) => `(g${i})`).join("/")}/api/invoices/route.ts`;
+  await withTempProject(
+    {
+      "supabase/migrations/001.sql": VALID_INVOICES_SQL,
+      [deepGroupPath]: VALID_ROUTE_TS,
+    },
+    async (root) => {
+      await assertDiscoveryError(
+        discoverAccessRule(root, "invoices", "/api/invoices"),
+        "DISCOVERY_TOO_MANY_FILES",
+      );
+    },
+  );
 });

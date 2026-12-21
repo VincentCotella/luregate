@@ -15,8 +15,8 @@ import {
  * - Inspects only `supabase/migrations/*.sql` (direct children) for `CREATE TABLE`
  *   definitions in the `public` schema.
  * - Inspects only exact static Next.js App Router route handlers under `app/` and
- *   `src/app/` (`route.ts`, `route.tsx`, `route.js`, `route.jsx`) for exported `GET`
- *   handlers.
+ *   `src/app/` (including unambiguous `(group)` route-group segments;
+ *   `route.ts`, `route.tsx`, `route.js`, `route.jsx`) for exported `GET` handlers.
  * - Never executes SQL, TypeScript, JavaScript, subprocesses, or network requests.
  * - Never reads `.env*` files, credentials, or `process.env`.
  * - Never derives expected access, identities, rows, or approval from RLS policies,
@@ -40,31 +40,38 @@ import {
  *    Composite or multiple primary keys are rejected as ambiguous.
  * 5. Policies & RLS: `CREATE POLICY` statements and RLS flags are NOT interpreted and
  *    NOT forwarded as access expectations.
- * 6. Next.js routing: only exact static path segments under `app/` and `src/app/` are
- *    resolved. Route groups `(group)`, dynamic segments `[id]`/`[...slug]`, parallel
- *    slots `@slot`, intercepting routes, `pages/api`, `basePath`, middleware, and
+ * 6. Next.js routing: only exact static path segments and unambiguous `(group)`
+ *    route-group directories under `app/` and `src/app/` are resolved. Duplicate
+ *    matches across route groups or roots are rejected as ambiguous. Dynamic segments
+ *    `[id]`/`[...slug]`, parallel slots `@slot`, intercepting routes `(.)`/`(..)`/`(...)`,
+ *    `pages/api`, custom routers (e.g. Hono), `basePath`, middleware, and
  *    `next.config.*` rewrites are not resolved.
  * 7. Route exports: only direct top-level named `GET` exports are accepted (`export function`,
  *    `export async function`, `export const/let/var`, destructured `export const { GET }`,
  *    and local `export { GET }`). Re-exports (`export { GET } from "..."`,
  *    `export * from "..."`) and ambient/type-only exports are not followed; response fields
  *    and HTTP status codes are never inferred statically from handler code.
- * 8. Resource bounds: migration count, migration file sizes, total migration bytes,
- *    directory entry count, route file size, route path length/depth, and identifier
+ * 8. Resource bounds: migration count (1024 files, 2048 directory entries),
+ *    migration file sizes (512 KiB), total migration bytes (16 MiB), route directory
+ *    scan limits, route file size (256 KiB), route path length/depth, and identifier
  *    lengths are strictly bounded. Symlinks anywhere along the root, migrations, or
- *    app route paths are rejected, and every read verifies `realpath` containment and
- *    uses `O_NOFOLLOW` with post-open `fstat` checks.
+ *    app route paths (including inside route groups) are rejected, and every read
+ *    verifies `realpath` containment and uses `O_NOFOLLOW` with post-open `fstat`
+ *    checks.
  * 9. File encoding: non-UTF-8 files and files containing NUL bytes are rejected.
  * 10. Non-binding draft: `collectionKey` is proposed as `table`, and `idColumn` /
  *     `ownerColumn` are proposed by `previewAccessRule` only; human confirmation
  *     remains mandatory for all six sections before any rule is approved.
  */
 
-const MAX_MIGRATION_DIR_ENTRIES = 1024;
-const MAX_MIGRATION_FILES = 256;
+const MAX_MIGRATION_DIR_ENTRIES = 2048;
+const MAX_MIGRATION_FILES = 1024;
 const MAX_MIGRATION_FILE_BYTES = 512 * 1024;
-const MAX_TOTAL_MIGRATION_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_MIGRATION_BYTES = 16 * 1024 * 1024;
 const MAX_ROUTE_FILE_BYTES = 256 * 1024;
+const MAX_ROUTE_DIR_ENTRIES = 1024;
+const MAX_ROUTE_DIRS_VISITED = 256;
+const MAX_ROUTE_GROUP_DEPTH = 8;
 const MAX_ROUTE_LENGTH = 256;
 const MAX_ROUTE_DEPTH = 16;
 const MAX_IDENTIFIER_LENGTH = 128;
@@ -73,6 +80,7 @@ const MAX_RELATIVE_ROOT_LENGTH = 512;
 
 const SQL_IDENT_RE = /^[a-z_][a-z0-9_]*$/i;
 const ROUTE_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/i;
+const ROUTE_GROUP_RE = /^\([a-z0-9][a-z0-9_-]*\)$/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -2195,7 +2203,7 @@ function inspectRouteGetExports(source: string, fileLabel: string): void {
   if (getExportCount === 0) {
     throw new AccessDiscoveryError(
       "DISCOVERY_MISSING_ROUTE_GET",
-      `Route file "${fileLabel}" does not export a GET handler.`,
+      `Route file "${fileLabel}" does not export a direct top-level GET handler. Dynamic routes, pages/api, and custom routers (e.g. Hono) require manual fixture/rule definition.`,
     );
   }
   if (getExportCount > 1) {
@@ -2206,56 +2214,171 @@ function inspectRouteGetExports(source: string, fileLabel: string): void {
   }
 }
 
-async function discoverRouteFile(inputs: ValidatedInputs): Promise<string> {
-  const candidates: string[] = [];
+function isRouteGroupSegment(segment: string): boolean {
+  return ROUTE_GROUP_RE.test(segment);
+}
 
-  for (const appRootSegments of APP_ROOT_CANDIDATES) {
-    const dirSegments = [...inputs.appRootSegments, ...appRootSegments, ...inputs.routeSegments];
-    const routeDir = await resolveSafeDirectory(
-      inputs.resolvedRoot,
-      inputs.realRoot,
-      dirSegments,
+async function discoverRouteCandidatesInDir(
+  inputs: ValidatedInputs,
+  dirPath: string,
+  dirSegments: string[],
+  segIndex: number,
+  groupDepth: number,
+  state: { dirsVisited: number; candidates: string[] },
+): Promise<void> {
+  state.dirsVisited += 1;
+  if (state.dirsVisited > MAX_ROUTE_DIRS_VISITED) {
+    throw new AccessDiscoveryError(
+      "DISCOVERY_TOO_MANY_FILES",
+      `App Router directory scan exceeded maximum visited directory limit (${MAX_ROUTE_DIRS_VISITED}).`,
     );
-    if (!routeDir) {
+  }
+
+  const dirLabel = dirSegments.join("/");
+  let entries;
+  try {
+    entries = await readdir(dirPath, { withFileTypes: true });
+  } catch {
+    throw new AccessDiscoveryError(
+      "DISCOVERY_PATH_OUT_OF_BOUNDS",
+      `Unable to read route directory "${dirLabel}".`,
+    );
+  }
+
+  if (entries.length > MAX_ROUTE_DIR_ENTRIES) {
+    throw new AccessDiscoveryError(
+      "DISCOVERY_TOO_MANY_FILES",
+      `Route directory "${dirLabel}" exceeds maximum directory entry limit (${MAX_ROUTE_DIR_ENTRIES}).`,
+    );
+  }
+
+  entries.sort((a, b) => compareCodePoint(a.name, b.name));
+
+  const targetSegment =
+    segIndex < inputs.routeSegments.length ? inputs.routeSegments[segIndex] : null;
+  const routeHandlerSet = new Set(ROUTE_HANDLER_FILENAMES);
+
+  for (const entry of entries) {
+    const isExactMatch = targetSegment !== null && entry.name === targetSegment;
+    const isRouteGroup = isRouteGroupSegment(entry.name);
+    const isRouteHandler = targetSegment === null && routeHandlerSet.has(entry.name);
+
+    if (!isExactMatch && !isRouteGroup && !isRouteHandler) {
       continue;
     }
 
-    for (const fileName of ROUTE_HANDLER_FILENAMES) {
-      const candidatePath = join(routeDir, fileName);
-      const relPath = [...dirSegments, fileName].join("/");
-      let info;
-      try {
-        info = await lstat(candidatePath);
-      } catch (err) {
-        if (isErrnoCode(err, "ENOENT")) {
-          continue;
-        }
-        throw new AccessDiscoveryError(
-          "DISCOVERY_PATH_OUT_OF_BOUNDS",
-          `Unable to inspect route candidate "${relPath}".`,
-        );
-      }
-      if (info.isSymbolicLink()) {
-        throw new AccessDiscoveryError(
-          "DISCOVERY_SYMLINK_FORBIDDEN",
-          `Refusing symbolic link "${relPath}".`,
-        );
-      }
+    assertValidSegment(entry.name, `${dirLabel}/${entry.name}`);
+    const childPath = join(dirPath, entry.name);
+    const childSegments = [...dirSegments, entry.name];
+    const childLabel = childSegments.join("/");
+
+    let info;
+    try {
+      info = await lstat(childPath);
+    } catch {
+      throw new AccessDiscoveryError(
+        "DISCOVERY_PATH_OUT_OF_BOUNDS",
+        `Unable to inspect route candidate "${childLabel}".`,
+      );
+    }
+
+    if (info.isSymbolicLink()) {
+      throw new AccessDiscoveryError(
+        "DISCOVERY_SYMLINK_FORBIDDEN",
+        `Refusing symbolic link "${childLabel}".`,
+      );
+    }
+
+    if (isRouteHandler) {
       if (!info.isFile()) {
         throw new AccessDiscoveryError(
           "DISCOVERY_PATH_OUT_OF_BOUNDS",
-          `Route candidate "${relPath}" is not a regular file.`,
+          `Route candidate "${childLabel}" is not a regular file.`,
         );
       }
-      candidates.push(relPath);
+      state.candidates.push(childLabel);
+      continue;
+    }
+
+    if (!info.isDirectory()) {
+      continue;
+    }
+
+    let realChild: string;
+    try {
+      realChild = await realpath(childPath);
+    } catch {
+      throw new AccessDiscoveryError(
+        "DISCOVERY_PATH_OUT_OF_BOUNDS",
+        `Cannot resolve directory "${childLabel}".`,
+      );
+    }
+    if (!isStrictlyWithinRoot(realChild, inputs.realRoot)) {
+      throw new AccessDiscoveryError(
+        "DISCOVERY_PATH_OUT_OF_BOUNDS",
+        `Directory "${childLabel}" resolves outside the discovery root.`,
+      );
+    }
+
+    if (isExactMatch) {
+      await discoverRouteCandidatesInDir(
+        inputs,
+        childPath,
+        childSegments,
+        segIndex + 1,
+        groupDepth,
+        state,
+      );
+    } else if (isRouteGroup) {
+      if (groupDepth + 1 > MAX_ROUTE_GROUP_DEPTH) {
+        throw new AccessDiscoveryError(
+          "DISCOVERY_TOO_MANY_FILES",
+          `Route group nesting under "${childLabel}" exceeds maximum depth (${MAX_ROUTE_GROUP_DEPTH}).`,
+        );
+      }
+      await discoverRouteCandidatesInDir(
+        inputs,
+        childPath,
+        childSegments,
+        segIndex,
+        groupDepth + 1,
+        state,
+      );
     }
   }
+}
+
+async function discoverRouteFile(inputs: ValidatedInputs): Promise<string> {
+  const state = { dirsVisited: 0, candidates: [] as string[] };
+
+  for (const appRootSegments of APP_ROOT_CANDIDATES) {
+    const baseAppSegments = [...inputs.appRootSegments, ...appRootSegments];
+    const appDir = await resolveSafeDirectory(
+      inputs.resolvedRoot,
+      inputs.realRoot,
+      baseAppSegments,
+    );
+    if (!appDir) {
+      continue;
+    }
+
+    await discoverRouteCandidatesInDir(
+      inputs,
+      appDir,
+      baseAppSegments,
+      0,
+      0,
+      state,
+    );
+  }
+
+  const candidates = state.candidates;
 
   if (candidates.length === 0) {
     const appPrefix = inputs.appRootSegments.length > 0 ? `${inputs.appRootSegments.join("/")}/` : "";
     throw new AccessDiscoveryError(
       "DISCOVERY_MISSING_ROUTE",
-      `No Next.js App Router route file found for "${inputs.route}" under ${appPrefix}app/ or ${appPrefix}src/app/.`,
+      `No static Next.js App Router route file found for "${inputs.route}" under ${appPrefix}app/ or ${appPrefix}src/app/. Dynamic routes, pages/api, and custom routers (e.g. Hono) require manual fixture/rule definition.`,
     );
   }
   if (candidates.length > 1) {
