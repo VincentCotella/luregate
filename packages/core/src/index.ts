@@ -29,6 +29,7 @@ export * from "./hooks.js";
 export * from "./init.js";
 export * from "./access-rule.js";
 export * from "./access-verdict.js";
+export * from "./access-comparison.js";
 export * from "./adapter-protocol.js";
 export * from "./mcp-server.js";
 export * from "./checks/scanner-db-age.js";
