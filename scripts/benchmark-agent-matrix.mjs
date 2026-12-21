@@ -121,6 +121,175 @@ const RULE_CONFIRM_ARGS = [
   "--json",
 ];
 
+const RULE_COMPARE_ALICE_ROW = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const RULE_COMPARE_BOB_ROW = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const RULE_COMPARE_RULE_ID = "agent-matrix-notes-read";
+const RULE_COMPARE_FIXTURE_ID = "synthetic-fixture-alpha";
+const RULE_COMPARE_PASS_ARGS = [
+  "rule",
+  "compare",
+  "--rule",
+  "approved.json",
+  "--base",
+  "base-clean.json",
+  "--head",
+  "head-clean.json",
+  "--json",
+];
+const RULE_COMPARE_FINDING_ARGS = [
+  "rule",
+  "compare",
+  "--rule",
+  "approved.json",
+  "--base",
+  "base-clean.json",
+  "--head",
+  "head-leak.json",
+  "--json",
+];
+const RULE_COMPARE_INCOMPLETE_ARGS = [
+  "rule",
+  "compare",
+  "--rule",
+  "approved.json",
+  "--base",
+  "base-clean.json",
+  "--head",
+  "head-missing-layer.json",
+  "--json",
+];
+const RULE_COMPARE_DRAFT_ARGS = [
+  "rule",
+  "compare",
+  "--rule",
+  "draft.json",
+  "--base",
+  "base-clean.json",
+  "--head",
+  "head-clean.json",
+  "--json",
+];
+const COMPARE_INVALID_ARGS = ["compare", "--demo", "invoices", "--base-scenario", "correct", "--json"];
+const COMPARE_MIXED_MODES_ARGS = [
+  "compare",
+  "--demo",
+  "invoices",
+  "--base",
+  "HEAD",
+  "--head",
+  "HEAD",
+  "--base-scenario",
+  "correct",
+  "--head-scenario",
+  "api-leak",
+  "--json",
+];
+const COMPARE_CONFLICTING_FORMATS_ARGS = ["compare", "--demo", "invoices", "--json", "--markdown"];
+
+function makeSyntheticCompareRule(overrides = {}) {
+  return {
+    schemaVersion: "0.1.0",
+    ruleId: RULE_COMPARE_RULE_ID,
+    status: "approved",
+    operation: "read",
+    resource: {
+      name: "notes",
+      schema: "public",
+      table: "notes",
+      idColumn: "id",
+      ownerColumn: "owner_id",
+    },
+    api: {
+      method: "GET",
+      path: "/api/notes",
+      collectionKey: "notes",
+      allowedFields: ["id", "title"],
+      protectedFields: ["owner_id"],
+    },
+    identities: [
+      {
+        id: "alice",
+        kind: "authenticated",
+        dbRole: "authenticated",
+        userId: "11111111-1111-1111-1111-111111111111",
+      },
+      {
+        id: "bob",
+        kind: "authenticated",
+        dbRole: "authenticated",
+        userId: "22222222-2222-2222-2222-222222222222",
+      },
+      { id: "visitor", kind: "anonymous", dbRole: "anon" },
+    ],
+    records: [
+      { id: RULE_COMPARE_ALICE_ROW, ownerIdentityId: "alice" },
+      { id: RULE_COMPARE_BOB_ROW, ownerIdentityId: "bob" },
+    ],
+    expectations: [
+      {
+        identityId: "alice",
+        database: { expectedRowIds: [RULE_COMPARE_ALICE_ROW] },
+        api: { expectedStatus: 200, expectedRowIds: [RULE_COMPARE_ALICE_ROW] },
+      },
+      {
+        identityId: "bob",
+        database: { expectedRowIds: [RULE_COMPARE_BOB_ROW] },
+        api: { expectedStatus: 200, expectedRowIds: [RULE_COMPARE_BOB_ROW] },
+      },
+      {
+        identityId: "visitor",
+        database: { expectedRowIds: [] },
+        api: { expectedStatus: 401, expectedRowIds: [] },
+      },
+    ],
+    source: { kind: "human-authored", derivedFromPolicyOrResponse: false },
+    approval: {
+      status: "approved",
+      confirmedBy: RULE_REVIEWER,
+      confirmedAt: "2026-12-20T00:00:00Z",
+      confirmationSource: "explicit-human",
+      confirmedSections: ["resource", "owner", "identities", "expectedRows", "statuses", "protectedFields"],
+    },
+    pendingConfirmations: [],
+    ...overrides,
+  };
+}
+
+function makeSyntheticObservations() {
+  return [
+    { identityId: "alice", layer: "database", status: "observed", rowIds: [RULE_COMPARE_ALICE_ROW] },
+    {
+      identityId: "alice",
+      layer: "api",
+      status: "observed",
+      rowIds: [RULE_COMPARE_ALICE_ROW],
+      httpStatus: 200,
+      fields: ["id", "title"],
+    },
+    { identityId: "bob", layer: "database", status: "observed", rowIds: [RULE_COMPARE_BOB_ROW] },
+    {
+      identityId: "bob",
+      layer: "api",
+      status: "observed",
+      rowIds: [RULE_COMPARE_BOB_ROW],
+      httpStatus: 200,
+      fields: ["id", "title"],
+    },
+    { identityId: "visitor", layer: "database", status: "observed", rowIds: [] },
+    { identityId: "visitor", layer: "api", status: "observed", rowIds: [], httpStatus: 401, fields: [] },
+  ];
+}
+
+function makeObservationBundle(revision, observations) {
+  return {
+    schemaVersion: "0.1.0",
+    ruleId: RULE_COMPARE_RULE_ID,
+    fixtureId: RULE_COMPARE_FIXTURE_ID,
+    revision,
+    observations,
+  };
+}
+
 export const USAGE = `Usage: node scripts/benchmark-agent-matrix.mjs [options]
 
 Options:
@@ -1102,6 +1271,80 @@ function assertRuleReviewResult(parsed, res, expected, failures) {
   }
 }
 
+function assertRuleCompareResult(parsed, res, expected, failures) {
+  if (res.stderr.trim() !== "") {
+    failures.push(`Expected empty stderr for JSON rule compare output, got ${res.stderrBytes} bytes.`);
+  }
+  if (
+    parsed.contractVersion !== "1.0" ||
+    parsed.command !== "rule compare" ||
+    parsed.source !== "imported-observations" ||
+    parsed.status !== expected.status ||
+    parsed.outcome !== expected.outcome ||
+    parsed.exitCode !== expected.exitCode
+  ) {
+    failures.push("Unexpected rule compare contract header.");
+  }
+  if (expected.errorCode) {
+    if (parsed.comparison !== null) {
+      failures.push(`Expected comparison to be null on error, got ${JSON.stringify(parsed.comparison)}.`);
+    }
+    if (parsed.error?.code !== expected.errorCode) {
+      failures.push(
+        `Expected error.code ${JSON.stringify(expected.errorCode)}, got ${JSON.stringify(parsed.error?.code)}.`,
+      );
+    }
+    if (typeof parsed.error?.message !== "string" || parsed.error.message.trim() === "") {
+      failures.push("Expected non-empty error.message on rule compare error.");
+    }
+    return;
+  }
+  if ("error" in parsed) {
+    failures.push(`Expected no error field, got ${JSON.stringify(parsed.error)}.`);
+  }
+  const cmp = parsed.comparison;
+  if (cmp?.status !== expected.status) {
+    failures.push(`Expected comparison.status ${JSON.stringify(expected.status)}, got ${JSON.stringify(cmp?.status)}.`);
+  }
+  if (
+    cmp?.guarantees?.pure !== true ||
+    cmp?.guarantees?.sameRuleEnforced !== true ||
+    cmp?.guarantees?.rawPayloadsIncluded !== false ||
+    cmp?.guarantees?.protectedFieldValuesIncluded !== false ||
+    cmp?.guarantees?.rawErrorsIncluded !== false
+  ) {
+    failures.push("Unexpected rule compare redaction/safety guarantees.");
+  }
+}
+
+function assertCompareErrorResult(parsed, res, failures) {
+  if (res.stderr.trim() !== "") {
+    failures.push(`Expected empty stderr for JSON compare error output, got ${res.stderrBytes} bytes.`);
+  }
+  if (
+    parsed.contractVersion !== "1.0" ||
+    parsed.command !== "compare" ||
+    parsed.demo !== "invoices" ||
+    parsed.status !== "incomplete" ||
+    parsed.outcome !== "error" ||
+    parsed.exitCode !== 2
+  ) {
+    failures.push("Unexpected compare JSON error contract header.");
+  }
+  if (parsed.comparison !== null) {
+    failures.push(`Expected comparison to be null on compare error, got ${JSON.stringify(parsed.comparison)}.`);
+  }
+  if (parsed.error?.code !== "INVALID_ARGUMENTS") {
+    failures.push(`Expected error.code "INVALID_ARGUMENTS", got ${JSON.stringify(parsed.error?.code)}.`);
+  }
+  if (typeof parsed.error?.message !== "string" || parsed.error.message.trim() === "") {
+    failures.push("Expected non-empty error.message on compare error.");
+  }
+  if (parsed.base !== null || parsed.head !== null || parsed.replayCommand !== "") {
+    failures.push("Expected null base/head and empty replayCommand when compare fails argument validation.");
+  }
+}
+
 /**
  * Returns the full ordered matrix of local CLI workflows verified with closed stdin.
  */
@@ -1789,6 +2032,147 @@ export function buildWorkflowMatrix() {
       },
     },
     {
+      id: "rule-compare-pass",
+      group: "rule",
+      description: "Compare passing synthetic base and head observations against an approved rule without writes",
+      command: RULE_COMPARE_PASS_ARGS,
+      fixture: "synthetic-observations",
+      template: "rule-compare",
+      contract: "rule-compare-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "rule compare",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertRuleCompareResult(parsed, res, { status: "pass", outcome: "ok", exitCode: 0 }, failures);
+        if (parsed.comparison?.summary?.newFailures !== 0) {
+          failures.push(`Expected 0 newFailures, got ${JSON.stringify(parsed.comparison?.summary?.newFailures)}.`);
+        }
+      },
+    },
+    {
+      id: "rule-compare-finding",
+      group: "rule",
+      description: "Detect a cross-user leak from synthetic imported observations (exit 1, redacted JSON)",
+      command: RULE_COMPARE_FINDING_ARGS,
+      fixture: "synthetic-observations",
+      template: "rule-compare",
+      contract: "rule-compare-1.0",
+      expectedExitCode: 1,
+      expectedOutcome: "finding",
+      expectedCommand: "rule compare",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertRuleCompareResult(parsed, res, { status: "fail", outcome: "finding", exitCode: 1 }, failures);
+        if (parsed.comparison?.summary?.newFailures !== 1) {
+          failures.push(`Expected 1 newFailure, got ${JSON.stringify(parsed.comparison?.summary?.newFailures)}.`);
+        }
+        const leakChange = parsed.comparison?.changes?.find((c) => c.identityId === "alice" && c.layer === "api");
+        if (
+          !leakChange ||
+          leakChange.comparable !== true ||
+          leakChange.baseStatus !== "pass" ||
+          leakChange.headStatus !== "fail" ||
+          leakChange.changed !== true ||
+          JSON.stringify(leakChange.gainedRowIds) !== JSON.stringify([RULE_COMPARE_BOB_ROW]) ||
+          JSON.stringify(leakChange.fields?.added) !== JSON.stringify(["owner_id"])
+        ) {
+          failures.push("Expected alice/api cross-user leak delta with gained Bob row ID and added owner_id field.");
+        }
+      },
+    },
+    {
+      id: "rule-compare-incomplete-missing-layer",
+      group: "rule",
+      description: "Return incomplete (exit 2) when a required observation layer is missing from head",
+      command: RULE_COMPARE_INCOMPLETE_ARGS,
+      fixture: "synthetic-observations",
+      template: "rule-compare",
+      contract: "rule-compare-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "incomplete",
+      expectedCommand: "rule compare",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertRuleCompareResult(parsed, res, { status: "incomplete", outcome: "incomplete", exitCode: 2 }, failures);
+        if (parsed.comparison?.summary?.headComplete !== false) {
+          failures.push("Expected comparison.summary.headComplete to be false.");
+        }
+        if (!(parsed.comparison?.summary?.incomparablePairs >= 1)) {
+          failures.push("Expected at least 1 incomparable pair for missing layer.");
+        }
+      },
+    },
+    {
+      id: "rule-compare-error-draft-rule",
+      group: "rule",
+      description: "Reject a draft/unapproved rule with exit 2 and RULE_NOT_APPROVED",
+      command: RULE_COMPARE_DRAFT_ARGS,
+      fixture: "synthetic-observations",
+      template: "rule-compare",
+      contract: "rule-compare-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "error",
+      expectedCommand: "rule compare",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertRuleCompareResult(
+          parsed,
+          res,
+          { status: "incomplete", outcome: "error", exitCode: 2, errorCode: "RULE_NOT_APPROVED" },
+          failures,
+        );
+      },
+    },
+    {
+      id: "compare-error-invalid-args",
+      group: "error-handling",
+      description: "Reject compare missing --head-scenario with exit 2 and INVALID_ARGUMENTS without replay",
+      command: COMPARE_INVALID_ARGS,
+      fixture: "empty",
+      template: "empty",
+      contract: "compare-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "error",
+      expectedCommand: "compare",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertCompareErrorResult(parsed, res, failures);
+      },
+    },
+    {
+      id: "compare-error-mixed-modes",
+      group: "error-handling",
+      description: "Reject mixing --base/--head and --base-scenario/--head-scenario with exit 2 and INVALID_ARGUMENTS",
+      command: COMPARE_MIXED_MODES_ARGS,
+      fixture: "empty",
+      template: "empty",
+      contract: "compare-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "error",
+      expectedCommand: "compare",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertCompareErrorResult(parsed, res, failures);
+      },
+    },
+    {
+      id: "compare-error-conflicting-formats",
+      group: "error-handling",
+      description: "Reject conflicting --json and --markdown flags on compare with exit 2 and INVALID_ARGUMENTS",
+      command: COMPARE_CONFLICTING_FORMATS_ARGS,
+      fixture: "empty",
+      template: "empty",
+      contract: "compare-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "error",
+      expectedCommand: "compare",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertCompareErrorResult(parsed, res, failures);
+      },
+    },
+    {
       id: "check-staged-clean",
       group: "check",
       description: "Run offline staged Git index check on clean staged change",
@@ -2176,6 +2560,51 @@ function prepareTemplates(workDir, fixturesDir, cliPath, env, neededTemplates) {
       "utf8",
     );
     paths["import-reports"] = dir;
+  }
+
+  if (neededTemplates.has("rule-compare")) {
+    const dir = join(templatesDir, "rule-compare");
+    mkdirSync(dir, { recursive: true });
+    const clean = makeSyntheticObservations();
+    const leak = clean.map((obs) =>
+      obs.identityId === "alice" && obs.layer === "api"
+        ? { ...obs, rowIds: [RULE_COMPARE_ALICE_ROW, RULE_COMPARE_BOB_ROW], fields: ["id", "title", "owner_id"] }
+        : obs,
+    );
+    const missingLayer = clean.filter((obs) => !(obs.identityId === "bob" && obs.layer === "api"));
+    writeFileSync(join(dir, "approved.json"), `${JSON.stringify(makeSyntheticCompareRule(), null, 2)}\n`, "utf8");
+    writeFileSync(
+      join(dir, "draft.json"),
+      `${JSON.stringify(makeSyntheticCompareRule({ status: "draft", approval: null, pendingConfirmations: ["owner"] }), null, 2)}\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "base-clean.json"),
+      `${JSON.stringify(makeObservationBundle("rev-base", clean), null, 2)}\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "head-clean.json"),
+      `${JSON.stringify(makeObservationBundle("rev-head", clean), null, 2)}\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "head-leak.json"),
+      `${JSON.stringify(makeObservationBundle("rev-head", leak), null, 2)}\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "head-missing-layer.json"),
+      `${JSON.stringify(makeObservationBundle("rev-head", missingLayer), null, 2)}\n`,
+      "utf8",
+    );
+    paths["rule-compare"] = dir;
+  }
+
+  if (neededTemplates.has("empty")) {
+    const dir = join(templatesDir, "empty");
+    mkdirSync(dir, { recursive: true });
+    paths["empty"] = dir;
   }
 
   return paths;

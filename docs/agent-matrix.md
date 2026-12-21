@@ -19,7 +19,7 @@ Every measured invocation runs under strict non-interactive conditions:
 
 ## Covered Workflow Matrix
 
-The matrix covers **36** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning seven local command families (`init`, `hooks`, `config`, `check`, `import`, `release`, `rule`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`).
+The matrix covers **43** local JSON workflows implemented in [`packages/cli/src/bin.ts`](../packages/cli/src/bin.ts), spanning eight local command families (`init`, `hooks`, `config`, `check`, `import`, `release`, `rule`, `compare`), all five Agent JSON Contract 1.0 states (`ok`, `ok-with-skips`, `finding`, `incomplete`, `error`), and all three process exit codes (`0`, `1`, `2`). The pinned [`docs/agent-matrix-baseline.json`](agent-matrix-baseline.json) still measures the original 36 workflows until refreshed on the CI runner with at least 7 samples; the 7 added `rule-compare-*` and `compare-error-*` workflows appear in `baselineComparison.addedWorkflows` without failing baseline comparisons.
 
 > **Note on CLI subcommands:** Discovery is implemented through `luregate init --json` (dry-run); there is no separate `detect` subcommand. `luregate doctor` (text-only), `luregate config schema` (raw Draft 2020-12 JSON Schema without `--json`), `luregate ui` (interactive local server), and network/decoy commands (`self-test`, `exercise`, `catalog`, `canary`, `demo`) are outside the local JSON workflow matrix.
 
@@ -51,6 +51,13 @@ The matrix covers **36** local JSON workflows implemented in [`packages/cli/src/
 | `rule` | `rule-review-dry-run` | `rule review --file draft.json --json` | synthetic draft + `examples/demo-invoices/access-rule.json` expectations | `agent-json-1.0` | `0` | `ok` | yes |
 | `rule` | `rule-review-confirm-save` | `rule review --file draft.json --confirm --reviewer agent-matrix-reviewer --save approved.json --json` | disposable copy with `draft.json` | `agent-json-1.0` | `0` | `ok` | no |
 | `rule` | `rule-review-refuse-overwrite` | `rule review --file draft.json --confirm --reviewer agent-matrix-reviewer --save approved.json --json` | disposable copy with existing `approved.json` (`FILE_ALREADY_EXISTS`) | `agent-json-1.0` | `2` | `error` | yes |
+| `rule` | `rule-compare-pass` | `rule compare --rule approved.json --base base-clean.json --head head-clean.json --json` | synthetic approved rule + passing observations (`imported-observations`) | `rule-compare-1.0` | `0` | `ok` | yes |
+| `rule` | `rule-compare-finding` | `rule compare --rule approved.json --base base-clean.json --head head-leak.json --json` | synthetic cross-user leak + added `owner_id` field (redacted JSON) | `rule-compare-1.0` | `1` | `finding` | yes |
+| `rule` | `rule-compare-incomplete-missing-layer` | `rule compare --rule approved.json --base base-clean.json --head head-missing-layer.json --json` | missing required `api` layer for `bob` | `rule-compare-1.0` | `2` | `incomplete` | yes |
+| `rule` | `rule-compare-error-draft-rule` | `rule compare --rule draft.json --base base-clean.json --head head-clean.json --json` | draft/unapproved rule (`RULE_NOT_APPROVED`) | `rule-compare-1.0` | `2` | `error` | yes |
+| `error-handling` | `compare-error-invalid-args` | `compare --demo invoices --base-scenario correct --json` | missing `--head-scenario` (`INVALID_ARGUMENTS`, no replay) | `compare-1.0` | `2` | `error` | yes |
+| `error-handling` | `compare-error-mixed-modes` | `compare --demo invoices --base HEAD --head HEAD --base-scenario correct --head-scenario api-leak --json` | mixed git/scenario flags (`INVALID_ARGUMENTS`, no replay) | `compare-1.0` | `2` | `error` | yes |
+| `error-handling` | `compare-error-conflicting-formats` | `compare --demo invoices --json --markdown` | conflicting output flags (`INVALID_ARGUMENTS`, no replay) | `compare-1.0` | `2` | `error` | yes |
 | `check` | `check-staged-clean` | `check --staged --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
 | `check` | `check-staged-finding` | `check --staged --json` | `nextjs-supabase` (staged secret) | `agent-json-1.0` | `1` | `finding` | yes |
 | `hooks` | `hooks-run-clean` | `hooks run --json` | `nextjs-supabase` (staged clean) | `agent-json-1.0` | `0` | `ok` | yes |
@@ -83,6 +90,8 @@ The four `rule-*` workflows exercise `luregate rule preview` and `luregate rule 
 - `rule-review-refuse-overwrite` runs against a disposable copy where `approved.json` already exists, enforcing `zeroWrites: true` (both `draft.json` and `approved.json` unchanged, no leftover files), exit code `2`, `outcome: "error"`, and `FILE_ALREADY_EXISTS`.
 
 These local checks do **not** run live PostgreSQL/API checks, authenticate a real reviewer, or cover incomplete-draft / malformed-rule error paths (which remain covered by `packages/cli/src/rule.test.ts`, `packages/cli/src/access-discovery.test.ts`, and `packages/cli/src/access-review.test.ts`).
+
+The four `rule-compare-*` workflows run `luregate rule compare` against synthetic approved/draft rules and imported observation bundles in a disposable temp directory with `source: "imported-observations"`, zero writes, and no live proof claims (checked under `rule-compare-1.0`, since `rule compare --json` omits `diagnostics[]`). The three `compare-error-*` workflows exercise `luregate compare --demo invoices` argument validation (checked under `compare-1.0`, since `compare --json` omits `diagnostics[]`) and return `INVALID_ARGUMENTS` before any Git snapshot lookup or PostgreSQL replay.
 
 ## Recommended Initial Budgets
 
@@ -214,7 +223,7 @@ The matrix gate is wired into both repository workflows as a dedicated read-only
 
 ### Measured CI baseline
 
-The [pinned summary](agent-matrix-baseline.json) comes from [CI run 50784822070](https://github.com/VincentCotella/luregate/actions/runs/50784822070/job/156720146221) at commit `7db11e0`. All 36 workflows passed with three samples each on GitHub Actions Ubuntu 26.04 x64 and Node.js 22.24.0. The job logged median and p95 to 0.1 ms, maximum stdout bytes and zero stderr bytes for every workflow. The stored JSON contains those aggregates only. With three samples, p95 reflects the slowest sample. [A second run](https://github.com/VincentCotella/luregate/actions/runs/50784910705) passed the same comparison margins.
+The [pinned summary](agent-matrix-baseline.json) comes from [CI run 50784822070](https://github.com/VincentCotella/luregate/actions/runs/50784822070/job/156720146221) at commit `7db11e0`. It measures the original 36 workflows (three samples each on GitHub Actions Ubuntu 26.04 x64 and Node.js 22.24.0); the 7 subsequently added `rule-compare-*` and `compare-error-*` workflows are reported in `baselineComparison.addedWorkflows` until the baseline is refreshed on the CI runner with at least 7 samples. The job logged median and p95 to 0.1 ms, maximum stdout bytes and zero stderr bytes for every workflow. The stored JSON contains those aggregates only. With three samples, p95 reflects the slowest sample. [A second run](https://github.com/VincentCotella/luregate/actions/runs/50784910705) passed the same comparison margins.
 
 Use `node scripts/benchmark-agent-matrix.mjs --samples 3 --baseline docs/agent-matrix-baseline.json` on a comparable runner. Both workflows enforce absolute budgets. CI additionally compares against the pinned summary with the default regression margins. The OCI release job uses Ubuntu 24.04 and still needs its own measurements before enabling relative comparisons there. Record at least seven samples when refreshing a baseline and review the change separately.
 

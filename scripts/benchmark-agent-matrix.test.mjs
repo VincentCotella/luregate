@@ -600,11 +600,12 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
   assert.equal(report.versions.node, process.version);
 
   // Coverage assertions across commands, states, and exit codes.
+  assert.equal(expectedTotal, 43);
   assert.equal(report.coverage.totalWorkflows, expectedTotal);
   assert.equal(report.coverage.passedWorkflows, expectedTotal);
   assert.equal(report.coverage.failedWorkflows, 0);
   assert.equal(report.coverage.coveragePct, 100);
-  assert.deepEqual(report.coverage.commandFamilies, ["check", "config", "hooks", "import", "init", "release", "rule"]);
+  assert.deepEqual(report.coverage.commandFamilies, ["check", "compare", "config", "hooks", "import", "init", "release", "rule"]);
   assert.deepEqual(report.coverage.agentStatesCovered, ["error", "finding", "incomplete", "ok", "ok-with-skips"]);
   assert.deepEqual(report.coverage.exitCodesCovered, [0, 1, 2]);
   assert.equal(report.budgets.ok, true);
@@ -618,6 +619,28 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
     ["rule-review-refuse-overwrite", 2, "error", true],
   ];
   for (const [id, exitCode, outcome, zeroWrites] of ruleExpected) {
+    const wf = report.workflows.find((entry) => entry.id === id);
+    assert.ok(wf, `Expected workflow ${id} in matrix report`);
+    assert.equal(wf.ok, true, `${id}: ${wf.failures.join("; ")}`);
+    assert.equal(wf.expected.exitCode, exitCode);
+    assert.equal(wf.expected.outcome, outcome);
+    assert.equal(wf.expected.zeroWrites, zeroWrites);
+    assert.equal(wf.samples[0].exitCode, exitCode);
+    assert.equal(wf.samples[0].outcome, outcome);
+    assert.equal(wf.samples[0].stderrBytes, 0);
+  }
+
+  // Confirm hermetic rule compare and compare argument-error workflows require no PostgreSQL or writes.
+  const compareMatrixExpected = [
+    ["rule-compare-pass", 0, "ok", true],
+    ["rule-compare-finding", 1, "finding", true],
+    ["rule-compare-incomplete-missing-layer", 2, "incomplete", true],
+    ["rule-compare-error-draft-rule", 2, "error", true],
+    ["compare-error-invalid-args", 2, "error", true],
+    ["compare-error-mixed-modes", 2, "error", true],
+    ["compare-error-conflicting-formats", 2, "error", true],
+  ];
+  for (const [id, exitCode, outcome, zeroWrites] of compareMatrixExpected) {
     const wf = report.workflows.find((entry) => entry.id === id);
     assert.ok(wf, `Expected workflow ${id} in matrix report`);
     assert.equal(wf.ok, true, `${id}: ${wf.failures.join("; ")}`);
@@ -648,8 +671,12 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
     assert.equal(wf.samples[0].stderrBytes, 0);
   }
 
-  // Older baselines without Decoy release or rule workflows remain comparable without failing.
-  const addedIds = [...decoyReleaseExpected.map(([id]) => id), ...ruleExpected.map(([id]) => id)];
+  // Older baselines without Decoy release, rule, or compare workflows remain comparable without failing.
+  const addedIds = [
+    ...decoyReleaseExpected.map(([id]) => id),
+    ...ruleExpected.map(([id]) => id),
+    ...compareMatrixExpected.map(([id]) => id),
+  ];
   const legacyBaseline = {
     schemaVersion: "1.0",
     generatedAt: "2026-12-01T00:00:00.000Z",
