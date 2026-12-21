@@ -6,6 +6,7 @@ set -euo pipefail
 
 SCRIPT_NAME="invoice-vm-smoke.sh"
 INCLUDE_TENANT_WRITES=0
+INCLUDE_TENANT_HTTP=0
 VM_MEMORY_MB="${VM_MEMORY_MB:-1500}"
 VM_CPUS="${VM_CPUS:-2}"
 VM_TIMEOUT_SEC="${VM_TIMEOUT_SEC:-120}"
@@ -16,7 +17,7 @@ MAX_TIMEOUT_SEC=300
 
 usage() {
   cat <<'EOF'
-Usage: scripts/invoice-vm-smoke.sh [--include-tenant-writes] [--help]
+Usage: scripts/invoice-vm-smoke.sh [--include-tenant-writes] [--include-tenant-http] [--help]
 
 Replays the synthetic `luregate compare --demo invoices` workflow inside a
 disposable local QEMU x86_64 VM with `-nic none`, `-nodefaults`, no disks,
@@ -26,6 +27,10 @@ Options:
   --include-tenant-writes  Also copy only write-cases.mjs and write-cases.test.mjs
                            from examples/demo-tenants and run the four synthetic
                            PostgreSQL policy variants inside the isolated guest
+  --include-tenant-http    Also copy only write-http.mjs and write-http.test.mjs
+                           from examples/demo-tenants and run all 7 loopback HTTP
+                           write-boundary tests (3 unit + 4 real-PG variants,
+                           0 skipped, 0 failed) inside the isolated guest
   --help, -h               Show this help text
 
 Prerequisites (no sudo, no downloads, no global installs):
@@ -58,6 +63,9 @@ while (( $# > 0 )); do
   case "$1" in
     --include-tenant-writes)
       INCLUDE_TENANT_WRITES=1
+      ;;
+    --include-tenant-http)
+      INCLUDE_TENANT_HTTP=1
       ;;
     --help|-h)
       usage
@@ -109,6 +117,14 @@ if (( INCLUDE_TENANT_WRITES == 1 )); then
   for rel in \
     examples/demo-tenants/write-cases.mjs \
     examples/demo-tenants/write-cases.test.mjs; do
+    [[ -f "$REPO_ROOT/$rel" ]] || die "missing checkout file: $rel"
+  done
+fi
+
+if (( INCLUDE_TENANT_HTTP == 1 )); then
+  for rel in \
+    examples/demo-tenants/write-http.mjs \
+    examples/demo-tenants/write-http.test.mjs; do
     [[ -f "$REPO_ROOT/$rel" ]] || die "missing checkout file: $rel"
   done
 fi
@@ -418,6 +434,14 @@ if (( INCLUDE_TENANT_WRITES == 1 )); then
   done
 fi
 
+if (( INCLUDE_TENANT_HTTP == 1 )); then
+  for tenant_file in \
+    examples/demo-tenants/write-http.mjs \
+    examples/demo-tenants/write-http.test.mjs; do
+    copy_file "$REPO_ROOT/$tenant_file" "workspace/$tenant_file" 0644
+  done
+fi
+
 # 10. Guest smoke runner (executed as non-root uid/gid 1000)
 cat >"$ROOTFS/usr/local/bin/run-smoke.mjs" <<'EOF'
 import { spawnSync } from "node:child_process";
@@ -428,6 +452,7 @@ import os from "node:os";
 const RESULT_MARKER = "__LG_VM_SMOKE_RESULT__";
 const CLI_PATH = "/workspace/packages/cli/dist/bin.js";
 const TENANT_WRITE_TEST_PATH = "/workspace/examples/demo-tenants/write-cases.test.mjs";
+const TENANT_HTTP_TEST_PATH = "/workspace/examples/demo-tenants/write-http.test.mjs";
 const ALICE_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const EXPECTED_ENV_KEYS = ["HOME", "LANG", "LC_ALL", "NO_COLOR", "PATH", "PG_BIN_DIR", "TMPDIR"];
 const EXPECTED_TENANT_VARIANTS = [
@@ -446,6 +471,36 @@ const EXPECTED_TENANT_VARIANTS = [
   {
     key: "self-promotion",
     name: "faulty variant self-promotion catches a member promoting themselves to admin",
+  },
+];
+const EXPECTED_TENANT_HTTP_TESTS = [
+  {
+    key: "loopback-target-guard",
+    name: "assertLoopbackTarget accepts loopback hosts/URLs and refuses external or ambiguous targets",
+  },
+  {
+    key: "refuse-non-loopback-and-invalid-variant",
+    name: "runHttpWriteVariant refuses non-loopback targetUrl and invalid variants without launching PostgreSQL",
+  },
+  {
+    key: "loopback-server-cleanup",
+    name: "withLoopbackHttpServer binds strictly to 127.0.0.1 and closes cleanly on callback failure",
+  },
+  {
+    key: "correct",
+    name: "variant 'correct' passes all paired HTTP write controls and verifies stored PostgreSQL state",
+  },
+  {
+    key: "reject-still-mutates",
+    name: "variant 'reject-still-mutates' catches HTTP 403 responses that still mutated stored state",
+  },
+  {
+    key: "allow-noop-update",
+    name: "variant 'allow-noop-update' catches HTTP 200 update responses that left stored state unchanged",
+  },
+  {
+    key: "self-promote-admin",
+    name: "variant 'self-promote-admin' catches member mass-assignment role escalation",
   },
 ];
 const FORBIDDEN_OUTPUT_TOKENS = [
@@ -479,6 +534,36 @@ const TENANT_FORBIDDEN_TOKENS = [
   "ERROR:",
   "row-level security",
 ];
+const TENANT_HTTP_FORBIDDEN_TOKENS = [
+  "seed-project-a",
+  "seed-project-b",
+  "created-project-a",
+  "updated-project-a",
+  "forbidden-project-b",
+  "tampered-project-b",
+  "10000000-0000-4000-8000-000000000001",
+  "20000000-0000-4000-8000-000000000002",
+  "11111111-0000-4000-8000-000000000001",
+  "11111111-0000-4000-8000-000000000002",
+  "22222222-0000-4000-8000-000000000001",
+  "22222222-0000-4000-8000-000000000002",
+  "c1000000-0000-4000-8000-000000000001",
+  "c1000000-0000-4000-8000-000000000002",
+  "c2000000-0000-4000-8000-000000000001",
+  "c2000000-0000-4000-8000-000000000002",
+  "aaaaaaaa-0000-4000-8000-000000000001",
+  "aaaaaaaa-0000-4000-8000-000000000002",
+  "bbbbbbbb-0000-4000-8000-000000000001",
+  "bbbbbbbb-0000-4000-8000-000000000002",
+  "x-luregate-session",
+  "INSERT INTO",
+  "UPDATE public",
+  "DELETE FROM",
+  "ERROR:",
+  "row-level security",
+  "external.invalid",
+  "secret-canary",
+];
 
 function checkIpv4RoutesEmpty() {
   const text = readFileSync("/proc/net/route", "utf8").trim();
@@ -511,7 +596,7 @@ function hasForbiddenToken(text, extraTokens = []) {
     extraTokens.some((token) => text.includes(token));
 }
 
-function parseTenantWriteTap(stdout) {
+function parseTapOutput(stdout, expectedEntries) {
   const clean = stdout.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r/g, "");
   const lines = clean.split("\n");
   const testResults = [];
@@ -550,58 +635,168 @@ function parseTenantWriteTap(stdout) {
 
   const requiredCountKeys = ["tests", "pass", "fail", "cancelled", "skipped", "todo"];
   const hasCounts = requiredCountKeys.every((key) => Number.isInteger(counts[key]));
-  const variants = {};
-  let variantsPassed = 0;
-  let variantsSkipped = 0;
+  const statuses = {};
+  let matchedPassed = 0;
+  let matchedSkipped = 0;
 
-  for (const expected of EXPECTED_TENANT_VARIANTS) {
+  for (const expected of expectedEntries) {
     const matches = testResults.filter((t) => t.name === expected.name);
     if (matches.length === 0) {
-      variants[expected.key] = "missing";
+      statuses[expected.key] = "missing";
     } else if (matches.length > 1) {
-      variants[expected.key] = "duplicate";
+      statuses[expected.key] = "duplicate";
     } else {
       const item = matches[0];
       if (!item.ok) {
-        variants[expected.key] = "fail";
+        statuses[expected.key] = "fail";
       } else if (item.directive === "SKIP") {
-        variants[expected.key] = "skip";
-        variantsSkipped += 1;
+        statuses[expected.key] = "skip";
+        matchedSkipped += 1;
       } else if (item.directive === "TODO") {
-        variants[expected.key] = "todo";
+        statuses[expected.key] = "todo";
       } else {
-        variants[expected.key] = "pass";
-        variantsPassed += 1;
+        statuses[expected.key] = "pass";
+        matchedPassed += 1;
       }
     }
   }
 
-  const allOtherOk = testResults.every((t) => t.ok && t.directive !== "TODO");
+  return {
+    parseError,
+    plans,
+    planCount,
+    testResults,
+    hasCounts,
+    counts,
+    statuses,
+    matchedPassed,
+    matchedSkipped,
+  };
+}
+
+function parseTenantWriteTap(stdout) {
+  const tap = parseTapOutput(stdout, EXPECTED_TENANT_VARIANTS);
+  const allOtherOk = tap.testResults.every((t) => t.ok && t.directive !== "TODO");
   const validTap =
-    !parseError &&
-    plans === 1 &&
-    planCount === testResults.length &&
-    planCount >= EXPECTED_TENANT_VARIANTS.length &&
-    hasCounts &&
-    counts.tests === planCount &&
-    counts.fail === 0 &&
-    counts.cancelled === 0 &&
-    counts.todo === 0 &&
-    counts.pass + counts.skipped === counts.tests &&
+    !tap.parseError &&
+    tap.plans === 1 &&
+    tap.planCount === tap.testResults.length &&
+    tap.planCount >= EXPECTED_TENANT_VARIANTS.length &&
+    tap.hasCounts &&
+    tap.counts.tests === tap.planCount &&
+    tap.counts.fail === 0 &&
+    tap.counts.cancelled === 0 &&
+    tap.counts.todo === 0 &&
+    tap.counts.pass + tap.counts.skipped === tap.counts.tests &&
     allOtherOk;
 
   return {
     validTap,
-    total: hasCounts ? counts.tests : null,
-    passed: hasCounts ? counts.pass : null,
-    failed: hasCounts ? counts.fail : null,
-    cancelled: hasCounts ? counts.cancelled : null,
-    skipped: hasCounts ? counts.skipped : null,
-    todo: hasCounts ? counts.todo : null,
+    total: tap.hasCounts ? tap.counts.tests : null,
+    passed: tap.hasCounts ? tap.counts.pass : null,
+    failed: tap.hasCounts ? tap.counts.fail : null,
+    cancelled: tap.hasCounts ? tap.counts.cancelled : null,
+    skipped: tap.hasCounts ? tap.counts.skipped : null,
+    todo: tap.hasCounts ? tap.counts.todo : null,
     expectedVariants: EXPECTED_TENANT_VARIANTS.length,
-    variantsPassed,
-    variantsSkipped,
-    variants,
+    variantsPassed: tap.matchedPassed,
+    variantsSkipped: tap.matchedSkipped,
+    variants: tap.statuses,
+  };
+}
+
+function parseTenantHttpTap(stdout) {
+  const expectedCount = EXPECTED_TENANT_HTTP_TESTS.length;
+  const tap = parseTapOutput(stdout, EXPECTED_TENANT_HTTP_TESTS);
+  const allTestsOk = tap.testResults.every((t) => t.ok && t.directive === null);
+  const validTap =
+    !tap.parseError &&
+    tap.plans === 1 &&
+    tap.planCount === expectedCount &&
+    tap.testResults.length === expectedCount &&
+    tap.hasCounts &&
+    tap.counts.tests === expectedCount &&
+    tap.counts.pass === expectedCount &&
+    tap.counts.fail === 0 &&
+    tap.counts.cancelled === 0 &&
+    tap.counts.skipped === 0 &&
+    tap.counts.todo === 0 &&
+    allTestsOk;
+
+  return {
+    validTap,
+    expectedTests: expectedCount,
+    total: tap.hasCounts ? tap.counts.tests : null,
+    passed: tap.hasCounts ? tap.counts.pass : null,
+    failed: tap.hasCounts ? tap.counts.fail : null,
+    cancelled: tap.hasCounts ? tap.counts.cancelled : null,
+    skipped: tap.hasCounts ? tap.counts.skipped : null,
+    todo: tap.hasCounts ? tap.counts.todo : null,
+    testsPassed: tap.matchedPassed,
+    testsSkipped: tap.matchedSkipped,
+    tests: tap.statuses,
+  };
+}
+
+function runTenantHttpWrites() {
+  const expectedTests = EXPECTED_TENANT_HTTP_TESTS.length;
+  const res = spawnSync(
+    process.execPath,
+    ["--test", "--test-reporter=tap", TENANT_HTTP_TEST_PATH],
+    {
+      cwd: "/workspace",
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 90_000,
+    },
+  );
+  if (res.error) {
+    return {
+      ok: false,
+      exitCode: null,
+      expectedTests,
+      passed: 0,
+      failed: null,
+      skipped: 0,
+      redactionClean: true,
+      errorCode: "SPAWN_ERROR",
+    };
+  }
+  const stdoutNoDurations = (res.stdout || "").replace(/^\s*duration_ms:.*$/gm, "");
+  const redactionClean = !hasForbiddenToken(stdoutNoDurations + (res.stderr || ""), TENANT_HTTP_FORBIDDEN_TOKENS);
+  if (!redactionClean) {
+    return {
+      ok: false,
+      exitCode: res.status,
+      expectedTests,
+      passed: 0,
+      failed: null,
+      skipped: 0,
+      redactionClean: false,
+      errorCode: "REDACTION_LEAK",
+    };
+  }
+  const parsed = parseTenantHttpTap(res.stdout || "");
+  const ok =
+    res.status === 0 &&
+    parsed.validTap &&
+    parsed.testsPassed === expectedTests &&
+    parsed.testsSkipped === 0 &&
+    parsed.failed === 0 &&
+    parsed.skipped === 0;
+  return {
+    ok,
+    exitCode: res.status,
+    expectedTests: parsed.expectedTests,
+    total: parsed.total,
+    passed: parsed.passed,
+    failed: parsed.failed,
+    cancelled: parsed.cancelled,
+    skipped: parsed.skipped,
+    todo: parsed.todo,
+    tests: parsed.tests,
+    redactionClean: true,
+    errorCode: ok ? null : res.status !== 0 ? "TEST_FAILURE" : "HTTP_TEST_VERIFICATION_FAILED",
   };
 }
 
@@ -710,12 +905,19 @@ function runCompare(baseScenario, headScenario) {
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length === 1 && args[0] !== "--include-tenant-writes")) {
-    process.stdout.write(`${RESULT_MARKER}${JSON.stringify({ schemaVersion: "1.0", ok: false, errorCode: "INVALID_GUEST_ARGS" })}\n`);
-    process.exitCode = 1;
-    return;
+  let includeTenantWrites = false;
+  let includeTenantHttp = false;
+  for (const arg of args) {
+    if (arg === "--include-tenant-writes" && !includeTenantWrites) {
+      includeTenantWrites = true;
+    } else if (arg === "--include-tenant-http" && !includeTenantHttp) {
+      includeTenantHttp = true;
+    } else {
+      process.stdout.write(`${RESULT_MARKER}${JSON.stringify({ schemaVersion: "1.0", ok: false, errorCode: "INVALID_GUEST_ARGS" })}\n`);
+      process.exitCode = 1;
+      return;
+    }
   }
-  const includeTenantWrites = args[0] === "--include-tenant-writes";
 
   const checks = {
     nonRootUid: typeof process.getuid === "function" && process.getuid() === 1000 && process.geteuid() === 1000,
@@ -816,6 +1018,11 @@ async function main() {
     tenantWrites = runTenantWrites();
   }
 
+  let tenantHttpWrites = null;
+  if (includeTenantHttp) {
+    tenantHttpWrites = runTenantHttpWrites();
+  }
+
   const ok =
     checks.nonRootUid &&
     checks.emptyGuestHome &&
@@ -825,7 +1032,8 @@ async function main() {
     checks.externalTcpBlocked &&
     checks.leakDetected &&
     checks.fixVerified &&
-    (!includeTenantWrites || tenantWrites?.ok === true);
+    (!includeTenantWrites || tenantWrites?.ok === true) &&
+    (!includeTenantHttp || tenantHttpWrites?.ok === true);
 
   const summary = {
     schemaVersion: "1.0",
@@ -847,6 +1055,9 @@ async function main() {
   if (includeTenantWrites) {
     summary.tenantWrites = tenantWrites;
   }
+  if (includeTenantHttp) {
+    summary.tenantHttpWrites = tenantHttpWrites;
+  }
 
   process.stdout.write(`${RESULT_MARKER}${JSON.stringify(summary)}\n`);
   process.exitCode = ok ? 0 : 1;
@@ -862,7 +1073,10 @@ chmod 0644 "$ROOTFS/usr/local/bin/run-smoke.mjs"
 # 11. Guest /init (PID 1)
 GUEST_RUNNER_ARGS=""
 if (( INCLUDE_TENANT_WRITES == 1 )); then
-  GUEST_RUNNER_ARGS=" --include-tenant-writes"
+  GUEST_RUNNER_ARGS+=" --include-tenant-writes"
+fi
+if (( INCLUDE_TENANT_HTTP == 1 )); then
+  GUEST_RUNNER_ARGS+=" --include-tenant-http"
 fi
 
 cat >"$ROOTFS/init" <<EOF
@@ -944,9 +1158,10 @@ set -e
 cat >"$WORKDIR/parse-report.mjs" <<'EOF'
 import { readFileSync } from "node:fs";
 
-const [, , logPath, qemuStatusRaw, accel, memMbRaw, cpusRaw, timeoutRaw, marker, includeTenantWritesRaw] = process.argv;
+const [, , logPath, qemuStatusRaw, accel, memMbRaw, cpusRaw, timeoutRaw, marker, includeTenantWritesRaw, includeTenantHttpRaw] = process.argv;
 const qemuStatus = Number(qemuStatusRaw);
 const includeTenantWrites = includeTenantWritesRaw === "1";
+const includeTenantHttp = includeTenantHttpRaw === "1";
 const rawLog = readFileSync(logPath, "utf8");
 const cleanLog = rawLog.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r/g, "");
 const markerLine = cleanLog
@@ -969,7 +1184,18 @@ const tenantWritesOk =
     guest?.tenantWrites?.expectedVariants === 4 &&
     guest?.tenantWrites?.variantsPassed === 4 &&
     guest?.tenantWrites?.variantsSkipped === 0);
-const ok = qemuStatus === 0 && guest !== null && guest.ok === true && tenantWritesOk;
+const tenantHttpWritesOk =
+  !includeTenantHttp ||
+  (guest?.tenantHttpWrites?.ok === true &&
+    guest?.tenantHttpWrites?.expectedTests === 7 &&
+    guest?.tenantHttpWrites?.total === 7 &&
+    guest?.tenantHttpWrites?.passed === 7 &&
+    guest?.tenantHttpWrites?.failed === 0 &&
+    guest?.tenantHttpWrites?.cancelled === 0 &&
+    guest?.tenantHttpWrites?.skipped === 0 &&
+    guest?.tenantHttpWrites?.todo === 0 &&
+    guest?.tenantHttpWrites?.redactionClean === true);
+const ok = qemuStatus === 0 && guest !== null && guest.ok === true && tenantWritesOk && tenantHttpWritesOk;
 
 const report = {
   schemaVersion: "1.0",
@@ -993,4 +1219,4 @@ process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 process.exitCode = ok ? 0 : 1;
 EOF
 "${TOOL_PATHS[node]}" "$WORKDIR/parse-report.mjs" \
-  "$SERIAL_LOG" "$QEMU_STATUS" "$ACCEL" "$VM_MEMORY_MB" "$VM_CPUS" "$VM_TIMEOUT_SEC" "$RESULT_MARKER" "$INCLUDE_TENANT_WRITES"
+  "$SERIAL_LOG" "$QEMU_STATUS" "$ACCEL" "$VM_MEMORY_MB" "$VM_CPUS" "$VM_TIMEOUT_SEC" "$RESULT_MARKER" "$INCLUDE_TENANT_WRITES" "$INCLUDE_TENANT_HTTP"
