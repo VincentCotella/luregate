@@ -19,7 +19,35 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
+      - name: Require local PostgreSQL for invoice integration tests
+        if: matrix.node == 22
+        run: |
+          set -euo pipefail
+          for bin in /usr/lib/postgresql/*/bin; do
+            if [[ -x "$bin/initdb" && -x "$bin/pg_ctl" && -x "$bin/psql" ]]; then
+              echo "PG_BIN_DIR=$bin" >> "$GITHUB_ENV"
+              "$bin/postgres" --version
+              exit 0
+            fi
+          done
+          echo "Local PostgreSQL server tools are required for invoice comparisons." >&2
+          exit 1
       - run: npm test
+      - name: Show the synthetic invoice regression and correction
+        if: matrix.node == 22 && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          cli=packages/cli/dist/bin.js
+          echo '## Synthetic controls · expected failure followed by a passing correction' >> "$GITHUB_STEP_SUMMARY"
+          result=0
+          node "$cli" compare --demo invoices --base-scenario correct --head-scenario api-leak --markdown \
+            < /dev/null >> "$GITHUB_STEP_SUMMARY" || result=$?
+          if [[ "$result" != 1 ]]; then
+            echo "Expected the seeded invoice regression to exit 1, got $result." >&2
+            exit 1
+          fi
+          node "$cli" compare --demo invoices --base-scenario api-leak --head-scenario correct --markdown \
+            < /dev/null >> "$GITHUB_STEP_SUMMARY"
       - run: npm run check:workflows
   agent-matrix:
     name: Agent workflow matrix & budgets
