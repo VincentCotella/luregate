@@ -160,7 +160,7 @@ function splitFlagAndValue(arg: string): { flag: string; inlineValue?: string } 
   };
 }
 
-function isVerifyDemoScenario(value: string): value is VerifyDemoScenario {
+export function isVerifyDemoScenario(value: string): value is VerifyDemoScenario {
   return (VERIFY_DEMO_SCENARIOS as readonly string[]).includes(value);
 }
 
@@ -307,7 +307,7 @@ function resolveTrustedDemoFiles(demoDir: string): {
   };
 }
 
-async function loadTrustedDemoAdapters(demoDir: string): Promise<DemoInvoiceAdapters> {
+export async function loadTrustedDemoAdapters(demoDir = DEFAULT_DEMO_DIR): Promise<DemoInvoiceAdapters> {
   const files = resolveTrustedDemoFiles(demoDir);
 
   let rule: unknown;
@@ -333,6 +333,29 @@ async function loadTrustedDemoAdapters(demoDir: string): Promise<DemoInvoiceAdap
     withInvoiceDatabase: pgMod.withInvoiceDatabase,
     observeInvoiceApi: apiMod.observeInvoiceApi,
   };
+}
+
+/** Each invocation owns a fresh database and loopback server, including repeated scenarios. */
+export async function observeInvoiceScenario(
+  adapters: DemoInvoiceAdapters,
+  scenario: VerifyDemoScenario,
+): Promise<AccessObservation[]> {
+  const spec = SCENARIO_SPECS[scenario];
+  return adapters.withInvoiceDatabase(spec.dbRevision, async ({ read }) => {
+    const dbObservations: AccessObservation[] = [];
+    for (const identityId of VERIFY_ACTOR_IDS) {
+      const rows = read(identityId);
+      const rowIds = [...new Set(rows.map((row) => row.id))].sort();
+      dbObservations.push({
+        identityId,
+        layer: "database",
+        status: "observed",
+        rowIds,
+      });
+    }
+    const apiObservations = await adapters.observeInvoiceApi(read, spec.apiScenario);
+    return [...dbObservations, ...apiObservations];
+  });
 }
 
 function buildErrorReport(
@@ -469,22 +492,7 @@ export async function runVerifyCommand(
   let report: VerifyDemoJsonReport;
   try {
     const adapters = await loadAdapters(demoDir);
-    const observations = await adapters.withInvoiceDatabase(spec.dbRevision, async ({ read }) => {
-      const dbObservations: AccessObservation[] = [];
-      for (const identityId of VERIFY_ACTOR_IDS) {
-        const rows = read(identityId);
-        const rowIds = [...new Set(rows.map((row) => row.id))].sort();
-        dbObservations.push({
-          identityId,
-          layer: "database",
-          status: "observed",
-          rowIds,
-        });
-      }
-      const apiObservations = await adapters.observeInvoiceApi(read, spec.apiScenario);
-      return [...dbObservations, ...apiObservations];
-    });
-
+    const observations = await observeInvoiceScenario(adapters, scenario);
     const verdict = evaluateAccess(adapters.rule, observations);
     const outcome: VerifyOutcome =
       verdict.status === "pass" ? "ok" : verdict.status === "fail" ? "finding" : "incomplete";
