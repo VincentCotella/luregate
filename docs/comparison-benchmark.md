@@ -130,12 +130,31 @@ Every JSON report and error emitted by the script passes through `sanitizeCompar
 - Raw trial fields such as `prompt`, `participantCode`, and `notes` are never copied into validation summaries or formatted reports.
 - `validateTrialsDocument` sanitizes its returned validation report directly, in addition to CLI output sanitization (including `--trials` path redaction on error).
 
-## Tests
+## Synthetic offline comparison runner (`scripts/run-comparison-benchmark.mjs`)
 
-Run the unit and integration test suite with:
+For a quick, reproducible, zero-network smoke benchmark feeding `scripts/benchmark-comparison.mjs`, run:
 
 ```bash
-npm run build && node --test scripts/benchmark-comparison.test.mjs
+npm run build && node scripts/run-comparison-benchmark.mjs --samples 1 --json --out synthetic-comparison.json
+```
+
+It runs the built-in synthetic fix-and-recheck tasks in fresh temporary directories across two explicitly labeled arms:
+
+- **`luregate` (`armKind: "real-cli-offline"`):** executes `packages/cli/dist/bin.js check --offline --json` on the seeded fixture, applies the deterministic fix, and rechecks until exit `0`.
+- **`direct` (`armKind: "synthetic-direct-baseline"`):** executes a synthetic in-process native file check baseline on the exact same fixture and applies the exact same fix until clean. **No external scanners are executed** and no real-scanner parity is claimed.
+
+Every report records `elapsedSeconds`, `attemptSeconds`, `timeToVerifiedFixSeconds`, `commands`, `retries`, `interventions`, `verified`, and `incomplete`, aggregates results through `validateTrialsDocument` from `scripts/benchmark-comparison.mjs`, passes output through `sanitizeComparisonReport`, and sets explicit disclosures (`syntheticOnly: true`, `externalScannersExecuted: false`, `humanAdoptionClaim: false`). Writing `--out` uses safe-write checks that reject symlinks and non-regular files (exit `2`).
+
+Flags: `--samples <n>` (default `1`), `--only <id,id>`, `--timeout-ms <ms>`, `--cli <path>`, `--work-dir <dir>`, `--out <path>`, `--json`, `--help`.
+
+> **Pending work:** Controlled **cold-start agent trials** and **live installed-scanner comparisons** (against real `gitleaks`, `betterleaks`, `trivy`, `opengrep`, or `semgrep` binaries) remain pending and are not covered by this synthetic runner.
+
+## Tests
+
+Run the unit and integration test suites with:
+
+```bash
+npm run build && node --test scripts/benchmark-comparison.test.mjs scripts/run-comparison-benchmark.test.mjs
 ```
 
 The suite covers pure helpers (`percentile`, `summarizeNumeric`, `validateTrialRecord`, `summarizeTrialCohort`, `compareCohorts`, `sanitizeComparisonReport`), strict refusal of invalid or mixed trial records, exclusion of incomplete or unverified trials from `timeToVerifiedFixMs` while preserving them in denominators, comparability guards against disjoint/unmatched/incompatible task distributions, agent model-mix and joint `task × model` confounding (including permuted tasks with identical margins, equivalent scaled proportions, and skew confined to verified fixes), developer non-regression, blank `--mode template` output, `--mode validate-trials` success/failure and privacy-redaction paths, explicit `unavailable` handling for missing external scanners, and a real end-to-end `runLocalComparison` run over disposable temporary copies.
