@@ -7,7 +7,9 @@ import { describe, test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import {
   buildReport,
+  compareAccess,
   computePolicyDigest,
+  evaluateAccess,
   formatConfigJsonSchema,
   loadConfig,
   planInit,
@@ -40,6 +42,7 @@ const SCHEMA_FILES = {
   decoyAlert010: "luregate.decoy-alert.0.1.0.schema.json",
   releaseEvidence010: "luregate.release-evidence.0.1.0.schema.json",
   accessRule010: "luregate.access-rule.0.1.0.schema.json",
+  accessObservations010: "luregate.access-observations.0.1.0.schema.json",
 };
 
 function loadSchemaJson(filename) {
@@ -126,6 +129,7 @@ const checkReport010 = createValidator(SCHEMA_FILES.checkReport010);
 const decoyAlert010 = createValidator(SCHEMA_FILES.decoyAlert010);
 const releaseEvidence010 = createValidator(SCHEMA_FILES.releaseEvidence010);
 const accessRule010 = createValidator(SCHEMA_FILES.accessRule010);
+const accessObservations010 = createValidator(SCHEMA_FILES.accessObservations010);
 
 describe("Published Draft 2020-12 JSON Schemas", () => {
   test("all published schemas are valid Draft 2020-12 with unique $id and config schemas match Core emitters byte-for-byte", () => {
@@ -138,6 +142,7 @@ describe("Published Draft 2020-12 JSON Schemas", () => {
       [SCHEMA_FILES.decoyAlert010, "https://luregate.dev/schemas/luregate.decoy-alert.0.1.0.schema.json", {}],
       [SCHEMA_FILES.releaseEvidence010, RELEASE_EVIDENCE_SCHEMA_ID, {}],
       [SCHEMA_FILES.accessRule010, "https://luregate.dev/schemas/luregate.access-rule.0.1.0.schema.json", {}],
+      [SCHEMA_FILES.accessObservations010, "https://luregate.dev/schemas/luregate.access-observations.0.1.0.schema.json", {}],
     ];
 
     for (const [filename, expectedId, ajvOptions] of expectedIds) {
@@ -1717,6 +1722,470 @@ describe("AccessRule 0.1.0 schema compatibility", () => {
         validateAccessRule(candidate).valid,
         false,
         `Expected validateAccessRule to reject runtime-only case: ${label}`,
+      );
+    }
+  });
+});
+
+describe("AccessObservations 0.1.0 schema compatibility", () => {
+  const DEMO_ACCESS_RULE_PATH = resolve(REPO_ROOT, "examples/demo-invoices/access-rule.json");
+  const ALICE_ROW = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const BOB_ROW = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  const UNKNOWN_ROW = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+  const ALLOWED_FIELDS = ["id", "reference", "amount_cents"];
+  const loadDemoAccessRule = () => JSON.parse(readFileSync(DEMO_ACCESS_RULE_PATH, "utf8"));
+
+  const makeValidDocument = (overrides = {}) => ({
+    schemaVersion: "0.1.0",
+    ruleId: "demo-invoices-read",
+    fixtureId: "demo-invoices",
+    revision: "03-fixed-rls",
+    observations: [
+      { identityId: "alice", layer: "database", status: "observed", rowIds: [ALICE_ROW] },
+      {
+        identityId: "alice",
+        layer: "api",
+        status: "observed",
+        rowIds: [ALICE_ROW],
+        httpStatus: 200,
+        fields: [...ALLOWED_FIELDS],
+      },
+      { identityId: "bob", layer: "database", status: "observed", rowIds: [BOB_ROW] },
+      {
+        identityId: "bob",
+        layer: "api",
+        status: "observed",
+        rowIds: [BOB_ROW],
+        httpStatus: 200,
+        fields: [...ALLOWED_FIELDS],
+      },
+      { identityId: "visitor", layer: "database", status: "observed", rowIds: [] },
+      {
+        identityId: "visitor",
+        layer: "api",
+        status: "observed",
+        rowIds: [],
+        httpStatus: 401,
+        fields: [],
+      },
+    ],
+    ...overrides,
+  });
+
+  test("accepts valid offline observation documents and integrates with evaluateAccess and compareAccess", () => {
+    const demoRule = loadDemoAccessRule();
+    const cleanBase = makeValidDocument({ revision: "03-fixed-rls" });
+    assertValid(accessObservations010.validate, cleanBase, "clean AccessObservations document");
+
+    const baseVerdict = evaluateAccess(demoRule, cleanBase.observations);
+    assert.equal(baseVerdict.status, "pass");
+    assert.equal(baseVerdict.summary.complete, true);
+
+    // Boundary labels (1-char and 128-char with dots, underscores, hyphens)
+    const maxLabel = `A${"b0._-".repeat(25)}xy`;
+    assert.equal(maxLabel.length, 128);
+    assertValid(
+      accessObservations010.validate,
+      makeValidDocument({
+        ruleId: "r",
+        fixtureId: maxLabel,
+        revision: "v1.2_rc-3",
+      }),
+      "boundary labels",
+    );
+
+    // Empty observations array is structurally valid (completeness is runtime)
+    const emptyDoc = makeValidDocument({ observations: [] });
+    assertValid(accessObservations010.validate, emptyDoc, "empty observations array");
+    assert.equal(evaluateAccess(demoRule, emptyDoc.observations).status, "incomplete");
+
+    // Boundary identityId, field names, UUID casing, HTTP status extremes, leaky non-200 API response, and incomplete entries
+    const maxIdentityId = `a${"B1._-".repeat(12)}xyz`;
+    assert.equal(maxIdentityId.length, 64);
+    const maxFieldName = `_${"aB0-_".repeat(25)}xy`;
+    assert.equal(maxFieldName.length, 128);
+    const maxReason = `E${"_A0".repeat(21)}`;
+    assert.equal(maxReason.length, 64);
+
+    const edgeDoc = makeValidDocument({
+      revision: "01-broken-rls",
+      observations: [
+        {
+          identityId: "a",
+          layer: "database",
+          status: "observed",
+          rowIds: [ALICE_ROW.toUpperCase()],
+        },
+        {
+          identityId: maxIdentityId,
+          layer: "api",
+          status: "observed",
+          rowIds: [BOB_ROW],
+          httpStatus: 100,
+          fields: ["_", maxFieldName],
+        },
+        {
+          identityId: "visitor",
+          layer: "api",
+          status: "observed",
+          rowIds: [ALICE_ROW],
+          httpStatus: 401,
+          fields: ["id", "user_id"],
+        },
+        {
+          identityId: "bob",
+          layer: "api",
+          status: "observed",
+          rowIds: [],
+          httpStatus: 599,
+          fields: [],
+        },
+        {
+          identityId: "alice",
+          layer: "api",
+          status: "incomplete",
+          reason: "OK",
+        },
+        {
+          identityId: "bob",
+          layer: "database",
+          status: "incomplete",
+          reason: maxReason,
+        },
+      ],
+    });
+    assertValid(accessObservations010.validate, edgeDoc, "edge-case valid AccessObservations");
+
+    // compareAccess with valid clean vs leaky head and clean vs incomplete head
+    const leakyHead = makeValidDocument({ revision: "01-broken-rls" });
+    leakyHead.observations[3] = {
+      identityId: "bob",
+      layer: "api",
+      status: "observed",
+      rowIds: [ALICE_ROW, BOB_ROW],
+      httpStatus: 200,
+      fields: [...ALLOWED_FIELDS],
+    };
+    assertValid(accessObservations010.validate, leakyHead, "leaky head AccessObservations");
+    const leakComparison = compareAccess(demoRule, cleanBase.observations, leakyHead.observations);
+    assert.equal(leakComparison.status, "fail");
+    assert.equal(leakComparison.summary.newFailures, 1);
+
+    const incompleteHead = makeValidDocument({ revision: "head-incomplete" });
+    incompleteHead.observations[0] = {
+      identityId: "alice",
+      layer: "database",
+      status: "incomplete",
+      reason: "HTTP_502_TIMEOUT",
+    };
+    assertValid(accessObservations010.validate, incompleteHead, "incomplete head AccessObservations");
+    assert.equal(evaluateAccess(demoRule, incompleteHead.observations).status, "incomplete");
+    assert.equal(
+      compareAccess(demoRule, cleanBase.observations, incompleteHead.observations).status,
+      "incomplete",
+    );
+  });
+
+  test("rejects invalid versions, extra/secret fields, malformed labels, confidentiality leaks, and observation inconsistencies", () => {
+    const mutate = (fn) => {
+      const copy = structuredClone(makeValidDocument());
+      fn(copy);
+      return copy;
+    };
+
+    const syntheticBearer = ["Bearer ", "opaqueSyntheticToken123456"].join("");
+    const syntheticKey = ["sk_live_", "schemaTestSyntheticKey1234567890"].join("");
+    const syntheticDbSecret = ["sb_secret_", "fake1234567890"].join("");
+
+    const invalidDocuments = [
+      // Version & top-level strictness
+      ["wrong schemaVersion 0.2.0", mutate((d) => { d.schemaVersion = "0.2.0"; })],
+      ["wrong schemaVersion 1.0", mutate((d) => { d.schemaVersion = "1.0"; })],
+      ["numeric schemaVersion", mutate((d) => { d.schemaVersion = 0; })],
+      ["missing schemaVersion", mutate((d) => { delete d.schemaVersion; })],
+      ["missing ruleId", mutate((d) => { delete d.ruleId; })],
+      ["missing fixtureId", mutate((d) => { delete d.fixtureId; })],
+      ["missing revision", mutate((d) => { delete d.revision; })],
+      ["missing observations", mutate((d) => { delete d.observations; })],
+      ["$schema forbidden at top level", mutate((d) => { d.$schema = "./schemas/luregate.access-observations.0.1.0.schema.json"; })],
+      ["expectations forbidden at top level", mutate((d) => { d.expectations = []; })],
+      ["rule object forbidden at top level", mutate((d) => { d.rule = {}; })],
+      ["extra top-level key", mutate((d) => { d.extra = true; })],
+      ["secret top-level key", mutate((d) => { d.accessToken = syntheticKey; })],
+
+      // Label pattern enforcement (ruleId, fixtureId, revision)
+      ["ruleId empty", mutate((d) => { d.ruleId = ""; })],
+      ["ruleId starting with hyphen", mutate((d) => { d.ruleId = "-bad-rule"; })],
+      ["ruleId starting with dot", mutate((d) => { d.ruleId = ".bad-rule"; })],
+      ["ruleId starting with underscore", mutate((d) => { d.ruleId = "_bad-rule"; })],
+      ["ruleId with space", mutate((d) => { d.ruleId = "demo invoices"; })],
+      ["ruleId with slash", mutate((d) => { d.ruleId = "demo/invoices"; })],
+      ["ruleId length 129", mutate((d) => { d.ruleId = `a${"b".repeat(128)}`; })],
+      ["fixtureId starting with hyphen", mutate((d) => { d.fixtureId = "-fixture"; })],
+      ["fixtureId with colon", mutate((d) => { d.fixtureId = "demo:invoices"; })],
+      ["fixtureId length 129", mutate((d) => { d.fixtureId = `f${"0".repeat(128)}`; })],
+      ["fixtureId non-string", mutate((d) => { d.fixtureId = 42; })],
+      ["revision starting with underscore", mutate((d) => { d.revision = "_rev"; })],
+      ["revision with space", mutate((d) => { d.revision = "rev 1"; })],
+      ["revision length 129", mutate((d) => { d.revision = `r${"-".repeat(128)}`; })],
+      ["revision non-string", mutate((d) => { d.revision = null; })],
+
+      // observations container
+      ["observations not array (object)", mutate((d) => { d.observations = {}; })],
+      ["observations null", mutate((d) => { d.observations = null; })],
+      ["observation entry null", mutate((d) => { d.observations[0] = null; })],
+      ["observation entry string", mutate((d) => { d.observations[0] = "raw"; })],
+
+      // Observation status / layer / identityId
+      ["missing status", mutate((d) => { delete d.observations[0].status; })],
+      ["unknown status pass", mutate((d) => { d.observations[0].status = "pass"; })],
+      ["unknown status missing", mutate((d) => { d.observations[0].status = "missing"; })],
+      ["missing layer", mutate((d) => { delete d.observations[0].layer; })],
+      ["unknown layer http", mutate((d) => { d.observations[0].layer = "http"; })],
+      ["missing identityId", mutate((d) => { delete d.observations[0].identityId; })],
+      ["identityId empty", mutate((d) => { d.observations[0].identityId = ""; })],
+      ["identityId starting with hyphen", mutate((d) => { d.observations[0].identityId = "-alice"; })],
+      ["identityId with space", mutate((d) => { d.observations[0].identityId = "alice smith"; })],
+      ["identityId length 65", mutate((d) => { d.observations[0].identityId = `a${"b".repeat(64)}`; })],
+
+      // Confidentiality & disallowed extra fields on observations
+      ["database observed raw rows", mutate((d) => { d.observations[0].rows = [{ reference: "FAC-ALICE-001" }]; })],
+      ["database observed payload", mutate((d) => { d.observations[0].payload = { secret: syntheticDbSecret }; })],
+      ["database observed userId", mutate((d) => { d.observations[0].userId = "11111111-1111-1111-1111-111111111111"; })],
+      ["database observed token", mutate((d) => { d.observations[0].token = syntheticBearer; })],
+      ["api observed body", mutate((d) => { d.observations[1].body = "raw-json"; })],
+      ["api observed rawError", mutate((d) => { d.observations[1].rawError = "stack trace"; })],
+      ["api observed apiKey", mutate((d) => { d.observations[1].apiKey = syntheticKey; })],
+      ["incomplete rawError", mutate((d) => {
+        d.observations[0] = {
+          identityId: "alice",
+          layer: "database",
+          status: "incomplete",
+          reason: "QUERY_FAILED",
+          rawError: syntheticDbSecret,
+        };
+      })],
+      ["incomplete $schema", mutate((d) => {
+        d.observations[0] = {
+          identityId: "alice",
+          layer: "database",
+          status: "incomplete",
+          reason: "QUERY_FAILED",
+          $schema: "https://example.invalid/s.json",
+        };
+      })],
+
+      // Database observed consistency
+      ["database observed missing rowIds", mutate((d) => { delete d.observations[0].rowIds; })],
+      ["database observed non-array rowIds", mutate((d) => { d.observations[0].rowIds = ALICE_ROW; })],
+      ["database observed invalid UUID", mutate((d) => { d.observations[0].rowIds = ["not-a-uuid"]; })],
+      ["database observed duplicate UUID", mutate((d) => { d.observations[0].rowIds = [ALICE_ROW, ALICE_ROW]; })],
+      ["database observed with httpStatus", mutate((d) => { d.observations[0].httpStatus = 200; })],
+      ["database observed with null httpStatus", mutate((d) => { d.observations[0].httpStatus = null; })],
+      ["database observed with empty fields", mutate((d) => { d.observations[0].fields = []; })],
+      ["database observed with reason", mutate((d) => { d.observations[0].reason = "QUERY_FAILED"; })],
+
+      // API observed consistency
+      ["api observed missing rowIds", mutate((d) => { delete d.observations[1].rowIds; })],
+      ["api observed missing httpStatus", mutate((d) => { delete d.observations[1].httpStatus; })],
+      ["api observed float httpStatus", mutate((d) => { d.observations[1].httpStatus = 200.5; })],
+      ["api observed string httpStatus", mutate((d) => { d.observations[1].httpStatus = "200"; })],
+      ["api observed httpStatus 99", mutate((d) => { d.observations[1].httpStatus = 99; })],
+      ["api observed httpStatus 600", mutate((d) => { d.observations[1].httpStatus = 600; })],
+      ["api observed missing fields", mutate((d) => { delete d.observations[1].fields; })],
+      ["api observed non-array fields", mutate((d) => { d.observations[1].fields = "id"; })],
+      ["api observed with reason", mutate((d) => { d.observations[1].reason = "API_ERROR"; })],
+      ["api observed empty rowIds with non-empty fields", mutate((d) => {
+        d.observations[5].rowIds = [];
+        d.observations[5].fields = ["id"];
+      })],
+      ["api observed non-empty rowIds with empty fields", mutate((d) => {
+        d.observations[1].rowIds = [ALICE_ROW];
+        d.observations[1].fields = [];
+      })],
+      ["api observed duplicate fields", mutate((d) => { d.observations[1].fields = ["id", "id"]; })],
+      ["api observed invalid field leading digit", mutate((d) => { d.observations[1].fields = ["1id"]; })],
+      ["api observed invalid field with dot", mutate((d) => { d.observations[1].fields = ["invoice.id"]; })],
+      ["api observed invalid field with space", mutate((d) => { d.observations[1].fields = ["amount cents"]; })],
+      ["api observed invalid field length 129", mutate((d) => { d.observations[1].fields = [`a${"b".repeat(128)}`]; })],
+      ["api observed forbidden __proto__ field", mutate((d) => { d.observations[1].fields = ["__proto__"]; })],
+      ["api observed forbidden constructor field", mutate((d) => { d.observations[1].fields = ["constructor"]; })],
+      ["api observed forbidden prototype field", mutate((d) => { d.observations[1].fields = ["prototype"]; })],
+
+      // Incomplete consistency & reason code confidentiality
+      ["incomplete missing reason", mutate((d) => {
+        d.observations[0] = { identityId: "alice", layer: "database", status: "incomplete" };
+      })],
+      ["incomplete non-string reason", mutate((d) => {
+        d.observations[0] = { identityId: "alice", layer: "database", status: "incomplete", reason: 500 };
+      })],
+      ["incomplete 1-char reason", mutate((d) => {
+        d.observations[0] = { identityId: "alice", layer: "database", status: "incomplete", reason: "A" };
+      })],
+      ["incomplete 65-char reason", mutate((d) => {
+        d.observations[0] = {
+          identityId: "alice",
+          layer: "database",
+          status: "incomplete",
+          reason: `E${"A".repeat(64)}`,
+        };
+      })],
+      ["incomplete lowercase reason", mutate((d) => {
+        d.observations[0] = { identityId: "alice", layer: "database", status: "incomplete", reason: "query_failed" };
+      })],
+      ["incomplete free-form error message", mutate((d) => {
+        d.observations[0] = {
+          identityId: "alice",
+          layer: "database",
+          status: "incomplete",
+          reason: "pg password auth failed for FAC-ALICE-001",
+        };
+      })],
+      ["incomplete Bearer token in reason", mutate((d) => {
+        d.observations[0] = {
+          identityId: "alice",
+          layer: "database",
+          status: "incomplete",
+          reason: syntheticBearer,
+        };
+      })],
+      ["incomplete secret key in reason", mutate((d) => {
+        d.observations[0] = {
+          identityId: "alice",
+          layer: "database",
+          status: "incomplete",
+          reason: syntheticKey,
+        };
+      })],
+      ["incomplete leading underscore reason", mutate((d) => {
+        d.observations[0] = { identityId: "alice", layer: "database", status: "incomplete", reason: "_ERROR" };
+      })],
+      ["incomplete trailing underscore reason", mutate((d) => {
+        d.observations[0] = { identityId: "alice", layer: "database", status: "incomplete", reason: "ERROR_" };
+      })],
+      ["incomplete double underscore reason", mutate((d) => {
+        d.observations[0] = { identityId: "alice", layer: "database", status: "incomplete", reason: "QUERY__FAILED" };
+      })],
+      ["incomplete with empty rowIds", mutate((d) => {
+        d.observations[0] = {
+          identityId: "alice",
+          layer: "database",
+          status: "incomplete",
+          reason: "QUERY_FAILED",
+          rowIds: [],
+        };
+      })],
+      ["incomplete with httpStatus", mutate((d) => {
+        d.observations[1] = {
+          identityId: "alice",
+          layer: "api",
+          status: "incomplete",
+          reason: "REQUEST_TIMEOUT",
+          httpStatus: 504,
+        };
+      })],
+      ["incomplete with empty fields", mutate((d) => {
+        d.observations[1] = {
+          identityId: "alice",
+          layer: "api",
+          status: "incomplete",
+          reason: "REQUEST_TIMEOUT",
+          fields: [],
+        };
+      })],
+    ];
+
+    for (const [label, candidate] of invalidDocuments) {
+      assertInvalid(accessObservations010.validate, candidate, label);
+    }
+  });
+
+  test("documents runtime-only rule and cross-element checks accepted structurally by JSON Schema", () => {
+    const demoRule = loadDemoAccessRule();
+    const mutate = (fn) => {
+      const copy = structuredClone(makeValidDocument());
+      fn(copy);
+      return copy;
+    };
+
+    // ruleId mismatch vs loaded rule (checked outside evaluateAccess at CLI/runtime boundary)
+    const mismatchedRuleId = mutate((d) => { d.ruleId = "other-rule-id"; });
+    assertValid(accessObservations010.validate, mismatchedRuleId, "mismatched ruleId");
+
+    // Cases accepted structurally by JSON Schema but flagged as incomplete or fail by evaluateAccess
+    const runtimeChecks = [
+      [
+        "unknown identityId",
+        mutate((d) => { d.observations[0].identityId = "ghost"; }),
+        "incomplete",
+        "OBSERVATION_UNKNOWN_IDENTITY",
+      ],
+      [
+        "unknown seed UUID",
+        mutate((d) => { d.observations[2].rowIds = [BOB_ROW, UNKNOWN_ROW]; }),
+        "incomplete",
+        "OBSERVATION_UNKNOWN_ROW_ID",
+      ],
+      [
+        "case-insensitive duplicate UUID",
+        mutate((d) => { d.observations[0].rowIds = [ALICE_ROW, ALICE_ROW.toUpperCase()]; }),
+        "incomplete",
+        "OBSERVATION_INCONSISTENT",
+      ],
+      [
+        "duplicate (identityId, layer) entry",
+        mutate((d) => {
+          d.observations.push({
+            identityId: "alice",
+            layer: "database",
+            status: "observed",
+            rowIds: [ALICE_ROW],
+          });
+        }),
+        "incomplete",
+        "OBSERVATION_DUPLICATE",
+      ],
+      [
+        "missing required layer observation",
+        mutate((d) => { d.observations.pop(); }),
+        "incomplete",
+        "OBSERVATION_MISSING_LAYER",
+      ],
+      [
+        "protected field exposed on API",
+        mutate((d) => { d.observations[1].fields = [...ALLOWED_FIELDS, "user_id"]; }),
+        "fail",
+        "FORBIDDEN_FIELD_EXPOSED",
+      ],
+      [
+        "unexpected field exposed on API",
+        mutate((d) => { d.observations[1].fields = [...ALLOWED_FIELDS, "internal_note"]; }),
+        "fail",
+        "UNEXPECTED_FIELD_EXPOSED",
+      ],
+      [
+        "uppercase secret-pattern reason redacted at runtime",
+        mutate((d) => {
+          d.observations[0] = {
+            identityId: "alice",
+            layer: "database",
+            status: "incomplete",
+            reason: ["AKIA", "0123456789ABCDEF"].join(""),
+          };
+        }),
+        "incomplete",
+        "OBSERVATION_REASON_INVALID",
+      ],
+    ];
+
+    for (const [label, candidate, expectedStatus, expectedIssueCode] of runtimeChecks) {
+      assertValid(accessObservations010.validate, candidate, `schema structural pass for ${label}`);
+      const report = evaluateAccess(demoRule, candidate.observations);
+      assert.equal(report.status, expectedStatus, `Unexpected evaluateAccess status for ${label}`);
+      assert.equal(
+        report.issues.some((issue) => issue.code === expectedIssueCode),
+        true,
+        `Expected issue ${expectedIssueCode} for ${label}`,
       );
     }
   });

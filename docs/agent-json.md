@@ -11,7 +11,7 @@ This document defines the versioned, redacted JSON contract emitted by Luregate'
 
 All commands run non-interactively with stdin closed (`< /dev/null`), no TTY, and `NO_COLOR=1`. Default terminal output without `--json` is unchanged.
 
-The [read-rule commands](access-rule.md#review-a-local-rule), [invoice verification](invoice-evidence.md#verify-database-and-api-reads-together) and [comparison](access-comparison.md) also expose `contractVersion`, `command`, `outcome` and `exitCode`. Use their command-specific reports for details. These commands do not all include `diagnostics`.
+The [read-rule commands](access-rule.md#review-a-local-rule), [invoice verification](invoice-evidence.md#verify-database-and-api-reads-together) and [comparison](access-comparison.md) also expose `contractVersion`, `command`, `outcome` and `exitCode`. Use their command-specific reports for details. These commands do not all include `diagnostics`. The [imported observations contract](local-observations.md#interpret-the-result) distinguishes incomplete evidence from invalid input.
 
 ## Shared Contract Header
 

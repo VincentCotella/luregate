@@ -4,7 +4,14 @@ import { join, resolve } from "node:path";
 import test, { after, before } from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import type { AccessLayerVerdict, AccessVerdictReport, AccessVerdictStatus } from "@luregate/core";
+import {
+  compareAccess,
+  type AccessLayerVerdict,
+  type AccessObservation,
+  type AccessRule,
+  type AccessVerdictReport,
+  type AccessVerdictStatus,
+} from "@luregate/core";
 import { createElement, type FunctionComponent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -575,6 +582,283 @@ test("SSR empty and invalid states are accessible, CSP-safe, and free of false s
   assert.doesNotMatch(invalidHtml, /Checks passed/);
   assert.doesNotMatch(invalidHtml, /Base violations resolved/);
   assert.doesNotMatch(invalidHtml, /style="/);
+});
+
+function makeSyntheticRule(ruleId = "synthetic-orders-read"): AccessRule {
+  return {
+    schemaVersion: "0.1.0",
+    ruleId,
+    status: "approved",
+    operation: "read",
+    resource: {
+      name: "orders",
+      schema: "public",
+      table: "orders",
+      idColumn: "id",
+      ownerColumn: "owner_id",
+    },
+    api: {
+      method: "GET",
+      path: "/api/orders",
+      collectionKey: "orders",
+      allowedFields: ["id", "total_cents"],
+      protectedFields: ["owner_id"],
+    },
+    identities: [
+      { id: "alice", kind: "authenticated", dbRole: "authenticated", userId: "11111111-1111-1111-1111-111111111111" },
+      { id: "bob", kind: "authenticated", dbRole: "authenticated", userId: "22222222-2222-2222-2222-222222222222" },
+      { id: "visitor", kind: "anonymous", dbRole: "anon" },
+    ],
+    records: [
+      { id: ALICE_ROW, ownerIdentityId: "alice" },
+      { id: BOB_ROW, ownerIdentityId: "bob" },
+    ],
+    expectations: [
+      { identityId: "alice", database: { expectedRowIds: [ALICE_ROW] }, api: { expectedStatus: 200, expectedRowIds: [ALICE_ROW] } },
+      { identityId: "bob", database: { expectedRowIds: [BOB_ROW] }, api: { expectedStatus: 200, expectedRowIds: [BOB_ROW] } },
+      { identityId: "visitor", database: { expectedRowIds: [] }, api: { expectedStatus: 401, expectedRowIds: [] } },
+    ],
+    source: {
+      kind: "human-authored",
+      schemaFiles: ["synthetic/orders.sql"],
+      derivedFromPolicyOrResponse: false,
+    },
+    approval: {
+      status: "approved",
+      confirmedBy: "synthetic-reviewer",
+      confirmedAt: "2026-12-21T00:00:00Z",
+      confirmationSource: "explicit-human",
+      confirmedSections: ["resource", "owner", "identities", "expectedRows", "statuses", "protectedFields"],
+    },
+    pendingConfirmations: [],
+  };
+}
+
+function makeSyntheticObservations(
+  mode: "clean" | "bob-api-leak" | "incomplete-api",
+): AccessObservation[] {
+  return [
+    { identityId: "alice", layer: "database", status: "observed", rowIds: [ALICE_ROW] },
+    { identityId: "alice", layer: "api", status: "observed", rowIds: [ALICE_ROW], httpStatus: 200, fields: ["id", "total_cents"] },
+    { identityId: "bob", layer: "database", status: "observed", rowIds: [BOB_ROW] },
+    mode === "incomplete-api"
+      ? { identityId: "bob", layer: "api", status: "incomplete", reason: "OBSERVATION_UNREADABLE" }
+      : {
+          identityId: "bob",
+          layer: "api",
+          status: "observed",
+          rowIds: mode === "bob-api-leak" ? [BOB_ROW, ALICE_ROW] : [BOB_ROW],
+          httpStatus: 200,
+          fields: ["id", "total_cents"],
+        },
+    { identityId: "visitor", layer: "database", status: "observed", rowIds: [] },
+    { identityId: "visitor", layer: "api", status: "observed", rowIds: [], httpStatus: 401, fields: [] },
+  ];
+}
+
+function makeImportedPayload(
+  comparison: ReturnType<typeof compareAccess> | null,
+  overrides: Record<string, unknown> = {},
+) {
+  const status = (overrides.status as AccessVerdictStatus | undefined) ?? comparison?.status ?? "incomplete";
+  const exitCode = status === "pass" ? 0 : status === "fail" ? 1 : 2;
+  const outcome = status === "pass" ? "ok" : status === "fail" ? "finding" : "incomplete";
+  return {
+    contractVersion: "1.0",
+    command: "rule compare",
+    source: "imported-observations",
+    status,
+    outcome,
+    exitCode,
+    comparison,
+    ...overrides,
+  };
+}
+
+test("imported-observations format parses real compareAccess results without demo fields or demo commands", () => {
+  const rule = makeSyntheticRule();
+  const cleanObs = makeSyntheticObservations("clean");
+  const leakObs = makeSyntheticObservations("bob-api-leak");
+  const incompleteObs = makeSyntheticObservations("incomplete-api");
+
+  // Fix reported (fail -> pass)
+  const fixComparison = compareAccess(rule, leakObs, cleanObs);
+  assert.equal(fixComparison.status, "pass");
+  const fixParsed = ui.parseCompareReport(makeImportedPayload(fixComparison));
+  assert.equal(fixParsed.ok, true);
+  if (!fixParsed.ok) return;
+  assert.equal(fixParsed.report.command, "rule compare");
+  assert.equal(fixParsed.report.source, "imported-observations");
+  assert.equal("demo" in fixParsed.report, false);
+  assert.equal("ruleChanged" in fixParsed.report, false);
+  assert.equal("baseScenario" in fixParsed.report, false);
+  assert.equal("headScenario" in fixParsed.report, false);
+
+  const fixAnalysis = ui.analyzeAccessCompare(fixParsed.report);
+  assert.equal(fixAnalysis.classification, "fixed");
+  assert.equal(fixAnalysis.ruleReviewRequired, false);
+  assert.equal(fixAnalysis.totals.resolvedViolations, 1);
+
+  const fixHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", fileName: "imported-fix.json", analysis: fixAnalysis },
+  }));
+  assert.match(fixHtml, /Base/);
+  assert.match(fixHtml, /Head/);
+  assert.match(fixHtml, /Unauthenticated imported observations/);
+  assert.match(fixHtml, /source imported-observations \(unauthenticated\)/);
+  assert.match(fixHtml, /Reported violations cleared/);
+  assert.doesNotMatch(fixHtml, /Access fix verified/);
+  assert.doesNotMatch(fixHtml, /luregate compare|--demo|demo invoices/i);
+  assert.doesNotMatch(fixHtml, /style="/);
+  assert.doesNotMatch(fixHtml, /<script/i);
+
+  // Unchanged pass
+  const passComparison = compareAccess(rule, cleanObs, cleanObs);
+  const passParsed = ui.parseCompareReport(makeImportedPayload(passComparison));
+  assert.equal(passParsed.ok, true);
+  if (passParsed.ok) {
+    const passAnalysis = ui.analyzeAccessCompare(passParsed.report);
+    assert.equal(passAnalysis.classification, "unchanged-pass");
+    const passHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+      state: { kind: "loaded", analysis: passAnalysis },
+    }));
+    assert.match(passHtml, /No violations in imported data/);
+    assert.doesNotMatch(passHtml, /luregate compare|--demo|demo invoices/i);
+  }
+
+  // Regression (pass -> fail)
+  const failComparison = compareAccess(rule, cleanObs, leakObs);
+  assert.equal(failComparison.status, "fail");
+  const failParsed = ui.parseCompareReport(makeImportedPayload(failComparison));
+  assert.equal(failParsed.ok, true);
+  if (failParsed.ok) {
+    const failAnalysis = ui.analyzeAccessCompare(failParsed.report);
+    assert.equal(failAnalysis.classification, "regression");
+    assert.equal(failAnalysis.totals.newViolations, 1);
+    const failHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+      state: { kind: "loaded", analysis: failAnalysis },
+    }));
+    assert.match(failHtml, /New access violations detected/);
+    assert.match(failHtml, /aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/);
+    assert.match(failHtml, /outcome finding/);
+    assert.match(failHtml, /exitCode 1/);
+    assert.doesNotMatch(failHtml, /luregate compare|--demo|demo invoices/i);
+  }
+
+  // Incomplete observation overrides fail/pass
+  const incComparison = compareAccess(rule, cleanObs, incompleteObs);
+  assert.equal(incComparison.status, "incomplete");
+  const incParsed = ui.parseCompareReport(makeImportedPayload(incComparison));
+  assert.equal(incParsed.ok, true);
+  if (incParsed.ok) {
+    const incAnalysis = ui.analyzeAccessCompare(incParsed.report);
+    assert.equal(incAnalysis.classification, "incomplete");
+    const incHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+      state: { kind: "loaded", analysis: incAnalysis },
+    }));
+    assert.match(incHtml, /Verification incomplete/);
+    assert.match(incHtml, /outcome incomplete/);
+    assert.match(incHtml, /exitCode 2/);
+    assert.doesNotMatch(incHtml, /luregate compare|--demo|demo invoices/i);
+  }
+});
+
+test("imported-observations handles null comparison with error code, strips raw error messages, and flags outer incomplete or drift", () => {
+  const sentinelMsg = "<script>RAW_IMPORTED_ERROR_SENTINEL</script>";
+  const errorPayload = makeImportedPayload(null, {
+    status: "incomplete",
+    outcome: "error",
+    exitCode: 2,
+    error: { code: "INVALID_OBSERVATIONS", message: sentinelMsg },
+  });
+  const parsedError = ui.parseCompareReport(errorPayload);
+  assert.equal(parsedError.ok, true);
+  if (!parsedError.ok) return;
+
+  assert.deepEqual(parsedError.report.error, { code: "INVALID_OBSERVATIONS" });
+  const errorAnalysis = ui.analyzeAccessCompare(parsedError.report);
+  assert.equal(errorAnalysis.classification, "unavailable");
+  const errorHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis: errorAnalysis },
+  }));
+  assert.match(errorHtml, /INVALID_OBSERVATIONS/);
+  assert.match(errorHtml, /comparison: null/);
+  assert.match(errorHtml, /Unauthenticated imported observations/);
+  assert.doesNotMatch(errorHtml, /RAW_IMPORTED_ERROR_SENTINEL/);
+  assert.doesNotMatch(errorHtml, /luregate compare|--demo|demo invoices/i);
+
+  // Outer incomplete around a passing comparison never produces a false pass
+  const rule = makeSyntheticRule();
+  const cleanComparison = compareAccess(rule, makeSyntheticObservations("clean"), makeSyntheticObservations("clean"));
+  const downgraded = makeImportedPayload(cleanComparison, {
+    status: "incomplete",
+    outcome: "incomplete",
+    exitCode: 2,
+  });
+  const parsedDowngraded = ui.parseCompareReport(downgraded);
+  assert.equal(parsedDowngraded.ok, true);
+  if (parsedDowngraded.ok) {
+    assert.equal(ui.analyzeAccessCompare(parsedDowngraded.report).classification, "incomplete");
+  }
+
+  // Raw text inside comparison.issues is never rendered
+  const sentinelIssue = "RAW_COMPARISON_ISSUE_SENTINEL";
+  const withIssueSentinel = {
+    ...cleanComparison,
+    issues: [{ code: "BASE_INCOMPLETE", message: sentinelIssue }],
+  };
+  const parsedIssue = ui.parseCompareReport(makeImportedPayload(withIssueSentinel as ReturnType<typeof compareAccess>));
+  assert.equal(parsedIssue.ok, true);
+  if (parsedIssue.ok) {
+    const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+      state: { kind: "loaded", analysis: ui.analyzeAccessCompare(parsedIssue.report) },
+    }));
+    assert.doesNotMatch(html, /RAW_COMPARISON_ISSUE_SENTINEL/);
+  }
+});
+
+test("imported-observations rejects demo fields, invalid envelopes, contradictory passes, and bad comparison metadata", () => {
+  const rule = makeSyntheticRule();
+  const cleanObs = makeSyntheticObservations("clean");
+  const leakObs = makeSyntheticObservations("bob-api-leak");
+  const passComparison = compareAccess(rule, cleanObs, cleanObs);
+  const failComparison = compareAccess(rule, cleanObs, leakObs);
+  const incComparison = compareAccess(rule, cleanObs, makeSyntheticObservations("incomplete-api"));
+
+  for (const [key, value] of [
+    ["demo", "invoices"],
+    ["ruleChanged", false],
+    ["baseScenario", "correct"],
+    ["headScenario", "correct"],
+  ] as const) {
+    const res = ui.parseCompareReport(makeImportedPayload(passComparison, { [key]: value }));
+    assert.equal(res.ok, false, `Expected rejection when ${key} is present`);
+    if (!res.ok) assert.ok(res.errors.some((e) => e.code === "UNEXPECTED_FIELD" && e.path === `$.${key}`));
+  }
+
+  assert.equal(ui.parseCompareReport(makeImportedPayload(passComparison, { source: "demo" })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(passComparison, { outcome: "ok-with-skips" })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(passComparison, { exitCode: 1 })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(passComparison, { error: { code: "SOME_ERR" } })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(null, { status: "pass", outcome: "ok", exitCode: 0 })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(null, { status: "fail", outcome: "finding", exitCode: 1 })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(failComparison, { status: "pass", outcome: "ok", exitCode: 0 })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(incComparison, { status: "fail", outcome: "finding", exitCode: 1 })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(incComparison, { status: "pass", outcome: "ok", exitCode: 0 })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(null, { error: { code: "bad code<>" } })).ok, false);
+  assert.equal(ui.parseCompareReport(makeImportedPayload(null, { error: null })).ok, false);
+
+  const badGuarantees = {
+    ...passComparison,
+    guarantees: { ...passComparison.guarantees, incompleteOverridesFail: false },
+  };
+  assert.equal(ui.parseCompareReport(makeImportedPayload(badGuarantees as ReturnType<typeof compareAccess>)).ok, false);
+
+  const badSummary = {
+    ...passComparison,
+    summary: { ...passComparison.summary, totalPairs: 99 },
+  };
+  assert.equal(ui.parseCompareReport(makeImportedPayload(badSummary)).ok, false);
 });
 
 test("new UI modules perform zero network calls, zero persistence, and zero raw HTML injection", () => {

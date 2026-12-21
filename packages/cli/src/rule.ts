@@ -3,6 +3,10 @@ import { AccessDiscoveryError, discoverAccessRule } from "./access-discovery.js"
 import { runAccessReview } from "./access-review.js";
 
 export async function runRuleCommand([action, ...args]: string[]): Promise<number> {
+  if (action === "compare") {
+    const { runRuleCompare } = await import("./rule-compare.js");
+    return runRuleCompare(args);
+  }
   if (action === "review") return runAccessReview(args);
   const json = action === "--json" || args.includes("--json");
   const header = { contractVersion: "1.0", command: "rule preview" };

@@ -15,13 +15,21 @@ import type {
 export const ACCESS_COMPARE_MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const ACCESS_COMPARE_DEMO = "invoices" as const;
 export const ACCESS_COMPARE_COMMAND = "compare" as const;
+export const ACCESS_RULE_COMPARE_COMMAND = "rule compare" as const;
+export const ACCESS_IMPORTED_OBSERVATIONS_SOURCE = "imported-observations" as const;
 export const ACCESS_COMPARE_CONTRACT_VERSION = "1.0" as const;
 export const ACCESS_VERDICT_SCHEMA_VERSION = "0.1.0" as const;
+
+export type AccessImportedOutcome = "ok" | "finding" | "incomplete" | "error";
 
 export interface AccessCompareComparisonPayload {
   base: AccessVerdictReport;
   head: AccessVerdictReport;
   changes: unknown[];
+}
+
+export interface AccessImportedComparisonPayload extends AccessCompareComparisonPayload {
+  status: AccessVerdictStatus;
 }
 
 export interface AccessCompareReport {
@@ -35,6 +43,25 @@ export interface AccessCompareReport {
   comparison: AccessCompareComparisonPayload | null;
 }
 
+export interface AccessImportedCompareReport {
+  contractVersion: typeof ACCESS_COMPARE_CONTRACT_VERSION;
+  command: typeof ACCESS_RULE_COMPARE_COMMAND;
+  source: typeof ACCESS_IMPORTED_OBSERVATIONS_SOURCE;
+  status: AccessVerdictStatus;
+  outcome: AccessImportedOutcome;
+  exitCode: 0 | 1 | 2;
+  comparison: AccessImportedComparisonPayload | null;
+  error?: { code: string };
+}
+
+export type AnyAccessCompareReport = AccessCompareReport | AccessImportedCompareReport;
+
+export function isImportedCompareReport(
+  report: AnyAccessCompareReport,
+): report is AccessImportedCompareReport {
+  return report.command === ACCESS_RULE_COMPARE_COMMAND;
+}
+
 export interface AccessValidationError {
   code: string;
   path: string;
@@ -42,7 +69,7 @@ export interface AccessValidationError {
 }
 
 export type ParseAccessCompareResult =
-  | { ok: true; report: AccessCompareReport }
+  | { ok: true; report: AnyAccessCompareReport }
   | { ok: false; errors: AccessValidationError[] };
 
 export type LayerChangeKind =
@@ -160,7 +187,7 @@ export interface AccessCompareTotals {
 }
 
 export interface AccessCompareAnalysis {
-  report: AccessCompareReport;
+  report: AnyAccessCompareReport;
   classification: OverallCompareClassification;
   ruleReviewRequired: boolean;
   ruleDriftReasons: RuleDriftKind[];
@@ -174,17 +201,35 @@ export interface AccessCompareAnalysis {
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SAFE_SCENARIO_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+const SAFE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const SAFE_RULE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
 const SAFE_DB_IDENT_RE = /^[a-z_][a-z0-9_-]{0,63}$/i;
 const SAFE_API_PATH_RE = /^\/[a-zA-Z0-9/_:-]{0,127}$/;
 const SAFE_FIELD_NAME_RE = /^[a-z_][a-z0-9_-]{0,127}$/i;
 const SAFE_REASON_CODE_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 const SAFE_RULE_ISSUE_CODE_RE = /^[A-Z][A-Z0-9_-]{1,63}$/;
+const SAFE_ERROR_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const SAFE_RULE_PATH_RE = /^[a-zA-Z0-9_[\].-]{0,128}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const VALID_STATUSES = new Set<string>(["pass", "fail", "incomplete"]);
+const VALID_IMPORTED_OUTCOMES = new Set<string>(["ok", "finding", "incomplete", "error"]);
+const DEMO_ONLY_KEYS = ["demo", "ruleChanged", "baseScenario", "headScenario"] as const;
+const COMPARISON_COUNT_KEYS = [
+  "totalPairs",
+  "comparablePairs",
+  "incomparablePairs",
+  "changedPairs",
+  "unchangedPairs",
+  "newFailures",
+  "preexistingFailures",
+  "resolvedFailures",
+  "gainedRowCount",
+  "lostRowCount",
+  "httpStatusChanges",
+  "addedFieldCount",
+  "removedFieldCount",
+] as const;
 const VALID_RULE_STATUSES = new Set<string>(["approved", "draft", "missing", "invalid"]);
 const VALID_IDENTITY_KINDS = new Set<string>(["authenticated", "anonymous"]);
 const VALID_LAYERS = new Set<string>(["database", "api"]);
@@ -523,6 +568,35 @@ function validateLayerVerdict(
   };
 }
 
+function validateResource(
+  value: unknown,
+  path: string,
+  errors: AccessValidationError[],
+): AccessVerdictReport["resource"] | undefined {
+  if (value === null) return null;
+  if (!isPlainRecord(value) || hasForbiddenKey(value)) {
+    pushError(errors, "INVALID_RESOURCE", path, "resource must be null or a plain object.");
+    return undefined;
+  }
+  if (
+    !isSafeString(value.name, SAFE_DB_IDENT_RE) ||
+    !isSafeString(value.schema, SAFE_DB_IDENT_RE) ||
+    !isSafeString(value.table, SAFE_DB_IDENT_RE) ||
+    value.apiMethod !== "GET" ||
+    !isSafeString(value.apiPath, SAFE_API_PATH_RE)
+  ) {
+    pushError(errors, "INVALID_RESOURCE", path, "resource fields failed strict validation.");
+    return undefined;
+  }
+  return {
+    name: value.name,
+    schema: value.schema,
+    table: value.table,
+    apiMethod: "GET",
+    apiPath: value.apiPath,
+  };
+}
+
 function validateVerdictReport(
   value: unknown,
   path: string,
@@ -545,30 +619,8 @@ function validateVerdictReport(
     return null;
   }
 
-  let resource: AccessVerdictReport["resource"] = null;
-  if (value.resource !== null) {
-    if (!isPlainRecord(value.resource) || hasForbiddenKey(value.resource)) {
-      pushError(errors, "INVALID_RESOURCE", `${path}.resource`, "resource must be null or a plain object.");
-      return null;
-    }
-    if (
-      !isSafeString(value.resource.name, SAFE_DB_IDENT_RE) ||
-      !isSafeString(value.resource.schema, SAFE_DB_IDENT_RE) ||
-      !isSafeString(value.resource.table, SAFE_DB_IDENT_RE) ||
-      value.resource.apiMethod !== "GET" ||
-      !isSafeString(value.resource.apiPath, SAFE_API_PATH_RE)
-    ) {
-      pushError(errors, "INVALID_RESOURCE", `${path}.resource`, "resource fields failed strict validation.");
-      return null;
-    }
-    resource = {
-      name: value.resource.name,
-      schema: value.resource.schema,
-      table: value.resource.table,
-      apiMethod: "GET",
-      apiPath: value.resource.apiPath,
-    };
-  }
+  const resource = validateResource(value.resource, `${path}.resource`, errors);
+  if (resource === undefined) return null;
 
   if (typeof value.status !== "string" || !VALID_STATUSES.has(value.status)) {
     pushError(errors, "INVALID_VERDICT_STATUS", `${path}.status`, "Verdict status must be pass, fail, or incomplete.");
@@ -754,6 +806,201 @@ function validateVerdictReport(
   };
 }
 
+function validateImportedComparison(
+  value: unknown,
+  path: string,
+  errors: AccessValidationError[],
+): AccessImportedComparisonPayload | null {
+  if (!isPlainRecord(value) || hasForbiddenKey(value)) {
+    pushError(errors, "INVALID_COMPARISON", path, "comparison must be null or a plain object.");
+    return null;
+  }
+  if (value.schemaVersion !== ACCESS_VERDICT_SCHEMA_VERSION) {
+    pushError(errors, "INVALID_COMPARISON_SCHEMA", `${path}.schemaVersion`, `Comparison schemaVersion must be "${ACCESS_VERDICT_SCHEMA_VERSION}".`);
+  }
+  if (value.ruleId !== null && !isSafeString(value.ruleId, SAFE_RULE_ID_RE)) {
+    pushError(errors, "INVALID_RULE_ID", `${path}.ruleId`, "ruleId must be null or a safe identifier.");
+  }
+  if (typeof value.ruleStatus !== "string" || !VALID_RULE_STATUSES.has(value.ruleStatus)) {
+    pushError(errors, "INVALID_RULE_STATUS", `${path}.ruleStatus`, "ruleStatus must be approved, draft, missing, or invalid.");
+  }
+  validateResource(value.resource, `${path}.resource`, errors);
+  if (typeof value.status !== "string" || !VALID_STATUSES.has(value.status)) {
+    pushError(errors, "INVALID_COMPARISON_STATUS", `${path}.status`, "comparison.status must be pass, fail, or incomplete.");
+  }
+
+  const base = validateVerdictReport(value.base, `${path}.base`, errors);
+  const head = validateVerdictReport(value.head, `${path}.head`, errors);
+  if (!Array.isArray(value.changes)) {
+    pushError(errors, "INVALID_CHANGES", `${path}.changes`, "comparison.changes must be an array.");
+  }
+  if (!Array.isArray(value.issues)) {
+    pushError(errors, "INVALID_ISSUES", `${path}.issues`, "comparison.issues must be an array.");
+  }
+
+  let summaryValid = false;
+  if (!isPlainRecord(value.summary) || hasForbiddenKey(value.summary)) {
+    pushError(errors, "INVALID_COMPARISON_SUMMARY", `${path}.summary`, "comparison.summary must be a plain object.");
+  } else {
+    const s = value.summary;
+    const countsOk = COMPARISON_COUNT_KEYS.every((key) => isNonNegativeInt(s[key]));
+    const flagsOk =
+      typeof s.baseComplete === "boolean" &&
+      typeof s.headComplete === "boolean" &&
+      typeof s.hasDelta === "boolean";
+    if (!countsOk || !flagsOk) {
+      pushError(errors, "INVALID_COMPARISON_SUMMARY", `${path}.summary`, "comparison.summary counts or flags are invalid.");
+    } else if (
+      s.totalPairs !== (s.comparablePairs as number) + (s.incomparablePairs as number) ||
+      s.comparablePairs !== (s.changedPairs as number) + (s.unchangedPairs as number)
+    ) {
+      pushError(errors, "COMPARISON_SUMMARY_MISMATCH", `${path}.summary`, "comparison.summary pair totals are inconsistent.");
+    } else {
+      summaryValid = true;
+    }
+  }
+
+  if (!isPlainRecord(value.guarantees) || hasForbiddenKey(value.guarantees)) {
+    pushError(errors, "INVALID_COMPARISON_GUARANTEES", `${path}.guarantees`, "comparison.guarantees must be a plain object.");
+  } else {
+    const g = value.guarantees;
+    if (
+      g.pure !== true ||
+      g.sameRuleEnforced !== true ||
+      g.rawPayloadsIncluded !== false ||
+      g.protectedFieldValuesIncluded !== false ||
+      g.rawErrorsIncluded !== false ||
+      g.emptyResultAcceptedAsIsolation !== false ||
+      g.incompleteOverridesFail !== true
+    ) {
+      pushError(errors, "INVALID_COMPARISON_GUARANTEES", `${path}.guarantees`, "Comparison redaction and purity guarantees do not match the expected contract.");
+    }
+  }
+
+  if (base && head && summaryValid && isPlainRecord(value.summary) && value.status === "pass") {
+    const s = value.summary;
+    if (
+      value.ruleStatus !== "approved" ||
+      head.status !== "pass" ||
+      base.status === "incomplete" ||
+      base.ruleId !== head.ruleId ||
+      base.ruleStatus !== head.ruleStatus ||
+      (s.incomparablePairs as number) > 0 ||
+      !s.baseComplete ||
+      !s.headComplete
+    ) {
+      pushError(
+        errors,
+        "FALSE_PASS_COMPARISON",
+        path,
+        "comparison.status cannot be \"pass\" when rule approval, completeness, or head status fails.",
+      );
+    }
+  }
+
+  if (!base || !head || !Array.isArray(value.changes) || typeof value.status !== "string" || !VALID_STATUSES.has(value.status)) {
+    return null;
+  }
+
+  return {
+    status: value.status as AccessVerdictStatus,
+    base,
+    head,
+    // Never render untrusted items from changes or issues directly.
+    changes: value.changes,
+  };
+}
+
+function parseImportedCompareReport(input: Record<string, unknown>, errors: AccessValidationError[]): ParseAccessCompareResult {
+  if (input.contractVersion !== ACCESS_COMPARE_CONTRACT_VERSION) {
+    pushError(errors, "INVALID_CONTRACT_VERSION", "$.contractVersion", `contractVersion must be "${ACCESS_COMPARE_CONTRACT_VERSION}".`);
+  }
+  if (input.source !== ACCESS_IMPORTED_OBSERVATIONS_SOURCE) {
+    pushError(errors, "INVALID_SOURCE", "$.source", `source must be "${ACCESS_IMPORTED_OBSERVATIONS_SOURCE}".`);
+  }
+  for (const key of DEMO_ONLY_KEYS) {
+    if (hasOwn(input, key)) {
+      pushError(errors, "UNEXPECTED_FIELD", `$.${key}`, `Field "${key}" is not allowed in imported-observations reports.`);
+    }
+  }
+
+  const statusOk = typeof input.status === "string" && VALID_STATUSES.has(input.status);
+  if (!statusOk) {
+    pushError(errors, "INVALID_STATUS", "$.status", "status must be \"pass\", \"fail\", or \"incomplete\".");
+  }
+  const outcomeOk = typeof input.outcome === "string" && VALID_IMPORTED_OUTCOMES.has(input.outcome);
+  if (!outcomeOk) {
+    pushError(errors, "INVALID_OUTCOME", "$.outcome", "outcome must be \"ok\", \"finding\", \"incomplete\", or \"error\".");
+  }
+  const exitCodeOk = input.exitCode === 0 || input.exitCode === 1 || input.exitCode === 2;
+  if (!exitCodeOk) {
+    pushError(errors, "INVALID_EXIT_CODE", "$.exitCode", "exitCode must be 0, 1, or 2.");
+  }
+
+  let error: { code: string } | undefined;
+  if (hasOwn(input, "error") && input.error !== undefined) {
+    if (!isPlainRecord(input.error) || hasForbiddenKey(input.error)) {
+      pushError(errors, "INVALID_ERROR", "$.error", "error must be a plain object.");
+    } else if (!isSafeString(input.error.code, SAFE_ERROR_CODE_RE)) {
+      pushError(errors, "INVALID_ERROR_CODE", "$.error.code", "error.code must be a safe identifier.");
+    } else if (hasOwn(input.error, "message") && input.error.message !== undefined && typeof input.error.message !== "string") {
+      pushError(errors, "INVALID_ERROR_MESSAGE", "$.error.message", "error.message must be a string when provided.");
+    } else {
+      // Never retain or render untrusted raw error message text.
+      error = { code: input.error.code };
+    }
+  }
+
+  if (statusOk && outcomeOk && exitCodeOk) {
+    const status = input.status as AccessVerdictStatus;
+    const outcome = input.outcome as AccessImportedOutcome;
+    const exitCode = input.exitCode as 0 | 1 | 2;
+    if (status === "pass" && (outcome !== "ok" || exitCode !== 0 || error !== undefined)) {
+      pushError(errors, "FALSE_PASS_ENVELOPE", "$.status", "Imported report cannot claim \"pass\" unless outcome is \"ok\", exitCode is 0, and no error is present.");
+    } else if (status === "fail" && (outcome !== "finding" || exitCode !== 1 || error !== undefined)) {
+      pushError(errors, "INCONSISTENT_ENVELOPE", "$.status", "Imported report with status \"fail\" requires outcome \"finding\", exitCode 1, and no error.");
+    } else if (status === "incomplete" && ((outcome !== "incomplete" && outcome !== "error") || exitCode !== 2)) {
+      pushError(errors, "INCONSISTENT_ENVELOPE", "$.status", "Imported report with status \"incomplete\" requires outcome \"incomplete\" or \"error\" and exitCode 2.");
+    }
+  }
+
+  let comparison: AccessImportedComparisonPayload | null = null;
+  if (input.comparison === null) {
+    if (input.status === "pass") {
+      pushError(errors, "FALSE_PASS_NO_COMPARISON", "$.status", "Report status cannot be \"pass\" when comparison is null.");
+    } else if (input.status === "fail") {
+      pushError(errors, "FAIL_NO_COMPARISON", "$.status", "Report status cannot be \"fail\" when comparison is null.");
+    }
+  } else {
+    comparison = validateImportedComparison(input.comparison, "$.comparison", errors);
+    if (comparison) {
+      if (input.status === "pass" && (comparison.status !== "pass" || comparison.head.status !== "pass" || comparison.base.status === "incomplete")) {
+        pushError(errors, "FALSE_PASS_HEAD_MISMATCH", "$.status", "Report status cannot be \"pass\" when the comparison or head verdict did not pass.");
+      } else if (input.status === "fail" && (comparison.status !== "fail" || comparison.head.status !== "fail")) {
+        pushError(errors, "STATUS_COMPARISON_MISMATCH", "$.status", "Report status \"fail\" must match a failing comparison and head verdict.");
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    report: {
+      contractVersion: ACCESS_COMPARE_CONTRACT_VERSION,
+      command: ACCESS_RULE_COMPARE_COMMAND,
+      source: ACCESS_IMPORTED_OBSERVATIONS_SOURCE,
+      status: input.status as AccessVerdictStatus,
+      outcome: input.outcome as AccessImportedOutcome,
+      exitCode: input.exitCode as 0 | 1 | 2,
+      comparison,
+      ...(error ? { error } : {}),
+    },
+  };
+}
+
 export function parseCompareReport(input: unknown): ParseAccessCompareResult {
   const errors: AccessValidationError[] = [];
   if (!isPlainRecord(input) || hasForbiddenKey(input)) {
@@ -761,6 +1008,10 @@ export function parseCompareReport(input: unknown): ParseAccessCompareResult {
       ok: false,
       errors: [{ code: "INVALID_ROOT", path: "$", message: "Report root must be a plain JSON object." }],
     };
+  }
+
+  if (input.command === ACCESS_RULE_COMPARE_COMMAND) {
+    return parseImportedCompareReport(input, errors);
   }
 
   if (input.contractVersion !== ACCESS_COMPARE_CONTRACT_VERSION) {
@@ -1168,17 +1419,19 @@ function combineLayerClassifications(a: LayerChangeKind, b: LayerChangeKind): La
   return "unchanged-pass";
 }
 
-export function analyzeAccessCompare(report: AccessCompareReport): AccessCompareAnalysis {
+export function analyzeAccessCompare(report: AnyAccessCompareReport): AccessCompareAnalysis {
+  const isImported = isImportedCompareReport(report);
+  const declaredRuleChanged = !isImported && report.ruleChanged;
   const driftSet = new Set<RuleDriftKind>();
-  if (report.ruleChanged) {
+  if (declaredRuleChanged) {
     driftSet.add("declared-rule-changed");
   }
 
   if (!report.comparison) {
     return {
       report,
-      classification: report.ruleChanged ? "review-required" : "unavailable",
-      ruleReviewRequired: report.ruleChanged,
+      classification: declaredRuleChanged ? "review-required" : "unavailable",
+      ruleReviewRequired: declaredRuleChanged,
       ruleDriftReasons: [...driftSet],
       blanketDenialBase: false,
       blanketDenialHead: false,
@@ -1330,6 +1583,7 @@ export function analyzeAccessCompare(report: AccessCompareReport): AccessCompare
     classification = "regression";
   } else if (
     report.status === "incomplete" ||
+    (isImported && report.comparison.status === "incomplete") ||
     base.status === "incomplete" ||
     head.status === "incomplete" ||
     totals.incompleteLayers > 0

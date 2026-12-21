@@ -48,6 +48,40 @@ test("closed stdin: discover, review and explicitly save a synthetic read rule",
   run(2, ...approve);
   assert.equal(readFileSync(join(cwd, "approved.json"), "utf8"), approved);
   assert.equal(readFileSync(file, "utf8"), JSON.stringify(rule));
+
+  // Independent synthetic observations against the rule just approved for documents.
+  const alice = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const bob = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  for (const revision of ["before", "after"]) {
+    const observations = [
+      { identityId: "alice", layer: "database", rowIds: [alice] },
+      { identityId: "bob", layer: "database", rowIds: [bob] },
+      { identityId: "visitor", layer: "database", rowIds: [] },
+      { identityId: "alice", layer: "api", rowIds: [alice], httpStatus: 200, fields: ["id", "title"] },
+      { identityId: "bob", layer: "api", rowIds: revision === "before" ? [bob] : [alice, bob],
+        httpStatus: 200, fields: ["id", "title"] },
+      { identityId: "visitor", layer: "api", rowIds: [], httpStatus: 401, fields: [] },
+    ].map(entry => ({ ...entry, status: "observed" }));
+    writeFileSync(join(cwd, revision + ".json"), JSON.stringify({
+      schemaVersion: "0.1.0", ruleId: rule.ruleId, fixtureId: "documents-v1", revision, observations,
+    }));
+  }
+  function compare(code: number, base: string, head: string) {
+    const report = run(code, "compare", "--rule", "approved.json", "--base", base, "--head", head);
+    assert.equal(report.source, "imported-observations");
+    assert.equal(report.command, "rule compare");
+    return report.comparison;
+  }
+  const leak = compare(1, "before.json", "after.json");
+  assert.equal(leak.summary.changedPairs, 1);
+  assert.equal(leak.head.layers.database, "pass");
+  assert.equal(leak.head.layers.api, "fail");
+  assert.deepEqual(leak.changes.find((item: { changed: boolean }) => item.changed).gainedRowIds, [alice]);
+  assert.equal(compare(0, "after.json", "before.json").summary.lostRowCount, 1);
+  assert.equal(compare(1, "after.json", "after.json").summary.preexistingFailures, 1);
+  assert.equal(compare(2, "before.json", "missing.json"), null);
+  assert.deepEqual(readdirSync(cwd).sort(), ["after.json", "approved.json", "before.json", "draft.json"]);
+  assert.equal(readFileSync(join(cwd, "approved.json"), "utf8"), approved);
 });
 
 test("CLI rule preview supports split --schema-root and --app-root and refuses escapes and symlinks", (t) => {

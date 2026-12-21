@@ -49,6 +49,7 @@ The following work is proposed. Start with one private resource and complete the
 
 - [ ] Replay the same rules and fixtures on isolated copies of the base and proposed revisions. Compare each against the approved expectations as well as against each other. Flag existing violations even when the diff is empty. Report missing revisions, removed tests and incompatible evidence as incomplete.
   - [Invoice snapshot checks](packages/cli/src/invoice-snapshots.ts) cover the bundled scenarios only. Running independently isolated application revisions remains open.
+  - [Local observation comparison](docs/local-observations.md) checks two imported sets against one reviewed rule. The CLI and local UI label imported observations separately. Their origin and fixture identity remain unverified.
 - [ ] Show who gained or lost access, to which resource and through which layer, in a GitHub Actions summary, CLI, JSON and local UI. Separate proposed rule changes for explicit review. Editing a rule in the same PR must never silently approve a new permission.
   - CLI, JSON, local **Access diff** and a [GitHub summary kit](kits/access-review/README.md) cover the invoice demo. Live Actions ingestion and reviews on real projects remain unverified.
 - [x] Give a fresh coding agent the redacted failure and a replay command. Confirm it can restore owner access and prevent cross-user reads with the original tests intact. Reject a blanket denial, a weakened assertion and a reduced test set. Keep the existing read-only MCP interface optional.

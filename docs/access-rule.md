@@ -27,6 +27,8 @@ node "$cli" rule review --file documents.draft.json --confirm --reviewer "review
 
 Both commands accept `--json` with closed stdin. Exit 2 means invalid arguments, incomplete input or failure. Review prints the proposed access without writing. Confirmation creates a new file under the current directory and refuses to replace an existing file. Inspect and commit it yourself. A reviewer name records a declaration and does not authenticate a person. Keep the directory under trusted control during review and saving.
 
+Use the saved rule to [compare two local sets of synthetic observations](local-observations.md).
+
 ## Core principles
 
 - **Draft and approved states are strictly separated.** A preview built from local schema and route metadata is always a `draft` with `approval: null`, empty `identities`, `records`, and `expectations`, and all six confirmation sections listed under `pendingConfirmations`.

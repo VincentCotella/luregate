@@ -33,6 +33,7 @@ const REQUIRED_BUILD_ARTIFACTS = Object.freeze([
   "packages/cli/dist/access-discovery.test.js",
   "packages/cli/dist/access-review.test.js",
   "packages/cli/dist/rule.test.js",
+  "packages/cli/dist/rule-compare.test.js",
   "packages/cli/dist/mcp.test.js",
 ]);
 

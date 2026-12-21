@@ -10,6 +10,7 @@ import {
   RULE_DRIFT_LABELS,
   VERDICT_ISSUE_LABELS,
   analyzeAccessCompare,
+  isImportedCompareReport,
   parseCompareReportJson,
   type AccessCompareAnalysis,
   type AccessIdentityDiff,
@@ -223,7 +224,7 @@ function VerdictSummaryCard({
   report,
 }: {
   label: "Base" | "Head";
-  scenario: string;
+  scenario?: string;
   report: AccessVerdictReport;
 }) {
   const statusMeta = STATUS_META[report.status];
@@ -235,7 +236,7 @@ function VerdictSummaryCard({
       <div>
         <span className="access-tag-label">{label} verdict</span>
         <div className="access-scenario-row">
-          <code className="access-scenario-pill">{scenario}</code>
+          {scenario && <code className="access-scenario-pill">{scenario}</code>}
           {report.ruleId && <code className="access-rule-id">{report.ruleId}</code>}
           <span className="badge neutral">{report.ruleStatus}</span>
         </div>
@@ -576,7 +577,8 @@ export function AccessComparePanel({
         </div>
         <h2>Inspect a local compare JSON report</h2>
         <p>
-          Load the JSON output of <code>luregate compare --demo invoices --json</code> directly in memory.
+          Load a local JSON report from either a <code>luregate compare --demo invoices --json</code> demo trial
+          or an unauthenticated <code>rule compare</code> imported-observations file directly in memory.
           No network request is sent and nothing is saved in browser storage.
         </p>
         <div className="access-empty-actions">
@@ -593,8 +595,12 @@ export function AccessComparePanel({
         </div>
         <dl className="access-contract-note">
           <div>
-            <dt>Contract</dt>
-            <dd><code>contractVersion: "1.0"</code> · <code>command: "compare"</code> · <code>demo: "invoices"</code></dd>
+            <dt>Accepted contracts</dt>
+            <dd>
+              <code>contractVersion: "1.0"</code> · <code>command: "compare"</code> · <code>demo: "invoices"</code>
+              <br />
+              <code>contractVersion: "1.0"</code> · <code>command: "rule compare"</code> · <code>source: "imported-observations"</code>
+            </dd>
           </div>
           <div>
             <dt>Privacy & validation</dt>
@@ -646,7 +652,23 @@ export function AccessComparePanel({
 
   const { analysis } = state;
   const { report, totals } = analysis;
-  const meta = OVERALL_META[analysis.classification];
+  const isImported = isImportedCompareReport(report);
+  const baseMeta = OVERALL_META[analysis.classification];
+  const meta = isImported && analysis.classification === "fixed"
+    ? {
+        ...baseMeta,
+        eyebrow: "Imported observations · Fix reported",
+        title: "Reported violations cleared",
+        description: "Imported head observations clear the imported base violations under the same rule. Observations are unauthenticated and were not executed by this viewer.",
+      }
+    : isImported && analysis.classification === "unchanged-pass"
+      ? {
+          ...baseMeta,
+          eyebrow: "Imported observations · Passed",
+          title: "No violations in imported data",
+          description: "Both imported Base and Head observation sets passed under the same rule. Observations are unauthenticated and were not executed by this viewer.",
+        }
+      : baseMeta;
   const HeroIcon = meta.Icon;
   const query = search.trim().toLowerCase();
 
@@ -700,9 +722,21 @@ export function AccessComparePanel({
         <h2>{meta.title}</h2>
         <p>{meta.description}</p>
         <div className="access-hero-badges">
-          <code className="access-scenario-pill">{report.baseScenario}</code>
-          <ArrowRight size={13} aria-hidden="true" />
-          <code className="access-scenario-pill">{report.headScenario}</code>
+          {isImported ? (
+            <>
+              <span className="access-scenario-pill">Base</span>
+              <ArrowRight size={13} aria-hidden="true" />
+              <span className="access-scenario-pill">Head</span>
+              <span className="badge caution">Imported observations · Unauthenticated</span>
+            </>
+          ) : (
+            <>
+              <code className="access-scenario-pill">{report.baseScenario}</code>
+              <ArrowRight size={13} aria-hidden="true" />
+              <code className="access-scenario-pill">{report.headScenario}</code>
+              <span className="badge neutral">Demo trial · {report.demo}</span>
+            </>
+          )}
           <span className={`badge ${analysis.ruleReviewRequired && report.status === "pass" ? "caution" : report.status}`}>
             Root status: {analysis.ruleReviewRequired && report.status === "pass" ? "pass (review required)" : report.status}
           </span>
@@ -769,6 +803,20 @@ export function AccessComparePanel({
       </div>
     </div>
 
+    {isImported && (
+      <section className="access-banner is-warn" role="status" aria-label="Imported observations provenance">
+        <Info size={16} aria-hidden="true" />
+        <div>
+          <strong>Unauthenticated imported observations</strong>
+          <p>
+            This report comes from imported observations (<code>source: {report.source}</code>), separate from local demo trials.
+            Observations are not authenticated, executed, or verified against a live database or API by this viewer.
+            {report.error && <> Error code: <code>{report.error.code}</code>.</>}
+          </p>
+        </div>
+      </section>
+    )}
+
     {analysis.ruleReviewRequired && (
       <section className="access-banner is-warn" role="status">
         <Scale size={16} aria-hidden="true" />
@@ -805,8 +853,8 @@ export function AccessComparePanel({
     {report.comparison ? (
       <>
         <div className="access-verdict-pair">
-          <VerdictSummaryCard label="Base" scenario={report.baseScenario} report={report.comparison.base} />
-          <VerdictSummaryCard label="Head" scenario={report.headScenario} report={report.comparison.head} />
+          <VerdictSummaryCard label="Base" scenario={isImported ? undefined : report.baseScenario} report={report.comparison.base} />
+          <VerdictSummaryCard label="Head" scenario={isImported ? undefined : report.headScenario} report={report.comparison.head} />
         </div>
 
         {(report.comparison.base.ruleIssues.length > 0 || report.comparison.head.ruleIssues.length > 0) && (
@@ -939,7 +987,17 @@ export function AccessComparePanel({
         <span className="badge neutral">No network requests</span>
         <span className="badge neutral">No browser storage</span>
         <span className="badge neutral">contractVersion {report.contractVersion}</span>
-        <span className="badge neutral">demo {report.demo}</span>
+        {isImported ? (
+          <>
+            <span className="badge neutral">command {report.command}</span>
+            <span className="badge caution">source {report.source} (unauthenticated)</span>
+            <span className="badge neutral">outcome {report.outcome}</span>
+            <span className="badge neutral">exitCode {report.exitCode}</span>
+            {report.error && <span className="badge fail">error {report.error.code}</span>}
+          </>
+        ) : (
+          <span className="badge neutral">demo {report.demo}</span>
+        )}
         {report.comparison && (
           <span className="badge neutral">verdict schema {report.comparison.head.schemaVersion}</span>
         )}

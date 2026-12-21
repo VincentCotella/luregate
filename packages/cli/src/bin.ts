@@ -72,6 +72,7 @@ Usage:
   luregate catalog plan [--stack <s1,s2>] [--packs <p1,p2>] [--max <n>] [--json]
   luregate canary mint --type <type> [--url <decoy-url>] [--out <dir>] [--registry <file>] [--label <name>]
   luregate rule preview [--root <dir>] [--schema-root <relative>] [--app-root <relative>] --table <name> --route </api/path> [--json]
+  luregate rule compare --rule <approved.json> --base <base.json> --head <head.json> [--json]
   luregate rule review --file <draft.json> [--confirm --reviewer <name> --save <new.json>] [--json]
   luregate compare --demo invoices [--base <commit> --head <commit> | --base-scenario <name> --head-scenario <name>] [--json | --markdown]
   luregate verify --demo invoices [--scenario correct|api-leak|database-leak|missing-owner|unexpected-field|deny-all] [--json]

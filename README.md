@@ -94,7 +94,7 @@ The [tenant examples](examples/demo-tenants/README.md) test membership changes, 
 
 ## CLI commands
 
-[Preview and review a read rule](docs/access-rule.md#review-a-local-rule) from a Supabase migration and a Next.js GET route. The CLI writes an approved rule only with explicit confirmation. Live execution currently covers the invoice demo.
+[Preview and review a read rule](docs/access-rule.md#review-a-local-rule) from a Supabase migration and a Next.js GET route. The CLI writes an approved rule only with explicit confirmation. Live execution currently covers the invoice demo. [Compare imported observations](docs/local-observations.md) from two revisions against one approved rule, then inspect the report in **Access diff**. Imported files are unauthenticated.
 
 
 For Supabase, specify the private table and its owner column during initial setup. This example previews the plan for an `invoices` table owned through `user_id`. Add `--apply` after reviewing it.

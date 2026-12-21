@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://luregate.dev/schemas/luregate.access-observations.0.1.0.schema.json",
+  "title": "Luregate AccessObservations (0.1.0)",
+  "description": "Versioned Draft 2020-12 JSON Schema for offline Luregate 0.1.0 AccessObservations input documents consumed by rule compare. Strictly requires schemaVersion, ruleId, fixtureId, revision, and observations with no extra keys, $schema, expectations, raw payloads, or secrets. Element constraints align with packages/core/src/access-verdict.ts and packages/core/src/access-rule.ts (including incomplete observations, API rowIds/fields emptiness coupling, UUID format, safe field names, and redacted uppercase reason codes). Rule-relative and cross-element checks (matching ruleId to the approved rule, declared identities and seed UUIDs, case-insensitive UUID uniqueness, duplicate (identityId, layer) entries, missing required observations, protected/unexpected field classification, and secret-value redaction of reason codes) remain enforced at runtime by @luregate/core.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "ruleId",
+    "fixtureId",
+    "revision",
+    "observations"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.1.0"
+    },
+    "ruleId": {
+      "$ref": "#/$defs/Label",
+      "description": "Identifier of the approved AccessRule this observation set corresponds to. Matching against the loaded rule is enforced at runtime."
+    },
+    "fixtureId": {
+      "$ref": "#/$defs/Label",
+      "description": "Identifier of the offline fixture or scenario that produced these observations."
+    },
+    "revision": {
+      "$ref": "#/$defs/Label",
+      "description": "Revision label (for example base or head revision identifier) for this observation set."
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AccessObservation"
+      },
+      "description": "List of redacted database and API read observations. Completeness, duplicate (identityId, layer) detection, and rule membership remain runtime checks."
+    }
+  },
+  "$defs": {
+    "Label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "description": "Identifier starting with an alphanumeric character followed by up to 127 letters, digits, dots, underscores, or hyphens."
+    },
+    "IdentityId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "description": "Synthetic identity identifier starting with an alphanumeric character followed by up to 63 letters, digits, dots, underscores, or hyphens."
+    },
+    "AccessLayer": {
+      "type": "string",
+      "enum": [
+        "database",
+        "api"
+      ]
+    },
+    "Uuid": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "description": "Canonical 8-4-4-4-12 hexadecimal synthetic record UUID string. Case-insensitive duplicate detection and seed membership remain runtime checks."
+    },
+    "UuidList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Uuid"
+      },
+      "uniqueItems": true
+    },
+    "NonEmptyUuidList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/Uuid"
+      },
+      "uniqueItems": true
+    },
+    "EmptyUuidList": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "FieldName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$",
+      "not": {
+        "enum": [
+          "__proto__",
+          "constructor",
+          "prototype"
+        ]
+      },
+      "description": "Safe JSON field name (excludes __proto__, constructor, and prototype)."
+    },
+    "NonEmptyFieldNameList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/FieldName"
+      },
+      "uniqueItems": true
+    },
+    "EmptyFieldNameList": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "HttpStatus": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 599,
+      "description": "Observed HTTP response status code (100 to 599). Any integer HTTP status may be observed, including error or unexpected statuses."
+    },
+    "ReasonCode": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$",
+      "description": "Redacted uppercase snake-case stable error code (2 to 64 characters). Secret-value redaction via redactSecretText remains a runtime check."
+    },
+    "ObservedDatabaseObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identityId",
+        "layer",
+        "status",
+        "rowIds"
+      ],
+      "properties": {
+        "identityId": {
+          "$ref": "#/$defs/IdentityId"
+        },
+        "layer": {
+          "const": "database"
+        },
+        "status": {
+          "const": "observed"
+        },
+        "rowIds": {
+          "$ref": "#/$defs/UuidList"
+        }
+      },
+      "description": "Observed database-layer read returning only synthetic record UUIDs (no httpStatus, fields, reason, or raw row data)."
+    },
+    "ObservedApiEmptyObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identityId",
+        "layer",
+        "status",
+        "rowIds",
+        "httpStatus",
+        "fields"
+      ],
+      "properties": {
+        "identityId": {
+          "$ref": "#/$defs/IdentityId"
+        },
+        "layer": {
+          "const": "api"
+        },
+        "status": {
+          "const": "observed"
+        },
+        "rowIds": {
+          "$ref": "#/$defs/EmptyUuidList"
+        },
+        "httpStatus": {
+          "$ref": "#/$defs/HttpStatus"
+        },
+        "fields": {
+          "$ref": "#/$defs/EmptyFieldNameList"
+        }
+      },
+      "description": "Observed API-layer read with no returned records; fields must be empty when rowIds is empty."
+    },
+    "ObservedApiNonEmptyObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identityId",
+        "layer",
+        "status",
+        "rowIds",
+        "httpStatus",
+        "fields"
+      ],
+      "properties": {
+        "identityId": {
+          "$ref": "#/$defs/IdentityId"
+        },
+        "layer": {
+          "const": "api"
+        },
+        "status": {
+          "const": "observed"
+        },
+        "rowIds": {
+          "$ref": "#/$defs/NonEmptyUuidList"
+        },
+        "httpStatus": {
+          "$ref": "#/$defs/HttpStatus"
+        },
+        "fields": {
+          "$ref": "#/$defs/NonEmptyFieldNameList"
+        }
+      },
+      "description": "Observed API-layer read returning one or more records; fields must be non-empty when rowIds is non-empty. Actual leaked rows on non-200 responses remain representable so runtime evaluation can flag them."
+    },
+    "IncompleteObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identityId",
+        "layer",
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "identityId": {
+          "$ref": "#/$defs/IdentityId"
+        },
+        "layer": {
+          "$ref": "#/$defs/AccessLayer"
+        },
+        "status": {
+          "const": "incomplete"
+        },
+        "reason": {
+          "$ref": "#/$defs/ReasonCode"
+        }
+      },
+      "description": "Incomplete observation carrying only a redacted uppercase error code (no rowIds, httpStatus, fields, raw payloads, or raw error messages)."
+    },
+    "AccessObservation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ObservedDatabaseObservation"
+        },
+        {
+          "$ref": "#/$defs/ObservedApiEmptyObservation"
+        },
+        {
+          "$ref": "#/$defs/ObservedApiNonEmptyObservation"
+        },
+        {
+          "$ref": "#/$defs/IncompleteObservation"
+        }
+      ]
+    }
+  }
+}

@@ -790,6 +790,7 @@ async function main() {
     "packages/cli/dist/access-discovery.test.js",
     "packages/cli/dist/access-review.test.js",
     "packages/cli/dist/rule.test.js",
+    "packages/cli/dist/rule-compare.test.js",
     "packages/cli/dist/mcp.test.js",
   ];
   const suiteRes = spawnSync(process.execPath, ["--test", ...testFiles], {
