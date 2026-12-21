@@ -139,6 +139,36 @@ Decoy remains optional for Gate-only deployments. When `expectations.requireDeco
 > **Local primitive only — not a substitute for Sigstore/Cosign.**
 > HMAC-SHA256 relies on a shared secret key (`scope: "local-shared-key"`). Any party holding the verification key can also forge a manifest. It does not provide asymmetric non-repudiation, OIDC workload identity, hardware-backed KMS signing, or a public transparency log (Rekor).
 
+## Local CI Verification & Summary Helper
+
+[`scripts/release-evidence-ci.mjs`](../scripts/release-evidence-ci.mjs) is an offline, zero-network helper wrapping `verifyReleaseEvidence` from `packages/core/dist/release-evidence.js` for CI step summaries and fail-closed release checks:
+
+```bash
+# Render a Markdown summary (header, timestamped 6-domain coverage table, optional Decoy parity)
+node scripts/release-evidence-ci.mjs summary \
+  --manifest artifacts/release-evidence.json \
+  --out-md artifacts/release-summary.md \
+  --step-summary "$GITHUB_STEP_SUMMARY"
+
+# Verify freshness, release match, Decoy scenarios, notification destination/receipt, and secret hygiene
+node scripts/release-evidence-ci.mjs verify \
+  --manifest artifacts/release-evidence.json \
+  --expected-release 1.4.2 \
+  --required-scenario archived-export \
+  --require-decoy \
+  --max-age-seconds 3600 \
+  --now 2026-12-20T12:15:00.000Z \
+  --summary-out artifacts/release-verify.md \
+  --json
+```
+
+Behavior and limits:
+
+- **Exit codes**: `0` on valid summary or verified release, `1` on verification failure / secret leak / invalid manifest shape, `2` on CLI usage error, symlink/non-regular file, oversized file (>10 MiB), I/O error, or invalid JSON.
+- **Policy digest pinning**: Optional `--expected-policy-digest <sha256:...>` pins the policy digest; when omitted in `verify`, the helper marks the binding as `unpinned (manifest self-reported)` in both JSON and Markdown outputs.
+- **Safe handling**: Rejects symlinks and non-regular files for both input and output paths (`O_NOFOLLOW` + `fstat`), escapes Markdown table cells (`|`, backticks, newlines, `<`, `>`), and never echoes secrets, webhook URLs, or raw JSON parser errors.
+- **Scope**: Local verification helper only. Live CI attestation/publication, immutable artifact storage, and external asymmetric signing (Sigstore/Cosign/SLSA) remain pending.
+
 ## Remaining CI/CD Integration Work
 
 The pure core library and `0.1.0` schema are ready for offline unit and pipeline integration, while the following real-world CI/CD pieces remain to be wired in future work:
