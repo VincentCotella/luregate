@@ -1,0 +1,160 @@
+# Reusable example workflow for Luregate PR access-review comparison.
+# Copy to .github/workflows/access-review.yml once `compare --demo invoices`
+# is available on your trusted base branch.
+#
+# Security model:
+# - Runs on `pull_request` only (never `pull_request_target`).
+# - Zero secrets; minimal `contents: read` permission.
+# - Checks out ONLY the trusted base commit SHA; never checks out or runs PR code.
+# - Fetches the PR head commit object for comparison only.
+
+name: Luregate Access Review (Example)
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: luregate-access-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  access-review:
+    name: Compare demo invoices access rule
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted base commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ensure PR head commit object is available (no checkout)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          fail_incomplete() {
+            local msg="$1"
+            echo "::error title=Luregate access review incomplete::${msg}"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Incomplete access review"
+                echo ""
+                echo "$msg"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "$msg" >&2
+            exit 2
+          }
+
+          if [[ ! "${BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            fail_incomplete "Invalid or missing base commit SHA."
+          fi
+          if [[ ! "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            fail_incomplete "Invalid or missing head commit SHA."
+          fi
+          if [[ ! "${PR_NUMBER:-}" =~ ^[0-9]+$ ]]; then
+            fail_incomplete "Invalid or missing pull request number."
+          fi
+
+          CURRENT_HEAD="$(git rev-parse HEAD)"
+          if [ "$CURRENT_HEAD" != "$BASE_SHA" ]; then
+            fail_incomplete "Working tree HEAD (${CURRENT_HEAD}) does not match trusted base SHA (${BASE_SHA})."
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            fail_incomplete "Trusted base commit object (${BASE_SHA}) is unavailable in local checkout."
+          fi
+
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-recurse-submodules origin "refs/pull/${PR_NUMBER}/head" || true
+          fi
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            fail_incomplete "PR head commit object (${HEAD_SHA}) is unavailable without checking out PR code (check shallow clone, fork availability, or private-repo fetch access)."
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.24.0"
+          package-manager-cache: false
+
+      - name: Locate local PostgreSQL binaries
+        run: |
+          set -euo pipefail
+          fail_incomplete() {
+            local msg="$1"
+            echo "::error title=Luregate PostgreSQL prerequisites missing::${msg}"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Incomplete access review"
+                echo ""
+                echo "$msg"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "$msg" >&2
+            exit 2
+          }
+
+          CANDIDATES=()
+          if [ -n "${PG_BIN_DIR:-}" ]; then
+            CANDIDATES+=("$PG_BIN_DIR")
+          else
+            IFS=':' read -r -a PATH_DIRS <<< "${PATH:-}"
+            for dir in "${PATH_DIRS[@]}"; do
+              if [ -n "$dir" ]; then
+                CANDIDATES+=("$dir")
+              fi
+            done
+            if [ -d /usr/lib/postgresql ]; then
+              while IFS= read -r ver; do
+                if [[ "$ver" =~ ^[0-9]+$ ]]; then
+                  CANDIDATES+=("/usr/lib/postgresql/${ver}/bin")
+                fi
+              done < <(find /usr/lib/postgresql -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort -rn)
+            fi
+          fi
+
+          FOUND_PG_BIN_DIR=""
+          for dir in "${CANDIDATES[@]}"; do
+            if [ -x "$dir/initdb" ] && [ -x "$dir/pg_ctl" ] && [ -x "$dir/psql" ]; then
+              FOUND_PG_BIN_DIR="$(cd "$dir" && pwd)"
+              break
+            fi
+          done
+
+          if [ -z "$FOUND_PG_BIN_DIR" ]; then
+            fail_incomplete "Local PostgreSQL binaries (initdb, pg_ctl, psql) were not found in PG_BIN_DIR, PATH, or /usr/lib/postgresql/*/bin."
+          fi
+
+          echo "PG_BIN_DIR=$FOUND_PG_BIN_DIR" >> "$GITHUB_ENV"
+
+      - name: Install dependencies and build on trusted base commit
+        run: npm ci --ignore-scripts && npm run build
+
+      - name: Compare demo invoices revisions (exit 0 pass / 1 findings / 2 incomplete)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || [[ ! "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Luregate access review incomplete::Invalid base or head commit SHA."
+            exit 2
+          fi
+          if [ -z "${GITHUB_STEP_SUMMARY:-}" ]; then
+            echo "::error title=Luregate access review incomplete::GITHUB_STEP_SUMMARY is not set."
+            exit 2
+          fi
+          set +e
+          node packages/cli/dist/bin.js compare --demo invoices --base "$BASE_SHA" --head "$HEAD_SHA" --markdown >> "$GITHUB_STEP_SUMMARY"
+          STATUS=$?
+          set -e
+          exit "$STATUS"

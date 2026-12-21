@@ -12,10 +12,11 @@ import {
   type ComparisonHistory, type CoverageComparisonEntry, type FailureComparisonItem, type ReportComparison,
 } from "../src/ui-comparison.js";
 import { buildFindingInsight } from "../src/ui-insights.js";
+import { AccessCompareView } from "./access-compare-view.js";
 import { GateArt } from "./gate-art.js";
 import "./app.css";
 
-const pages = { Overview: LayoutDashboard, Findings: TriangleAlert, Coverage: ScanLine };
+const pages = { Overview: LayoutDashboard, Findings: TriangleAlert, Coverage: ScanLine, "Access diff": GitCompareArrows };
 type Page = keyof typeof pages;
 
 const statuses = {
@@ -804,6 +805,7 @@ function App() {
   useEffect(() => { void run(); }, []);
 
   const overview = page === "Overview";
+  const accessDiff = page === "Access diff";
   const count = report ? report.summary.failed + report.summary.incomplete : 0;
   const countTone = report?.summary.failed ? " has-fail" : report?.summary.incomplete ? " has-incomplete" : "";
   const coverageEntries = report?.coverage ?? [];
@@ -835,6 +837,11 @@ function App() {
     </header>
 
     <main className="wrap">
+      {accessDiff ? (
+        <div key="Access diff" className="view-enter">
+          <AccessCompareView />
+        </div>
+      ) : <>
       <div className="heading">
         <div>
           <h1>{overview ? "Gate overview" : page}</h1>
@@ -896,6 +903,7 @@ function App() {
           <span>Built-in offline checks only</span>
         </footer>
       </div>}
+      </>}
     </main>
   </>;
 }

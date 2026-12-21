@@ -18,7 +18,7 @@ Start with small teams building Next.js and Supabase apps. A developer should be
 
 Gate should flag the API regression, show that the database check still passed, and reject a fix that empties both lists. The report should identify the failing observation and give a local replay command. It should leave the cause open until verified.
 
-**Today** the [invoice demo](docs/invoice-evidence.md#verify-database-and-api-reads-together) verifies one scenario at a time against the same rule. Run `luregate verify --demo invoices --scenario correct` and then change the scenario to `api-leak`. General project checks still inspect migration SQL and [HTTP status codes](packages/core/src/checks/api-auth.ts). The local UI compares offline runs in memory. Automated base and PR comparison remains planned.
+**Today** the [invoice comparison](docs/access-comparison.md) runs each side on a fresh PostgreSQL cluster and loopback server. Try `luregate compare --demo invoices`. Git mode reads a predefined scenario selector from each local commit. It does not run arbitrary PR code. General project checks still inspect migration SQL and HTTP status codes.
 
 ## How we will compare with existing tools
 
@@ -46,7 +46,9 @@ The following work is proposed. Start with one private resource and complete the
 ### B · Review changes and verify the fix
 
 - [ ] Replay the same rules and fixtures on isolated copies of the base and proposed revisions. Compare each against the approved expectations as well as against each other. Flag existing violations even when the diff is empty. Report missing revisions, removed tests and incompatible evidence as incomplete.
+  - [Invoice snapshot checks](packages/cli/src/invoice-snapshots.ts) cover the bundled scenarios only. Running independently isolated application revisions remains open.
 - [ ] Show who gained or lost access, to which resource and through which layer, in a GitHub Actions summary, CLI, JSON and local UI. Separate proposed rule changes for explicit review. Editing a rule in the same PR must never silently approve a new permission.
+  - CLI, JSON, local **Access diff** and a [GitHub summary kit](kits/access-review/README.md) cover the invoice demo. Live Actions ingestion and reviews on real projects remain unverified.
 - [ ] Give a fresh coding agent the redacted failure and a replay command. Confirm it can restore owner access and prevent cross-user reads with the original tests intact. Reject a blanket denial, a weakened assertion and a reduced test set. Keep the existing read-only MCP interface optional.
 
 ### C · Verify tenant boundaries and writes

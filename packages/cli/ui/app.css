@@ -1120,3 +1120,456 @@ footer span { display: inline-flex; align-items: center; gap: 8px }
   nav svg { display: none }
   .heading { flex-wrap: wrap; gap: 12px }
 }
+
+/* Access compare local JSON viewer */
+.access-view { display: grid; gap: 0; padding-bottom: 30px }
+.access-heading-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap }
+.access-file-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.access-file-btn svg { width: 14px; height: 14px }
+.access-view > input[type="file"]:focus-visible ~ .heading .access-file-btn,
+.access-view > input[type="file"]:focus-visible ~ .access-empty-card .access-file-btn,
+.access-view > input[type="file"]:focus-visible ~ .access-error-card .access-file-btn {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.access-tabular { font-variant-numeric: tabular-nums }
+
+/* Empty upload card */
+.access-empty-card { padding: 24px }
+.access-dropzone {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 40px 24px;
+  border-radius: 14px;
+  border: 1px dashed var(--line-strong);
+  background: linear-gradient(180deg, #ffffff04, #09090b80);
+  transition: border-color .15s ease, background .15s ease;
+}
+.access-dropzone.is-dragging {
+  border-color: var(--text);
+  background: #ffffff0a;
+}
+.access-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+.access-dropzone h2 { font-size: 22px; letter-spacing: -.035em; color: var(--text) }
+.access-dropzone > p { max-width: 58ch; font-size: 13.5px; color: var(--muted); line-height: 1.55 }
+.access-dropzone > p code { color: var(--text-secondary) }
+.access-empty-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 2px }
+.access-cmd-box { width: min(640px, 100%); margin-top: 4px }
+.access-contract-note {
+  margin: 8px 0 0;
+  width: min(640px, 100%);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  text-align: left;
+}
+.access-contract-note > div {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #0b0b0e;
+  display: grid;
+  gap: 4px;
+}
+.access-contract-note dt {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--dim);
+}
+.access-contract-note dd { margin: 0; font-size: 12px; color: var(--text-secondary); line-height: 1.45 }
+.access-contract-note code { font-size: 11.5px; color: var(--text) }
+
+/* Invalid report error card */
+.access-error-card {
+  padding: 26px;
+  display: grid;
+  gap: 18px;
+  border-color: color-mix(in srgb, var(--red-signal) 38%, transparent);
+  background:
+    radial-gradient(ellipse 50% 90% at 85% 0%, color-mix(in srgb, var(--red-signal) 10%, transparent), transparent),
+    #141417;
+}
+.access-error-head { display: grid; gap: 8px }
+.access-error-head h2 { font-size: 22px; color: var(--text) }
+.access-error-head p { font-size: 13.5px; color: #fecaca; max-width: 70ch }
+.access-validation-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.access-validation-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--red-signal) 26%, transparent);
+  background: #0b0b0e;
+}
+.access-validation-list svg { color: var(--red); margin-top: 3px; width: 14px; height: 14px }
+.access-validation-body { display: grid; gap: 3px; min-width: 0; font-size: 12.5px; color: var(--text-secondary) }
+.access-validation-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.access-validation-meta code { font-size: 11.5px; color: var(--red) }
+.access-validation-path { color: var(--muted) }
+.access-error-actions { display: flex; gap: 10px; flex-wrap: wrap }
+
+/* Loaded report layout */
+.access-loaded { display: grid; gap: 16px }
+.access-hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--muted);
+}
+.access-scenario-pill {
+  padding: 2px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: #0b0b0e;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+.access-rule-id {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+/* KPI strip */
+.access-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.access-kpi {
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #141417d8;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.access-kpi span { font-size: 11.5px; color: var(--muted) }
+.access-kpi strong {
+  font-family: Space, system-ui, sans-serif;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -.03em;
+  color: var(--text);
+}
+.access-kpi.is-danger { border-color: color-mix(in srgb, var(--red-signal) 34%, transparent) }
+.access-kpi.is-danger strong { color: var(--red) }
+.access-kpi.is-warn { border-color: color-mix(in srgb, var(--amber-signal) 34%, transparent) }
+.access-kpi.is-warn strong { color: var(--amber) }
+
+/* Warning & review banners */
+.access-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #141417;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.access-banner svg { margin-top: 2px; width: 17px; height: 17px }
+.access-banner strong { display: block; font-size: 13px; color: var(--text); margin-bottom: 3px }
+.access-banner p { color: var(--text-secondary) }
+.access-banner ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 12.5px }
+.access-banner.is-warn {
+  border-color: color-mix(in srgb, var(--amber-signal) 40%, transparent);
+  background: color-mix(in srgb, var(--amber-signal) 8%, #141417);
+  color: #fde68a;
+}
+.access-banner.is-warn svg { color: var(--amber) }
+.access-banner.is-warn p, .access-banner.is-warn li { color: #fef3c7 }
+.access-banner.is-danger {
+  border-color: color-mix(in srgb, var(--red-signal) 40%, transparent);
+  background: color-mix(in srgb, var(--red-signal) 9%, #141417);
+  color: #fecaca;
+}
+.access-banner.is-danger svg { color: var(--red) }
+.access-banner.is-danger p { color: #fee2e2 }
+
+/* Base vs Head mini verdict cards */
+.access-verdict-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.access-verdict-mini {
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #141417d8;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.access-verdict-mini-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.access-scenario-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 5px }
+.access-mini-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.access-mini-grid > div {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #0b0b0e;
+  display: grid;
+  gap: 4px;
+}
+.access-mini-grid dt { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim) }
+.access-mini-grid dd { margin: 0; font-size: 12.5px; color: var(--text-secondary) }
+.tone-pass-text { color: var(--green) }
+.tone-fail-text { color: var(--red) }
+.tone-inc-text { color: var(--amber) }
+
+/* Rule issues */
+.access-rule-issues-body { padding: 16px 22px; display: grid; gap: 12px }
+
+/* Filters */
+.access-filters { border-bottom: 0 }
+.access-layer-switch { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0 }
+
+/* Identity cards & layer grid */
+.access-identity-list { display: grid; gap: 14px }
+.access-identity-card { overflow: hidden }
+.access-identity-head {
+  padding: 15px 22px;
+  border-bottom: 1px solid var(--line);
+  background: #0d0d11;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.access-identity-title, .access-identity-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.access-identity-title h3 code { font-size: 14px; font-weight: 600; color: var(--text) }
+.access-status-flow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.access-layer-grid { display: grid; grid-template-columns: 1fr; gap: 0 }
+.access-layer-grid.is-two-col { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.access-layer-card {
+  padding: 18px 20px;
+  display: grid;
+  align-content: start;
+  gap: 13px;
+  min-width: 0;
+  border-top: 2px solid transparent;
+}
+.access-layer-grid.is-two-col .access-layer-card + .access-layer-card { border-left: 1px solid var(--line) }
+.access-layer-card.is-regression, .access-layer-card.is-mixed {
+  border-top-color: color-mix(in srgb, var(--red-signal) 60%, transparent);
+}
+.access-layer-card.is-unchanged-violation, .access-layer-card.is-partial-fix, .access-layer-card.is-incomplete, .access-layer-card.is-missing-identity {
+  border-top-color: color-mix(in srgb, var(--amber-signal) 55%, transparent);
+}
+.access-layer-card.is-fixed, .access-layer-card.is-unchanged-pass {
+  border-top-color: color-mix(in srgb, var(--green-signal) 45%, transparent);
+}
+.access-layer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.access-layer-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.access-layer-title strong { font-size: 13.5px; color: var(--text) }
+.access-layer-title svg { color: var(--muted) }
+.access-layer-obs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.access-layer-obs code { font-size: 11.5px; color: var(--text-secondary) }
+.access-reason { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap }
+.access-inline-note {
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--amber-signal) 30%, transparent);
+  background: color-mix(in srgb, var(--amber-signal) 7%, transparent);
+  color: #fde68a;
+  font-size: 12px;
+}
+
+.access-block {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #0b0b0e;
+  display: grid;
+  gap: 9px;
+}
+.access-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--muted);
+}
+.access-block-meta { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--dim) }
+.access-http-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.access-http-grid code { color: var(--text); font-size: 12px }
+.access-tags-stack { display: grid; gap: 9px }
+.access-tag-group { display: grid; gap: 5px }
+.access-tag-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--dim);
+}
+.access-tag-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px }
+.access-chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.access-chip.is-mono { font-family: JetBrains, ui-monospace, SFMono-Regular, monospace; font-size: 11px }
+.access-chip.is-danger {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red-signal) 11%, transparent);
+  border-color: color-mix(in srgb, var(--red-signal) 30%, transparent);
+}
+.access-chip.is-warn {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber-signal) 10%, transparent);
+  border-color: color-mix(in srgb, var(--amber-signal) 30%, transparent);
+}
+.access-chip.is-good {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green-signal) 10%, transparent);
+  border-color: color-mix(in srgb, var(--green-signal) 28%, transparent);
+}
+.access-subtle { font-size: 12px; color: var(--dim) }
+.access-issue-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px }
+.access-issue-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.access-issue-list code { font-size: 11px; color: var(--text) }
+.access-issue-list .badge { margin-left: auto }
+
+/* Guarantees footer card */
+.access-guarantees {
+  padding: 16px 20px;
+  display: grid;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.access-guarantees-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.access-guarantees-row > span { display: inline-flex; align-items: center; gap: 7px }
+.access-guarantees-pills { display: flex; flex-wrap: wrap; gap: 6px }
+.access-footer-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px }
+
+@media (max-width: 940px) {
+  .access-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .access-layer-grid.is-two-col { grid-template-columns: 1fr }
+  .access-layer-grid.is-two-col .access-layer-card + .access-layer-card {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 760px) {
+  .access-verdict-pair { grid-template-columns: 1fr }
+  .access-contract-note { grid-template-columns: 1fr }
+  .access-filters .filters-row { flex-direction: column; align-items: stretch }
+  .access-layer-switch { flex-wrap: wrap }
+  .access-dropzone { padding: 28px 16px }
+  .access-cmd-box { flex-direction: column; align-items: stretch }
+  .access-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .access-mini-grid { grid-template-columns: 1fr }
+  .access-identity-head, .access-layer-card { padding-left: 16px; padding-right: 16px }
+}
+
+@media (max-width: 480px) {
+  nav button { font-size: 11px; padding: 0 3px; gap: 4px; white-space: nowrap }
+  nav button svg { width: 13px; height: 13px }
+  .access-kpi-strip { grid-template-columns: 1fr }
+  .access-empty-card, .access-error-card { padding: 16px }
+  .access-heading-actions { width: 100%; justify-content: flex-start }
+}

@@ -1,0 +1,589 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import test, { after, before } from "node:test";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import type { AccessLayerVerdict, AccessVerdictReport, AccessVerdictStatus } from "@luregate/core";
+import { createElement, type FunctionComponent } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+const ALICE_ROW = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const BOB_ROW = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+
+const UI_DIR = resolve(import.meta.dirname, "../ui");
+const MODEL_ENTRY = join(UI_DIR, "access-compare-model.ts");
+const VIEW_ENTRY = join(UI_DIR, "access-compare-view.tsx");
+
+interface LoadedUiModules {
+  parseCompareReport: (input: unknown) =>
+    | { ok: true; report: Record<string, unknown> }
+    | { ok: false; errors: Array<{ code: string; path: string; message: string }> };
+  parseCompareReportJson: (rawText: string) =>
+    | { ok: true; report: Record<string, unknown> }
+    | { ok: false; errors: Array<{ code: string; path: string; message: string }> };
+  analyzeAccessCompare: (report: unknown) => {
+    classification: string;
+    ruleReviewRequired: boolean;
+    ruleDriftReasons: string[];
+    blanketDenialBase: boolean;
+    blanketDenialHead: boolean;
+    ownerControlBrokenHead: boolean;
+    identities: Array<{
+      identityId: string;
+      classification: string;
+      presence: string;
+      database: Record<string, unknown>;
+      api: Record<string, unknown>;
+    }>;
+    totals: {
+      newViolations: number;
+      unchangedViolations: number;
+      resolvedViolations: number;
+      incompleteLayers: number;
+      observedRowGains: number;
+      observedRowLosses: number;
+      headForbiddenFields: number;
+      headUnexpectedFields: number;
+      headHttpMismatches: number;
+      rawChangesCount: number;
+    };
+  };
+  AccessComparePanel: FunctionComponent<Record<string, unknown>>;
+  AccessCompareView: FunctionComponent;
+}
+
+let tempDir = "";
+let ui: LoadedUiModules;
+
+before(async () => {
+  tempDir = mkdtempSync(join(import.meta.dirname, ".ui-access-test-"));
+  const modelOut = join(tempDir, "model.mjs");
+  const viewOut = join(tempDir, "view.mjs");
+
+  await build({
+    entryPoints: [MODEL_ENTRY],
+    outfile: modelOut,
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: "node22",
+  });
+
+  await build({
+    entryPoints: [VIEW_ENTRY],
+    outfile: viewOut,
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: "node22",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react/jsx-runtime", "lucide-react"],
+  });
+
+  const modelMod = await import(pathToFileURL(modelOut).href);
+  const viewMod = await import(pathToFileURL(viewOut).href);
+  ui = {
+    parseCompareReport: modelMod.parseCompareReport,
+    parseCompareReportJson: modelMod.parseCompareReportJson,
+    analyzeAccessCompare: modelMod.analyzeAccessCompare,
+    AccessComparePanel: viewMod.AccessComparePanel,
+    AccessCompareView: viewMod.AccessCompareView,
+  };
+});
+
+after(() => {
+  if (tempDir) {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+function combineStatuses(statuses: AccessVerdictStatus[]): AccessVerdictStatus {
+  if (statuses.includes("fail")) return "fail";
+  if (statuses.includes("incomplete")) return "incomplete";
+  return "pass";
+}
+
+function makeLayer(
+  layer: "database" | "api",
+  expectedRowIds: string[],
+  overrides: Partial<AccessLayerVerdict> = {},
+): AccessLayerVerdict {
+  const observedRowIds = overrides.observedRowIds !== undefined ? overrides.observedRowIds : [...expectedRowIds];
+  const observationStatus = overrides.observationStatus ?? "observed";
+  const expectedSet = new Set(expectedRowIds);
+  const observedSet = new Set(observedRowIds ?? []);
+  const gainedRowIds = overrides.gainedRowIds ?? (observedRowIds ? observedRowIds.filter((id) => !expectedSet.has(id)) : []);
+  const missingRowIds = overrides.missingRowIds ?? (observedRowIds ? expectedRowIds.filter((id) => !observedSet.has(id)) : []);
+  const unknownRowIds = overrides.unknownRowIds ?? [];
+  const expectedHttpStatus = overrides.expectedHttpStatus ?? (layer === "api" ? (expectedRowIds.length > 0 ? 200 : 401) : undefined);
+  const observedHttpStatus = overrides.observedHttpStatus ?? expectedHttpStatus;
+  const statusMismatch = overrides.statusMismatch ?? (layer === "api" && expectedHttpStatus !== observedHttpStatus);
+  const forbiddenFields = overrides.forbiddenFields ?? [];
+  const unexpectedFields = overrides.unexpectedFields ?? [];
+  const hasDiscrepancy =
+    gainedRowIds.length > 0 ||
+    missingRowIds.length > 0 ||
+    unknownRowIds.length > 0 ||
+    statusMismatch ||
+    forbiddenFields.length > 0 ||
+    unexpectedFields.length > 0;
+  const status = overrides.status ?? (observationStatus !== "observed" ? "incomplete" : hasDiscrepancy ? "fail" : "pass");
+
+  return {
+    layer,
+    status,
+    observationStatus,
+    ...(overrides.reason ? { reason: overrides.reason } : {}),
+    expectedRowIds,
+    observedRowIds,
+    gainedRowIds,
+    missingRowIds,
+    unknownRowIds,
+    ...(layer === "api" && expectedHttpStatus !== undefined ? { expectedHttpStatus } : {}),
+    ...(layer === "api" && observedHttpStatus !== undefined ? { observedHttpStatus } : {}),
+    statusMismatch,
+    ...(layer === "api" ? { observedFields: overrides.observedFields ?? ["id", "reference", "amount_cents"] } : {}),
+    forbiddenFields,
+    unexpectedFields,
+    issues: overrides.issues ?? [],
+  };
+}
+
+function makeScenarioVerdict(
+  scenario: "correct" | "database-leak" | "api-leak" | "missing-owner" | "unexpected-field" | "deny-all",
+  overrides: Partial<AccessVerdictReport> = {},
+): AccessVerdictReport {
+  const aliceDb = makeLayer("database", [ALICE_ROW], scenario === "database-leak"
+    ? { observedRowIds: [ALICE_ROW, BOB_ROW], issues: [{ code: "UNEXPECTED_ROW_GAINED", message: "raw-ignored-msg" }] }
+    : scenario === "deny-all"
+      ? { observedRowIds: [], issues: [{ code: "MISSING_EXPECTED_ROW", message: "raw-ignored-msg" }] }
+      : {});
+  const aliceApi = makeLayer("api", [ALICE_ROW], scenario === "api-leak"
+    ? { observedRowIds: [ALICE_ROW, BOB_ROW], issues: [{ code: "UNEXPECTED_ROW_GAINED", message: "raw-ignored-msg" }] }
+    : scenario === "missing-owner"
+      ? { observedRowIds: [], observedHttpStatus: 403, issues: [{ code: "UNEXPECTED_HTTP_STATUS", message: "raw-ignored-msg" }, { code: "MISSING_EXPECTED_ROW", message: "raw-ignored-msg" }] }
+      : scenario === "unexpected-field"
+        ? {
+            observedFields: ["id", "reference", "amount_cents", "user_id", "debug_note"],
+            forbiddenFields: ["user_id"],
+            unexpectedFields: ["debug_note"],
+            issues: [
+              { code: "FORBIDDEN_FIELD_EXPOSED", message: "raw-ignored-msg" },
+              { code: "UNEXPECTED_FIELD_EXPOSED", message: "raw-ignored-msg" },
+            ],
+          }
+        : scenario === "deny-all"
+          ? { observedRowIds: [], observedHttpStatus: 403, issues: [{ code: "MISSING_EXPECTED_ROW", message: "raw-ignored-msg" }, { code: "UNEXPECTED_HTTP_STATUS", message: "raw-ignored-msg" }] }
+          : {});
+
+  const bobDb = makeLayer("database", [BOB_ROW], scenario === "database-leak"
+    ? { observedRowIds: [ALICE_ROW, BOB_ROW], issues: [{ code: "UNEXPECTED_ROW_GAINED", message: "raw-ignored-msg" }] }
+    : scenario === "deny-all"
+      ? { observedRowIds: [], issues: [{ code: "MISSING_EXPECTED_ROW", message: "raw-ignored-msg" }] }
+      : {});
+  const bobApi = makeLayer("api", [BOB_ROW], scenario === "api-leak"
+    ? { observedRowIds: [ALICE_ROW, BOB_ROW], issues: [{ code: "UNEXPECTED_ROW_GAINED", message: "raw-ignored-msg" }] }
+    : scenario === "deny-all"
+      ? { observedRowIds: [], observedHttpStatus: 403, issues: [{ code: "MISSING_EXPECTED_ROW", message: "raw-ignored-msg" }, { code: "UNEXPECTED_HTTP_STATUS", message: "raw-ignored-msg" }] }
+      : {});
+
+  const visitorDb = makeLayer("database", []);
+  const visitorApi = makeLayer("api", [], { observedFields: [] });
+
+  const identities = overrides.identities ?? [
+    { identityId: "alice", kind: "authenticated" as const, status: combineStatuses([aliceDb.status, aliceApi.status]), database: aliceDb, api: aliceApi },
+    { identityId: "bob", kind: "authenticated" as const, status: combineStatuses([bobDb.status, bobApi.status]), database: bobDb, api: bobApi },
+    { identityId: "visitor", kind: "anonymous" as const, status: combineStatuses([visitorDb.status, visitorApi.status]), database: visitorDb, api: visitorApi },
+  ];
+
+  const layers = identities.flatMap((id) => [id.database, id.api]);
+  const passed = layers.filter((l) => l.status === "pass").length;
+  const failed = layers.filter((l) => l.status === "fail").length;
+  const incomplete = layers.filter((l) => l.status === "incomplete").length;
+  const dbStatus = combineStatuses(identities.map((id) => id.database.status));
+  const apiStatus = combineStatuses(identities.map((id) => id.api.status));
+  const status = overrides.status ?? combineStatuses([dbStatus, apiStatus]);
+
+  return {
+    schemaVersion: "0.1.0",
+    ruleId: "demo-invoices-read",
+    ruleStatus: "approved",
+    resource: {
+      name: "invoices",
+      schema: "public",
+      table: "invoices",
+      apiMethod: "GET",
+      apiPath: "/api/invoices",
+    },
+    status,
+    layers: { database: dbStatus, api: apiStatus },
+    summary: {
+      totalChecks: passed + failed + incomplete,
+      passed,
+      failed,
+      incomplete,
+      ownerReadControlPassed: scenario !== "deny-all" && scenario !== "missing-owner",
+      blanketDenialDetected: scenario === "deny-all",
+      complete: incomplete === 0,
+      hasDiscrepancies: failed > 0,
+    },
+    identities,
+    issues: [],
+    ruleIssues: [],
+    guarantees: {
+      pure: true,
+      rawPayloadsIncluded: false,
+      protectedFieldValuesIncluded: false,
+      rawErrorsIncluded: false,
+      emptyResultAcceptedAsIsolation: false,
+    },
+    ...overrides,
+  };
+}
+
+function makeComparePayload(
+  baseScenario: "correct" | "database-leak" | "api-leak" | "missing-owner" | "unexpected-field" | "deny-all",
+  headScenario: "correct" | "database-leak" | "api-leak" | "missing-owner" | "unexpected-field" | "deny-all",
+  extra: Record<string, unknown> = {},
+) {
+  const base = makeScenarioVerdict(baseScenario);
+  const head = makeScenarioVerdict(headScenario);
+  return {
+    contractVersion: "1.0",
+    command: "compare",
+    demo: "invoices",
+    status: head.status,
+    ruleChanged: false,
+    baseScenario,
+    headScenario,
+    comparison: {
+      base,
+      head,
+      changes: [],
+    },
+    ...extra,
+  };
+}
+
+test("compare viewer detects database regression with exact gained IDs per identity and layer", () => {
+  const payload = makeComparePayload("correct", "database-leak");
+  const parsed = ui.parseCompareReport(payload);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const analysis = ui.analyzeAccessCompare(parsed.report);
+  assert.equal(analysis.classification, "regression");
+  assert.equal(analysis.ruleReviewRequired, false);
+  assert.equal(analysis.totals.observedRowGains, 2);
+  assert.equal(analysis.totals.observedRowLosses, 0);
+  assert.equal(analysis.totals.newViolations, 2);
+
+  const alice = analysis.identities.find((i) => i.identityId === "alice");
+  assert.ok(alice);
+  assert.equal(alice.database.classification, "regression");
+  assert.equal(alice.api.classification, "unchanged-pass");
+  assert.deepEqual(alice.database.observedGainedRowIds, [BOB_ROW]);
+  assert.deepEqual(alice.database.newGainedRowIds, [BOB_ROW]);
+
+  const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", fileName: "compare.json", fileSize: 1234, analysis },
+  }));
+  assert.match(html, /New access violations detected/);
+  assert.match(html, /bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/);
+  assert.doesNotMatch(html, /style="/);
+  assert.doesNotMatch(html, /<script/i);
+});
+
+test("compare viewer detects verified fix when database leak is resolved without rule change", () => {
+  const payload = makeComparePayload("database-leak", "correct");
+  const parsed = ui.parseCompareReport(payload);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const analysis = ui.analyzeAccessCompare(parsed.report);
+  assert.equal(analysis.classification, "fixed");
+  assert.equal(analysis.ruleReviewRequired, false);
+  assert.equal(analysis.totals.observedRowLosses, 2);
+  assert.equal(analysis.totals.resolvedViolations, 2);
+  assert.equal(analysis.totals.newViolations, 0);
+
+  const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis },
+  }));
+  assert.match(html, /Base violations resolved/);
+  assert.match(html, /Fixed/);
+});
+
+test("compare viewer detects HTTP status mismatch, forbidden fields, and unexpected fields", () => {
+  const fieldPayload = makeComparePayload("correct", "unexpected-field");
+  const fieldParsed = ui.parseCompareReport(fieldPayload);
+  assert.equal(fieldParsed.ok, true);
+  if (!fieldParsed.ok) return;
+
+  const fieldAnalysis = ui.analyzeAccessCompare(fieldParsed.report);
+  assert.equal(fieldAnalysis.classification, "regression");
+  assert.equal(fieldAnalysis.totals.headForbiddenFields, 1);
+  assert.equal(fieldAnalysis.totals.headUnexpectedFields, 1);
+  const aliceFields = fieldAnalysis.identities.find((i) => i.identityId === "alice")?.api;
+  assert.deepEqual(aliceFields?.newForbiddenFields, ["user_id"]);
+  assert.deepEqual(aliceFields?.newUnexpectedFields, ["debug_note"]);
+
+  const httpPayload = makeComparePayload("correct", "missing-owner");
+  const httpParsed = ui.parseCompareReport(httpPayload);
+  assert.equal(httpParsed.ok, true);
+  if (!httpParsed.ok) return;
+
+  const httpAnalysis = ui.analyzeAccessCompare(httpParsed.report);
+  assert.equal(httpAnalysis.totals.headHttpMismatches, 1);
+  assert.equal(httpAnalysis.ownerControlBrokenHead, true);
+  const aliceHttp = httpAnalysis.identities.find((i) => i.identityId === "alice")?.api;
+  assert.equal(aliceHttp?.httpStatusTransition, "regression");
+  assert.equal(aliceHttp?.baseObservedHttpStatus, 200);
+  assert.equal(aliceHttp?.headObservedHttpStatus, 403);
+
+  const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis: fieldAnalysis },
+  }));
+  assert.match(html, /user_id/);
+  assert.match(html, /debug_note/);
+  assert.match(html, /New forbidden fields/);
+});
+
+test("compare viewer detects unchanged violations and blanket denial", () => {
+  const sameLeak = makeComparePayload("database-leak", "database-leak");
+  const sameParsed = ui.parseCompareReport(sameLeak);
+  assert.equal(sameParsed.ok, true);
+  if (!sameParsed.ok) return;
+
+  const sameAnalysis = ui.analyzeAccessCompare(sameParsed.report);
+  assert.equal(sameAnalysis.classification, "unchanged-fail");
+  assert.equal(sameAnalysis.totals.unchangedViolations, 2);
+  assert.equal(sameAnalysis.totals.newViolations, 0);
+  assert.equal(sameAnalysis.totals.resolvedViolations, 0);
+
+  const denyPayload = makeComparePayload("correct", "deny-all");
+  const denyParsed = ui.parseCompareReport(denyPayload);
+  assert.equal(denyParsed.ok, true);
+  if (!denyParsed.ok) return;
+
+  const denyAnalysis = ui.analyzeAccessCompare(denyParsed.report);
+  assert.equal(denyAnalysis.blanketDenialHead, true);
+  assert.equal(denyAnalysis.classification, "regression");
+
+  const denyHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis: denyAnalysis },
+  }));
+  assert.match(denyHtml, /blanket denial/i);
+  assert.match(denyHtml, /Empty results are never proof of isolation/);
+});
+
+test("compare viewer detects mixed transitions across layers", () => {
+  const payload = makeComparePayload("database-leak", "api-leak");
+  const parsed = ui.parseCompareReport(payload);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const analysis = ui.analyzeAccessCompare(parsed.report);
+  assert.equal(analysis.classification, "mixed");
+  assert.equal(analysis.totals.newViolations, 2);
+  assert.equal(analysis.totals.resolvedViolations, 2);
+});
+
+test("ruleChanged and silent rule drift always trigger independent review without false green pass", () => {
+  const declared = makeComparePayload("database-leak", "correct", { ruleChanged: true });
+  const parsedDeclared = ui.parseCompareReport(declared);
+  assert.equal(parsedDeclared.ok, true);
+  if (!parsedDeclared.ok) return;
+
+  const analysisDeclared = ui.analyzeAccessCompare(parsedDeclared.report);
+  assert.equal(analysisDeclared.classification, "review-required");
+  assert.equal(analysisDeclared.ruleReviewRequired, true);
+  assert.ok(analysisDeclared.ruleDriftReasons.includes("declared-rule-changed"));
+
+  const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", analysis: analysisDeclared },
+  }));
+  assert.match(html, /Independent review required/);
+  assert.match(html, /Rule changed between runs/);
+  assert.match(html, /pass \(review required\)/);
+  assert.doesNotMatch(html, /Base violations resolved/);
+  assert.doesNotMatch(html, /Access fix verified/);
+
+  const silentDrift = makeComparePayload("correct", "correct", {
+    ruleChanged: false,
+    comparison: {
+      base: makeScenarioVerdict("correct", { ruleId: "demo-invoices-v1" }),
+      head: makeScenarioVerdict("correct", { ruleId: "demo-invoices-v2" }),
+      changes: [],
+    },
+  });
+  const parsedDrift = ui.parseCompareReport(silentDrift);
+  assert.equal(parsedDrift.ok, true);
+  if (!parsedDrift.ok) return;
+
+  const driftAnalysis = ui.analyzeAccessCompare(parsedDrift.report);
+  assert.equal(driftAnalysis.classification, "review-required");
+  assert.ok(driftAnalysis.ruleDriftReasons.includes("rule-id-changed"));
+});
+
+test("raw unvalidated text inside changes, issue messages, and extra root keys never renders", () => {
+  const sentinelChanges = "<img src=x onerror=alert(1)>RAW_CHANGES_SENTINEL";
+  const sentinelIssue = "<script>RAW_ISSUE_SENTINEL</script>";
+  const sentinelExtra = "RAW_EXTRA_ROOT_SENTINEL";
+
+  const base = makeScenarioVerdict("correct");
+  const head = makeScenarioVerdict("database-leak");
+  head.identities[0]!.database.issues = [{ code: "UNEXPECTED_ROW_GAINED", message: sentinelIssue }];
+
+  const payload = {
+    contractVersion: "1.0",
+    command: "compare",
+    demo: "invoices",
+    status: "fail",
+    ruleChanged: false,
+    baseScenario: "correct",
+    headScenario: "database-leak",
+    extraUntrusted: sentinelExtra,
+    comparison: {
+      base,
+      head,
+      changes: [sentinelChanges, { summary: sentinelChanges }],
+    },
+  };
+
+  const parsed = ui.parseCompareReport(payload);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const analysis = ui.analyzeAccessCompare(parsed.report);
+  assert.equal(analysis.totals.rawChangesCount, 2);
+
+  const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: { kind: "loaded", fileName: "<evil>.json", analysis },
+  }));
+  assert.doesNotMatch(html, /RAW_CHANGES_SENTINEL/);
+  assert.doesNotMatch(html, /RAW_ISSUE_SENTINEL/);
+  assert.doesNotMatch(html, /RAW_EXTRA_ROOT_SENTINEL/);
+  assert.doesNotMatch(html, /<evil>/);
+  assert.match(html, /selected-report\.json/);
+  assert.match(html, /Raw <code>changes<\/code> entries ignored: 2/);
+  assert.match(html, /Unexpected record exposed/);
+});
+
+test("comparison: null is accepted for incomplete and rejected for false pass", () => {
+  const incompleteNull = {
+    contractVersion: "1.0",
+    command: "compare",
+    demo: "invoices",
+    status: "incomplete",
+    ruleChanged: false,
+    baseScenario: "correct",
+    headScenario: "database-leak",
+    comparison: null,
+  };
+  const okIncomplete = ui.parseCompareReport(incompleteNull);
+  assert.equal(okIncomplete.ok, true);
+  if (okIncomplete.ok) {
+    const analysis = ui.analyzeAccessCompare(okIncomplete.report);
+    assert.equal(analysis.classification, "unavailable");
+    const html = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+      state: { kind: "loaded", analysis },
+    }));
+    assert.match(html, /comparison: null/);
+  }
+
+  const falsePassNull = { ...incompleteNull, status: "pass" };
+  const rejected = ui.parseCompareReport(falsePassNull);
+  assert.equal(rejected.ok, false);
+  if (!rejected.ok) {
+    assert.ok(rejected.errors.some((e) => e.code === "FALSE_PASS_NO_COMPARISON"));
+  }
+});
+
+test("strict validator rejects invalid JSON, bad contract fields, prototype pollution, unsafe text, and contradictory passes", () => {
+  const badJson = ui.parseCompareReportJson("{not-json SECRET_RAW_FRAGMENT");
+  assert.equal(badJson.ok, false);
+  if (!badJson.ok) {
+    assert.equal(badJson.errors[0]?.code, "INVALID_JSON");
+    assert.doesNotMatch(badJson.errors[0]?.message ?? "", /SECRET_RAW_FRAGMENT/);
+  }
+
+  assert.equal(ui.parseCompareReportJson("").ok, false);
+  assert.equal(ui.parseCompareReportJson(" ".repeat(5 * 1024 * 1024 + 10)).ok, false);
+
+  const wrongVersion = makeComparePayload("correct", "correct", { contractVersion: "2.0" });
+  assert.equal(ui.parseCompareReport(wrongVersion).ok, false);
+
+  const wrongDemo = makeComparePayload("correct", "correct", { demo: "other" });
+  assert.equal(ui.parseCompareReport(wrongDemo).ok, false);
+
+  const unsafeScenario = makeComparePayload("correct", "correct", { headScenario: "correct<script>" });
+  assert.equal(ui.parseCompareReport(unsafeScenario).ok, false);
+
+  const protoPayload = ui.parseCompareReportJson(
+    JSON.stringify(makeComparePayload("correct", "correct")).replace("{", '{"__proto__":{},'),
+  );
+  assert.equal(protoPayload.ok, false);
+
+  const badHeadStatus = makeComparePayload("correct", "database-leak", { status: "pass" });
+  const badHeadParsed = ui.parseCompareReport(badHeadStatus);
+  assert.equal(badHeadParsed.ok, false);
+  if (!badHeadParsed.ok) {
+    assert.ok(badHeadParsed.errors.some((e) => e.code === "FALSE_PASS_HEAD_MISMATCH"));
+  }
+
+  const falsePassLayer = makeComparePayload("correct", "correct");
+  falsePassLayer.comparison.head.identities[0]!.database.gainedRowIds = [BOB_ROW];
+  const falsePassLayerParsed = ui.parseCompareReport(falsePassLayer);
+  assert.equal(falsePassLayerParsed.ok, false);
+  if (!falsePassLayerParsed.ok) {
+    assert.ok(falsePassLayerParsed.errors.some((e) => e.code === "FALSE_PASS_LAYER"));
+  }
+
+  const badGuarantees = makeComparePayload("correct", "correct");
+  (badGuarantees.comparison.head.guarantees as unknown as Record<string, unknown>).rawPayloadsIncluded = true;
+  assert.equal(ui.parseCompareReport(badGuarantees).ok, false);
+
+  const badReason = makeComparePayload("correct", "correct");
+  badReason.comparison.head.identities[0]!.database.reason = "raw freeform prose";
+  assert.equal(ui.parseCompareReport(badReason).ok, false);
+
+  const badSummary = makeComparePayload("correct", "correct");
+  badSummary.comparison.head.summary.totalChecks = 99;
+  assert.equal(ui.parseCompareReport(badSummary).ok, false);
+});
+
+test("SSR empty and invalid states are accessible, CSP-safe, and free of false success copy", () => {
+  const emptyHtml = renderToStaticMarkup(createElement(ui.AccessCompareView));
+  assert.match(emptyHtml, /type="file"/);
+  assert.match(emptyHtml, /accept="\.json,application\/json"/);
+  assert.match(emptyHtml, /No upload/);
+  assert.match(emptyHtml, /no persistence/i);
+  assert.doesNotMatch(emptyHtml, /style="/);
+
+  const invalidHtml = renderToStaticMarkup(createElement(ui.AccessComparePanel, {
+    state: {
+      kind: "invalid",
+      fileName: "broken.json",
+      errors: [{ code: "INVALID_CONTRACT_VERSION", path: "$.contractVersion", message: "contractVersion must be \"1.0\"." }],
+    },
+  }));
+  assert.match(invalidHtml, /role="alert"/);
+  assert.match(invalidHtml, /Report rejected/);
+  assert.match(invalidHtml, /INVALID_CONTRACT_VERSION/);
+  assert.doesNotMatch(invalidHtml, /Checks passed/);
+  assert.doesNotMatch(invalidHtml, /Base violations resolved/);
+  assert.doesNotMatch(invalidHtml, /style="/);
+});
+
+test("new UI modules perform zero network calls, zero persistence, and zero raw HTML injection", () => {
+  const modelSource = readFileSync(MODEL_ENTRY, "utf8");
+  const viewSource = readFileSync(VIEW_ENTRY, "utf8");
+  for (const source of [modelSource, viewSource]) {
+    assert.doesNotMatch(source, /\bfetch\s*\(/);
+    assert.doesNotMatch(source, /XMLHttpRequest|WebSocket|sendBeacon/);
+    assert.doesNotMatch(source, /localStorage|sessionStorage|indexedDB|document\.cookie/);
+    assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML|outerHTML/);
+  }
+});
