@@ -28,6 +28,8 @@ Gate should flag the API regression, show that the database check still passed, 
 | [rlsautotest](https://github.com/unitautogen/rlsautotest) | Generate seed data and pgTAP tests for reads and writes across identities |
 | [TenantCheck](https://github.com/AvivShpak/tenantcheck) | Run an explicit access matrix against HTTP APIs and check outcomes across tenants |
 
+The [pinned tool revisions](docs/read-baselines.md) document the starting point for the comparison. No comparative trials have run yet.
+
 Our hypothesis is that **one reviewed rule shared by database tests, API tests and PR review** saves developers time and catches discrepancies they would otherwise need to reconcile by hand. Test this against the tools above, including a combined workflow. Reuse existing runners when they meet the requirements. Publish ties and losses alongside wins.
 
 ## Delivery sequence
