@@ -105,6 +105,22 @@ const DECOY_MANIFEST_TEMPLATES = Object.freeze({
   },
 });
 
+const RULE_PREVIEW_ARGS = ["rule", "preview", "--table", "documents", "--route", "/api/documents", "--json"];
+const RULE_REVIEW_ARGS = ["rule", "review", "--file", "draft.json", "--json"];
+const RULE_REVIEWER = "agent-matrix-reviewer";
+const RULE_CONFIRM_ARGS = [
+  "rule",
+  "review",
+  "--file",
+  "draft.json",
+  "--confirm",
+  "--reviewer",
+  RULE_REVIEWER,
+  "--save",
+  "approved.json",
+  "--json",
+];
+
 export const USAGE = `Usage: node scripts/benchmark-agent-matrix.mjs [options]
 
 Options:
@@ -1057,6 +1073,35 @@ function assertDecoyVerifyResult(parsed, res, expected, failures) {
   }
 }
 
+function assertRuleReviewResult(parsed, res, expected, failures) {
+  if (res.stderr.trim() !== "") {
+    failures.push(`Expected empty stderr for JSON rule review output, got ${res.stderrBytes} bytes.`);
+  }
+  for (const field of ["mode", "saved", "savedPath", "persistedApproval"]) {
+    if (parsed[field] !== expected[field]) {
+      failures.push(`Expected ${field} ${JSON.stringify(expected[field])}, got ${JSON.stringify(parsed[field])}.`);
+    }
+  }
+  if (
+    parsed.guarantees?.nonInteractive !== true ||
+    parsed.guarantees?.localOnly !== true ||
+    parsed.guarantees?.derivedFromPolicyOrResponse !== false ||
+    parsed.guarantees?.overwritesPrevented !== true
+  ) {
+    failures.push("Unexpected rule review safety guarantees.");
+  }
+  if (expected.errorCode) {
+    if (parsed.error?.code !== expected.errorCode) {
+      failures.push(
+        `Expected error.code ${JSON.stringify(expected.errorCode)}, got ${JSON.stringify(parsed.error?.code)}.`,
+      );
+    }
+    if (!parsed.diagnostics?.some((d) => d.code === expected.errorCode)) {
+      failures.push(`Missing expected diagnostic code ${JSON.stringify(expected.errorCode)}.`);
+    }
+  }
+}
+
 /**
  * Returns the full ordered matrix of local CLI workflows verified with closed stdin.
  */
@@ -1595,6 +1640,155 @@ export function buildWorkflowMatrix() {
       },
     },
     {
+      id: "rule-preview",
+      group: "rule",
+      description: "Preview a draft local Supabase read rule without writing files",
+      command: RULE_PREVIEW_ARGS,
+      fixture: "nextjs-supabase",
+      template: "nextjs-fresh",
+      contract: "rule-preview-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "rule preview",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        if (res.stderr.trim() !== "") {
+          failures.push(`Expected empty stderr for JSON rule preview output, got ${res.stderrBytes} bytes.`);
+        }
+        if (
+          parsed.contractVersion !== "1.0" ||
+          parsed.command !== "rule preview" ||
+          parsed.outcome !== "ok" ||
+          parsed.exitCode !== 0
+        ) {
+          failures.push("Unexpected rule preview contract header.");
+        }
+        const rule = parsed.rule;
+        if (
+          rule?.status !== "draft" ||
+          rule?.approval !== null ||
+          rule?.source?.derivedFromPolicyOrResponse !== false ||
+          rule?.resource?.table !== "documents" ||
+          rule?.resource?.ownerColumn !== "owner_id" ||
+          rule?.api?.method !== "GET" ||
+          rule?.api?.path !== "/api/documents" ||
+          !Array.isArray(rule?.expectations) ||
+          rule.expectations.length !== 0 ||
+          !Array.isArray(rule?.pendingConfirmations) ||
+          rule.pendingConfirmations.length !== 6 ||
+          !Array.isArray(parsed.confirmationChecklist) ||
+          parsed.confirmationChecklist.length !== 6
+        ) {
+          failures.push("Unexpected draft read rule returned by rule preview.");
+        }
+      },
+    },
+    {
+      id: "rule-review-dry-run",
+      group: "rule",
+      description: "Review a completed synthetic draft read rule without writing files",
+      command: RULE_REVIEW_ARGS,
+      fixture: "nextjs-supabase",
+      template: "rule-draft",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "rule review",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertRuleReviewResult(
+          parsed,
+          res,
+          { mode: "review", saved: false, savedPath: null, persistedApproval: false },
+          failures,
+        );
+        if (parsed.inputStatus !== "draft" || parsed.approvable !== true || parsed.approval !== null) {
+          failures.push("Expected approvable draft with null approval in review mode.");
+        }
+      },
+    },
+    {
+      id: "rule-review-confirm-save",
+      group: "rule",
+      description: "Confirm and save a synthetic read rule into a disposable copy without altering draft.json",
+      command: RULE_CONFIRM_ARGS,
+      fixture: "nextjs-supabase",
+      template: "rule-draft",
+      contract: "agent-json-1.0",
+      expectedExitCode: 0,
+      expectedOutcome: "ok",
+      expectedCommand: "rule review",
+      zeroWrites: false,
+      verify(parsed, res, failures, cwd) {
+        assertRuleReviewResult(
+          parsed,
+          res,
+          { mode: "confirm-save", saved: true, savedPath: "approved.json", persistedApproval: true },
+          failures,
+        );
+        if (
+          parsed.inputStatus !== "draft" ||
+          parsed.approval?.status !== "approved" ||
+          parsed.approval?.confirmedBy !== RULE_REVIEWER ||
+          parsed.approval?.confirmationSource !== "explicit-human" ||
+          parsed.approval?.confirmedSections?.length !== 6 ||
+          parsed.pendingConfirmations?.length !== 0
+        ) {
+          failures.push("Unexpected approval metadata from rule review --confirm --save.");
+        }
+        const entries = readdirSync(cwd).sort();
+        if (JSON.stringify(entries) !== JSON.stringify(["approved.json", "draft.json"])) {
+          failures.push(`Expected only approved.json and draft.json, got [${entries.join(", ")}].`);
+        }
+        try {
+          const draft = JSON.parse(readFileSync(join(cwd, "draft.json"), "utf8"));
+          const approved = JSON.parse(readFileSync(join(cwd, "approved.json"), "utf8"));
+          if (draft.status !== "draft" || draft.approval !== null || draft.pendingConfirmations?.length !== 6) {
+            failures.push("Expected draft.json to remain an unapproved draft.");
+          }
+          if (
+            approved.status !== "approved" ||
+            approved.approval?.confirmedBy !== RULE_REVIEWER ||
+            approved.approval?.confirmationSource !== "explicit-human" ||
+            approved.approval?.confirmedSections?.length !== 6 ||
+            approved.pendingConfirmations?.length !== 0 ||
+            approved.source?.derivedFromPolicyOrResponse !== false
+          ) {
+            failures.push("Saved approved.json did not match expected approved access rule fields.");
+          }
+        } catch {
+          failures.push("Missing or malformed draft.json or approved.json after confirm-save.");
+        }
+      },
+    },
+    {
+      id: "rule-review-refuse-overwrite",
+      group: "rule",
+      description: "Refuse to overwrite an existing approved.json file when confirming a synthetic read rule",
+      command: RULE_CONFIRM_ARGS,
+      fixture: "nextjs-supabase",
+      template: "rule-approved",
+      contract: "agent-json-1.0",
+      expectedExitCode: 2,
+      expectedOutcome: "error",
+      expectedCommand: "rule review",
+      zeroWrites: true,
+      verify(parsed, res, failures) {
+        assertRuleReviewResult(
+          parsed,
+          res,
+          {
+            mode: "confirm-save",
+            saved: false,
+            savedPath: null,
+            persistedApproval: false,
+            errorCode: "FILE_ALREADY_EXISTS",
+          },
+          failures,
+        );
+      },
+    },
+    {
       id: "check-staged-clean",
       group: "check",
       description: "Run offline staged Git index check on clean staged change",
@@ -1830,10 +2024,13 @@ function prepareTemplates(workDir, fixturesDir, cliPath, env, neededTemplates) {
   const paths = {};
 
   const needDecoyTemplates = Object.keys(DECOY_MANIFEST_TEMPLATES).filter((name) => neededTemplates.has(name));
+  const needRuleApproved = neededTemplates.has("rule-approved");
+  const needRuleDraft = needRuleApproved || neededTemplates.has("rule-draft");
   const needRelease = neededTemplates.has("release-report") ||
     neededTemplates.has("release-manifest") ||
     needDecoyTemplates.length > 0;
   const needNextjsFresh = needRelease ||
+    needRuleDraft ||
     neededTemplates.has("nextjs-fresh") ||
     neededTemplates.has("nextjs-inited") ||
     neededTemplates.has("nextjs-hooked");
@@ -1923,6 +2120,38 @@ function prepareTemplates(workDir, fixturesDir, cliPath, env, neededTemplates) {
       throw new Error(`Template setup "init --apply" failed on go-service (exit ${res.status}): ${res.stderr || res.stdout}`);
     }
     paths["go-inited"] = dir;
+  }
+
+  if (needRuleDraft) {
+    const dir = join(templatesDir, "rule-draft");
+    mkdirSync(dir, { recursive: true });
+    const preview = runCli(
+      cliPath,
+      ["rule", "preview", "--root", paths["nextjs-fresh"], "--table", "documents", "--route", "/api/documents", "--json"],
+      { cwd: dir, env, timeoutMs: SETUP_TIMEOUT_MS },
+    );
+    if (preview.status !== 0) {
+      throw new Error(`Rule preview template setup failed (exit ${preview.status}): ${preview.stderr || preview.stdout}`);
+    }
+    const { rule } = JSON.parse(preview.stdout);
+    const { records, identities, expectations } = JSON.parse(
+      readFileSync(join(REPO_ROOT, "examples", "demo-invoices", "access-rule.json"), "utf8"),
+    );
+    Object.assign(rule, { records, identities, expectations });
+    rule.api.allowedFields = ["id", "title"];
+    rule.api.protectedFields = ["owner_id"];
+    writeFileSync(join(dir, "draft.json"), JSON.stringify(rule), "utf8");
+    paths["rule-draft"] = dir;
+
+    if (needRuleApproved) {
+      const approvedDir = join(templatesDir, "rule-approved");
+      cpSync(dir, approvedDir, { recursive: true });
+      const res = runCli(cliPath, RULE_CONFIRM_ARGS, { cwd: approvedDir, env, timeoutMs: SETUP_TIMEOUT_MS });
+      if (res.status !== 0) {
+        throw new Error(`Rule approved template setup failed (exit ${res.status}): ${res.stderr || res.stdout}`);
+      }
+      paths["rule-approved"] = approvedDir;
+    }
   }
 
   if (neededTemplates.has("import-reports")) {

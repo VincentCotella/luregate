@@ -23,7 +23,8 @@ Runs cannot define or alter their own expected outcomes. The aggregator requires
 2. **Trial runs (`--runs <path>`)** — anonymized observations bound to the pinned corpus by both `corpusId` and canonical `corpusSha256` (`schemaVersion: "1.0.0"`, `recordedAt` RFC 3339 with timezone, `selfRunOnly: true`, `cohort: "scripted" | "agent"`, `agentMeta`, `environment`, `toolArms`, `appSetups[]`, `trials[]`).
    - `cohort: "scripted"` requires `agentMeta: null`.
    - `cohort: "agent"` requires `agentMeta: { modelLabel, promptHash }` (64-hex SHA-256; no raw prompts).
-   - Ground-truth fields (`caseKind`, `expectedVerdict`) and unknown fields are rejected inside run records.
+   - Ground-truth fields (`caseKind`, `expectedVerdict`) and unknown fields are rejected inside run records; unexpected field names are never echoed in error output.
+   - Contradictory records are rejected: an `observed` trial cannot set both `staticOnly: true` and `verifiedAccessLayer: true`, cannot be recorded as `observed` when its `(appLabel, arm)` `appSetup` is `incomplete`, `unsupported`, or `error`, and timing sums must be finite.
    - All identifier fields must match `^[a-z0-9][a-z0-9._-]{0,63}$` and pass `sanitizeComparisonReport` unchanged.
 
 ## Status taxonomy
@@ -40,7 +41,7 @@ For every expected `(appLabel, arm)` setup and `(taskLabel, arm)` task across `[
 
 ## Metrics reported
 
-- **App setup target (`arms.<arm>.setup`)** — separates `prerequisiteSeconds` from the in-scope sum `installSeconds + ruleReviewSeconds + fixtureSetupSeconds + executionSeconds`. Status is `"incomplete-sample"` if the corpus has fewer than 5 apps or if any app is `missing` or `incomplete`; `"met"` if at least 4 apps are `verified` in under 300 seconds; otherwise `"not-met"`.
+- **App setup target (`arms.<arm>.setup`)** — separates `prerequisiteSeconds` from the in-scope sum `installSeconds + ruleReviewSeconds + fixtureSetupSeconds + executionSeconds`. Status is `"incomplete-sample"` if the corpus has fewer than 5 apps or if any app is `missing`, `incomplete`, or `error`; `"met"` if at least 4 apps are `verified` strictly under 300 seconds (evaluated on the unrounded sum before 2-decimal display rounding); otherwise `"not-met"`.
 - **Task accuracy and effort (`arms.<arm>.tasks`)** — counts `cleanPassed`, `falsePositives`, `detectedRegressions`, `missedRegressions`, `downgradedStaticOrUnverified`, `verifiedFixes`, `unverifiedSeededRegressions`, plus `summarizeNumeric` distributions for `expectationSeconds`, `fixtureSeconds`, `taskSetupSeconds`, `timeToVerifiedFixSeconds` (verified regression fixes only), `commands`, and `retries`.
 - **Paired comparisons (`paired`)** — evaluates `luregateVsDirect`, `luregateVsCombined`, and `directVsCombined` task by task against the same fixed corpus:
   - Reports `"incomplete"` if any pair is `missing`, `incomplete`, or `error`; headline timing deltas are `null`.
@@ -54,7 +55,7 @@ For every expected `(appLabel, arm)` setup and `(taskLabel, arm)` task across `[
 
 Prevents declaring success when samples are missing or incomplete:
 
-- `incomplete` — fewer than 5 apps, missing clean or seeded-regression tasks, unconfirmed environment isolation, any `missing`/`incomplete` `luregate` app setup, any `missing`/`incomplete`/`error` `luregate` task, or an `incomplete` `luregateVsCombined` comparison.
+- `incomplete` — fewer than 5 apps, any corpus app lacking either a `clean` control or a `seeded-regression` task, unconfirmed environment isolation, any `missing`/`incomplete`/`error` app setup on `luregate`, `direct`, or `combined`, any `missing`/`incomplete`/`error` `luregate` task, or an `incomplete` `luregateVsDirect` or `luregateVsCombined` comparison.
 - `not-met` — complete sample, but `luregate` failed the setup target, had `unsupported` tasks, missed a seeded regression, raised a false positive, or showed neither a regression actually missed by the combined tools nor a shorter median verified fix time at equivalent coverage versus `combined`.
 - `criteria-met` — all Milestone 1b read-comparison criteria satisfied. Always accompanied by `adoptionClaim: false` and `selfRunOnly: true`.
 

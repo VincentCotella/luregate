@@ -125,7 +125,7 @@ function checkExactKeys(obj, requiredKeys, path, errors) {
   let ok = true;
   for (const key of Object.keys(obj)) {
     if (!requiredKeys.has(key)) {
-      errors.push(`${path}: unexpected field "${key}".`);
+      errors.push(`${path}: unexpected field.`);
       ok = false;
     }
   }
@@ -436,6 +436,7 @@ export function validateRuns(input, corpusValidation) {
   }
 
   const seenAppSetups = new Set();
+  const appSetupStatusByKey = new Map();
   if (Object.hasOwn(input, "appSetups")) {
     if (!Array.isArray(input.appSetups)) {
       errors.push("runs.appSetups: must be an array.");
@@ -469,17 +470,37 @@ export function validateRuns(input, corpusValidation) {
         const validStatus =
           Object.hasOwn(entry, "status") &&
           checkEnum(entry.status, VALID_APP_SETUP_STATUSES, `${path}.status`, errors);
+        if (validApp && validArm && validStatus) {
+          const key = `${entry.appLabel}::${entry.arm}`;
+          if (!appSetupStatusByKey.has(key)) {
+            appSetupStatusByKey.set(key, entry.status);
+          }
+        }
 
         if (Object.hasOwn(entry, "prerequisiteSeconds")) {
           checkNonNegativeNumber(entry.prerequisiteSeconds, `${path}.prerequisiteSeconds`, errors, {
             allowNull: true,
           });
         }
+        let allSetupTimingsNumeric = true;
         for (const field of SETUP_TIMING_FIELDS) {
           if (Object.hasOwn(entry, field)) {
-            checkNonNegativeNumber(entry[field], `${path}.${field}`, errors, {
+            const ok = checkNonNegativeNumber(entry[field], `${path}.${field}`, errors, {
               allowNull: validStatus ? entry.status !== "verified" : true,
             });
+            if (!ok || typeof entry[field] !== "number") allSetupTimingsNumeric = false;
+          } else {
+            allSetupTimingsNumeric = false;
+          }
+        }
+        if (allSetupTimingsNumeric) {
+          const rawSum =
+            entry.installSeconds +
+            entry.ruleReviewSeconds +
+            entry.fixtureSetupSeconds +
+            entry.executionSeconds;
+          if (!Number.isFinite(rawSum)) {
+            errors.push(`${path}: setup timing total must be a finite number.`);
           }
         }
         const validVerified =
@@ -567,15 +588,44 @@ export function validateRuns(input, corpusValidation) {
           Object.hasOwn(trial, "staticOnly") &&
           checkBoolean(trial, "staticOnly", path, errors);
 
-        if (Object.hasOwn(trial, "expectationSeconds")) {
+        if (
+          validStatus &&
+          trial.status === "observed" &&
+          validStaticOnly &&
+          trial.staticOnly === true &&
+          validAccessLayer &&
+          trial.verifiedAccessLayer === true
+        ) {
+          errors.push(`${path}.verifiedAccessLayer: cannot be true when staticOnly is true.`);
+        }
+
+        if (corpusTask && validArm && validStatus && trial.status === "observed") {
+          const setupStatus = appSetupStatusByKey.get(`${corpusTask.appLabel}::${trial.arm}`);
+          if (setupStatus !== undefined && setupStatus !== "verified") {
+            errors.push(
+              `${path}.status: cannot be "observed" when appSetup for (appLabel, arm) is not "verified".`,
+            );
+          }
+        }
+
+        const validExpectationSeconds =
+          Object.hasOwn(trial, "expectationSeconds") &&
           checkNonNegativeNumber(trial.expectationSeconds, `${path}.expectationSeconds`, errors, {
             allowNull: true,
           });
-        }
-        if (Object.hasOwn(trial, "fixtureSeconds")) {
+        const validFixtureSeconds =
+          Object.hasOwn(trial, "fixtureSeconds") &&
           checkNonNegativeNumber(trial.fixtureSeconds, `${path}.fixtureSeconds`, errors, {
             allowNull: true,
           });
+        if (
+          validExpectationSeconds &&
+          validFixtureSeconds &&
+          typeof trial.expectationSeconds === "number" &&
+          typeof trial.fixtureSeconds === "number" &&
+          !Number.isFinite(trial.expectationSeconds + trial.fixtureSeconds)
+        ) {
+          errors.push(`${path}: task setup timing total must be a finite number.`);
         }
 
         const validFixVerified =
@@ -634,12 +684,12 @@ function computeAppSetupTotalSeconds(setup) {
   for (const field of SETUP_TIMING_FIELDS) {
     if (typeof setup[field] !== "number") return null;
   }
-  return round(
+  const total =
     setup.installSeconds +
-      setup.ruleReviewSeconds +
-      setup.fixtureSetupSeconds +
-      setup.executionSeconds,
-  );
+    setup.ruleReviewSeconds +
+    setup.fixtureSetupSeconds +
+    setup.executionSeconds;
+  return Number.isFinite(total) ? total : null;
 }
 
 function computeTaskSetupSeconds(trial) {
@@ -647,7 +697,8 @@ function computeTaskSetupSeconds(trial) {
   if (typeof trial.expectationSeconds !== "number" || typeof trial.fixtureSeconds !== "number") {
     return null;
   }
-  return round(trial.expectationSeconds + trial.fixtureSeconds);
+  const total = trial.expectationSeconds + trial.fixtureSeconds;
+  return Number.isFinite(total) ? total : null;
 }
 
 function classifyTrial(corpusTask, trial) {
@@ -743,13 +794,14 @@ function summarizeArmSetup(appLabels, setupByKey, arm) {
     }
     if (typeof setup.executionSeconds === "number") executionTimes.push(setup.executionSeconds);
 
-    const total = computeAppSetupTotalSeconds(setup);
+    const rawTotal = computeAppSetupTotalSeconds(setup);
+    const total = rawTotal === null ? null : round(rawTotal, 2);
     const withinTarget =
       setup.status === "verified" &&
-      total !== null &&
-      total < TARGET_MAX_ELAPSED_SECONDS;
-    if (setup.status === "verified" && total !== null) {
-      totalInScopeTimes.push(total);
+      rawTotal !== null &&
+      rawTotal < TARGET_MAX_ELAPSED_SECONDS;
+    if (setup.status === "verified" && rawTotal !== null) {
+      totalInScopeTimes.push(rawTotal);
     }
     if (withinTarget) counts.metWithinTarget++;
 
@@ -766,7 +818,8 @@ function summarizeArmSetup(appLabels, setupByKey, arm) {
   if (
     appLabels.length >= TARGET_REQUIRED_SAMPLE &&
     counts.missing === 0 &&
-    counts.incomplete === 0
+    counts.incomplete === 0 &&
+    counts.error === 0
   ) {
     status = counts.metWithinTarget >= TARGET_REQUIRED_MET ? "met" : "not-met";
   }
@@ -843,10 +896,12 @@ function summarizeArmTasks(corpusTasks, classifiedByKey, trialByKey, arm) {
     }
 
     if (trial) {
-      if (typeof trial.expectationSeconds === "number") expectationTimes.push(trial.expectationSeconds);
-      if (typeof trial.fixtureSeconds === "number") fixtureTimes.push(trial.fixtureSeconds);
-      if (typeof classified.taskSetupSeconds === "number") {
-        taskSetupTimes.push(classified.taskSetupSeconds);
+      if (classified.downgradeReason === null) {
+        if (typeof trial.expectationSeconds === "number") expectationTimes.push(trial.expectationSeconds);
+        if (typeof trial.fixtureSeconds === "number") fixtureTimes.push(trial.fixtureSeconds);
+        if (typeof classified.taskSetupSeconds === "number") {
+          taskSetupTimes.push(classified.taskSetupSeconds);
+        }
       }
       commandsList.push(trial.commands);
       retriesList.push(trial.retries);
@@ -1034,25 +1089,41 @@ function evaluateMilestoneGate({ corpusApps, corpusTasks, runs, arms, paired }) 
       `Only ${corpusApps.length} of ${TARGET_REQUIRED_SAMPLE} required apps in corpus.`,
     );
   }
-  const hasClean = corpusTasks.some((t) => t.caseKind === "clean");
-  const hasSeeded = corpusTasks.some((t) => t.caseKind === "seeded-regression");
-  if (!hasClean || !hasSeeded) {
-    incompleteReasons.push("Corpus must contain both clean and seeded-regression tasks.");
+  let appsMissingCleanOrRegression = 0;
+  for (const appLabel of corpusApps) {
+    const appTasks = corpusTasks.filter((t) => t.appLabel === appLabel);
+    const hasClean = appTasks.some((t) => t.caseKind === "clean");
+    const hasSeeded = appTasks.some((t) => t.caseKind === "seeded-regression");
+    if (!hasClean || !hasSeeded) {
+      appsMissingCleanOrRegression++;
+    }
+  }
+  if (appsMissingCleanOrRegression > 0) {
+    incompleteReasons.push(
+      `${appsMissingCleanOrRegression} corpus app(s) lack both a clean control and a seeded-regression task.`,
+    );
   }
   if (runs.environment.isolationConfirmed !== true) {
     incompleteReasons.push("Environment isolation is not confirmed.");
   }
 
+  for (const arm of ARMS) {
+    const armSetupCounts = arms[arm].setup.counts;
+    if (armSetupCounts.missing > 0) {
+      incompleteReasons.push(`${arm} has ${armSetupCounts.missing} missing app setup record(s).`);
+    }
+    if (armSetupCounts.incomplete > 0) {
+      incompleteReasons.push(
+        `${arm} has ${armSetupCounts.incomplete} incomplete app setup record(s).`,
+      );
+    }
+    if (armSetupCounts.error > 0) {
+      incompleteReasons.push(`${arm} has ${armSetupCounts.error} errored app setup record(s).`);
+    }
+  }
+
   const lgSetup = arms.luregate.setup;
   const lgTasks = arms.luregate.tasks;
-  if (lgSetup.counts.missing > 0) {
-    incompleteReasons.push(`Luregate has ${lgSetup.counts.missing} missing app setup record(s).`);
-  }
-  if (lgSetup.counts.incomplete > 0) {
-    incompleteReasons.push(
-      `Luregate has ${lgSetup.counts.incomplete} incomplete app setup record(s).`,
-    );
-  }
   if (lgTasks.counts.missing > 0) {
     incompleteReasons.push(`Luregate has ${lgTasks.counts.missing} missing task result(s).`);
   }
@@ -1063,6 +1134,12 @@ function evaluateMilestoneGate({ corpusApps, corpusTasks, runs, arms, paired }) 
     incompleteReasons.push(`Luregate has ${lgTasks.counts.error} errored task result(s).`);
   }
 
+  const vsDirect = paired.luregateVsDirect;
+  if (vsDirect.status === "incomplete") {
+    incompleteReasons.push(
+      "Paired comparison luregate vs direct is incomplete (missing, incomplete, or error pairs).",
+    );
+  }
   const vsCombined = paired.luregateVsCombined;
   if (vsCombined.status === "incomplete") {
     incompleteReasons.push(

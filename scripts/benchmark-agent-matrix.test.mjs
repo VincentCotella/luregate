@@ -604,11 +604,30 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
   assert.equal(report.coverage.passedWorkflows, expectedTotal);
   assert.equal(report.coverage.failedWorkflows, 0);
   assert.equal(report.coverage.coveragePct, 100);
-  assert.deepEqual(report.coverage.commandFamilies, ["check", "config", "hooks", "import", "init", "release"]);
+  assert.deepEqual(report.coverage.commandFamilies, ["check", "config", "hooks", "import", "init", "release", "rule"]);
   assert.deepEqual(report.coverage.agentStatesCovered, ["error", "finding", "incomplete", "ok", "ok-with-skips"]);
   assert.deepEqual(report.coverage.exitCodesCovered, [0, 1, 2]);
   assert.equal(report.budgets.ok, true);
   assert.equal(report.baselineComparison, null);
+
+  // Confirm Milestone A read-rule workflows cover preview, dry-run review, disposable confirm-save, and overwrite refusal.
+  const ruleExpected = [
+    ["rule-preview", 0, "ok", true],
+    ["rule-review-dry-run", 0, "ok", true],
+    ["rule-review-confirm-save", 0, "ok", false],
+    ["rule-review-refuse-overwrite", 2, "error", true],
+  ];
+  for (const [id, exitCode, outcome, zeroWrites] of ruleExpected) {
+    const wf = report.workflows.find((entry) => entry.id === id);
+    assert.ok(wf, `Expected workflow ${id} in matrix report`);
+    assert.equal(wf.ok, true, `${id}: ${wf.failures.join("; ")}`);
+    assert.equal(wf.expected.exitCode, exitCode);
+    assert.equal(wf.expected.outcome, outcome);
+    assert.equal(wf.expected.zeroWrites, zeroWrites);
+    assert.equal(wf.samples[0].exitCode, exitCode);
+    assert.equal(wf.samples[0].outcome, outcome);
+    assert.equal(wf.samples[0].stderrBytes, 0);
+  }
 
   // Confirm all Decoy-required release workflows are present with expected codes and outcomes.
   const decoyReleaseExpected = [
@@ -629,8 +648,8 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
     assert.equal(wf.samples[0].stderrBytes, 0);
   }
 
-  // Older baselines without Decoy release workflows remain comparable without failing.
-  const decoyIds = decoyReleaseExpected.map(([id]) => id);
+  // Older baselines without Decoy release or rule workflows remain comparable without failing.
+  const addedIds = [...decoyReleaseExpected.map(([id]) => id), ...ruleExpected.map(([id]) => id)];
   const legacyBaseline = {
     schemaVersion: "1.0",
     generatedAt: "2026-12-01T00:00:00.000Z",
@@ -638,7 +657,7 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
     exitCode: 0,
     versions: { cli: "0.1.0" },
     workflows: report.workflows
-      .filter((wf) => !decoyIds.includes(wf.id))
+      .filter((wf) => !addedIds.includes(wf.id))
       .map((wf) => ({
         id: wf.id,
         ok: true,
@@ -652,7 +671,7 @@ test("runAgentMatrixBenchmark executes the full workflow matrix (--samples 1) wi
   const legacyCmp = compareBaseline(report.workflows, legacyBaseline);
   assert.equal(legacyCmp.ok, true);
   assert.deepEqual(legacyCmp.missingWorkflows, []);
-  assert.deepEqual(legacyCmp.addedWorkflows, decoyIds);
+  assert.deepEqual(legacyCmp.addedWorkflows, addedIds);
 
   for (const wf of report.workflows) {
     assert.equal(wf.ok, true, `${wf.id}: ${wf.failures.join("; ")}`);

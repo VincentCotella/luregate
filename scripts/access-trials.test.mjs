@@ -408,3 +408,260 @@ test("neither unsupported controls nor a setup at exactly five minutes count as 
   for (const setup of runs.appSetups) setup.executionSeconds = 165;
   assert.equal(aggregateAccessTrials(corpus, runs).arms.luregate.setup.counts.metWithinTarget, 0);
 });
+
+test("requires clean and seeded-regression tasks for every corpus app, not only globally", () => {
+  const corpus = makeSyntheticCorpus({ appCount: 5 });
+  // Remove seeded-regression from app-05 while keeping regressions on apps 01-04.
+  corpus.apps[4].tasks = corpus.apps[4].tasks.filter((t) => t.caseKind !== "seeded-regression");
+  const runs = makeSyntheticRuns(corpus);
+  for (const trial of runs.trials) {
+    if (trial.taskLabel === "app-01-reg" && trial.arm === "combined") {
+      Object.assign(trial, {
+        observedVerdict: "pass",
+        fixVerified: false,
+        timeToVerifiedFixSeconds: null,
+      });
+    }
+  }
+  const summary = aggregateAccessTrials(corpus, runs);
+  assert.equal(summary.milestoneGate.status, "incomplete");
+  assert.match(
+    summary.milestoneGate.incompleteReasons.join("\n"),
+    /1 corpus app\(s\) lack both a clean control and a seeded-regression task/,
+  );
+
+  const missingCleanCorpus = makeSyntheticCorpus({ appCount: 5 });
+  missingCleanCorpus.apps[0].tasks = missingCleanCorpus.apps[0].tasks.filter(
+    (t) => t.caseKind !== "clean",
+  );
+  const missingCleanRuns = makeSyntheticRuns(missingCleanCorpus);
+  for (const trial of missingCleanRuns.trials) {
+    if (trial.taskLabel === "app-01-reg" && trial.arm === "combined") {
+      Object.assign(trial, {
+        observedVerdict: "pass",
+        fixVerified: false,
+        timeToVerifiedFixSeconds: null,
+      });
+    }
+  }
+  assert.equal(aggregateAccessTrials(missingCleanCorpus, missingCleanRuns).milestoneGate.status, "incomplete");
+});
+
+test("blocks criteria-met on missing or errored direct/combined setups and missing direct trials", () => {
+  const corpus = makeSyntheticCorpus({ appCount: 5 });
+  const makeWinningRuns = () => {
+    const r = makeSyntheticRuns(corpus);
+    for (const trial of r.trials) {
+      if (trial.taskLabel === "app-01-reg" && trial.arm === "combined") {
+        Object.assign(trial, {
+          observedVerdict: "pass",
+          fixVerified: false,
+          timeToVerifiedFixSeconds: null,
+        });
+      }
+    }
+    return r;
+  };
+
+  // Missing direct trials
+  const missingDirectTrials = makeWinningRuns();
+  missingDirectTrials.trials = missingDirectTrials.trials.filter((t) => t.arm !== "direct");
+  const missingDirectTrialsSummary = aggregateAccessTrials(corpus, missingDirectTrials);
+  assert.equal(missingDirectTrialsSummary.paired.luregateVsDirect.status, "incomplete");
+  assert.equal(missingDirectTrialsSummary.milestoneGate.status, "incomplete");
+
+  // Missing direct setups
+  const missingDirectSetups = makeWinningRuns();
+  missingDirectSetups.appSetups = missingDirectSetups.appSetups.filter((s) => s.arm !== "direct");
+  assert.equal(aggregateAccessTrials(corpus, missingDirectSetups).milestoneGate.status, "incomplete");
+
+  // Missing combined setup
+  const missingCombinedSetup = makeWinningRuns();
+  missingCombinedSetup.appSetups = missingCombinedSetup.appSetups.filter(
+    (s) => !(s.appLabel === "app-05" && s.arm === "combined"),
+  );
+  assert.equal(aggregateAccessTrials(corpus, missingCombinedSetup).milestoneGate.status, "incomplete");
+
+  // Setup error on luregate with 4/5 verified < 300s must yield incomplete-sample and incomplete gate.
+  const luregateSetupError = makeWinningRuns();
+  for (const setup of luregateSetupError.appSetups) {
+    if (setup.appLabel === "app-05" && setup.arm === "luregate") {
+      Object.assign(setup, {
+        status: "error",
+        verifiedAccessResult: false,
+        installSeconds: null,
+        ruleReviewSeconds: null,
+        fixtureSetupSeconds: null,
+        executionSeconds: null,
+      });
+    }
+  }
+  for (const trial of luregateSetupError.trials) {
+    if (trial.taskLabel.startsWith("app-05-") && trial.arm === "luregate") {
+      Object.assign(trial, {
+        status: "error",
+        observedVerdict: null,
+        fixVerified: false,
+        timeToVerifiedFixSeconds: null,
+      });
+    }
+  }
+  const setupErrorSummary = aggregateAccessTrials(corpus, luregateSetupError);
+  assert.equal(setupErrorSummary.arms.luregate.setup.counts.error, 1);
+  assert.equal(setupErrorSummary.arms.luregate.setup.target.status, "incomplete-sample");
+  assert.equal(setupErrorSummary.milestoneGate.status, "incomplete");
+
+  // Setup error on direct arm also blocks criteria-met.
+  const directSetupError = makeWinningRuns();
+  for (const setup of directSetupError.appSetups) {
+    if (setup.appLabel === "app-05" && setup.arm === "direct") {
+      Object.assign(setup, {
+        status: "error",
+        verifiedAccessResult: false,
+      });
+    }
+  }
+  for (const trial of directSetupError.trials) {
+    if (trial.taskLabel.startsWith("app-05-") && trial.arm === "direct") {
+      Object.assign(trial, {
+        status: "error",
+        observedVerdict: null,
+        fixVerified: false,
+        timeToVerifiedFixSeconds: null,
+      });
+    }
+  }
+  const directErrorSummary = aggregateAccessTrials(corpus, directSetupError);
+  assert.equal(directErrorSummary.arms.direct.setup.target.status, "incomplete-sample");
+  assert.equal(directErrorSummary.milestoneGate.status, "incomplete");
+});
+
+test("evaluates strict <300s setup target on unrounded sums before display rounding", () => {
+  const corpus = makeSyntheticCorpus({ appCount: 5 });
+  const runs = makeSyntheticRuns(corpus);
+  for (const setup of runs.appSetups) {
+    if (setup.arm !== "luregate") continue;
+    // install(40) + ruleReview(50) + fixtureSetup(45) = 135
+    if (setup.appLabel === "app-01") setup.executionSeconds = 164.996; // raw 299.996 < 300 (rounds to 300)
+    else if (setup.appLabel === "app-02") setup.executionSeconds = 165; // raw 300 (not < 300)
+    else if (setup.appLabel === "app-03") setup.executionSeconds = 165.004; // raw 300.004 (rounds to 300, not < 300)
+    else if (setup.appLabel === "app-04") setup.executionSeconds = 164.999; // raw 299.999 < 300 (rounds to 300)
+    else setup.executionSeconds = 200; // raw 335
+  }
+  const summary = aggregateAccessTrials(corpus, runs);
+  const byApp = Object.fromEntries(summary.arms.luregate.setup.apps.map((a) => [a.appLabel, a]));
+  assert.equal(byApp["app-01"].withinTarget, true);
+  assert.equal(byApp["app-02"].withinTarget, false);
+  assert.equal(byApp["app-03"].withinTarget, false);
+  assert.equal(byApp["app-04"].withinTarget, true);
+  assert.equal(byApp["app-05"].withinTarget, false);
+  assert.equal(summary.arms.luregate.setup.counts.metWithinTarget, 2);
+  assert.equal(summary.arms.luregate.setup.target.status, "not-met");
+});
+
+test("rejects contradictory setup/trial combinations and non-finite timing sums", () => {
+  const corpus = makeSyntheticCorpus({ appCount: 1 });
+  const corpusCheck = validateCorpus(corpus);
+
+  // observed trial with both staticOnly: true and verifiedAccessLayer: true
+  const staticAndVerified = makeSyntheticRuns(corpus);
+  Object.assign(staticAndVerified.trials[0], {
+    status: "observed",
+    staticOnly: true,
+    verifiedAccessLayer: true,
+  });
+  assert.match(
+    validateRuns(staticAndVerified, corpusCheck).errors.join("\n"),
+    /cannot be true when staticOnly is true/,
+  );
+
+  // observed trial when appSetup for same (appLabel, arm) is not verified
+  for (const badStatus of ["incomplete", "unsupported", "error"]) {
+    const contradictory = makeSyntheticRuns(corpus);
+    Object.assign(contradictory.appSetups[0], {
+      status: badStatus,
+      verifiedAccessResult: false,
+    });
+    assert.match(
+      validateRuns(contradictory, corpusCheck).errors.join("\n"),
+      /cannot be "observed" when appSetup/,
+    );
+  }
+
+  // Non-finite setup timing total overflow
+  const setupOverflow = makeSyntheticRuns(corpus);
+  Object.assign(setupOverflow.appSetups[0], {
+    installSeconds: 1e308,
+    ruleReviewSeconds: 1e308,
+  });
+  assert.match(
+    validateRuns(setupOverflow, corpusCheck).errors.join("\n"),
+    /setup timing total must be a finite number/,
+  );
+
+  // Non-finite task setup timing total overflow
+  const taskOverflow = makeSyntheticRuns(corpus);
+  Object.assign(taskOverflow.trials[0], {
+    expectationSeconds: 1e308,
+    fixtureSeconds: 1e308,
+  });
+  assert.match(
+    validateRuns(taskOverflow, corpusCheck).errors.join("\n"),
+    /task setup timing total must be a finite number/,
+  );
+});
+
+test("excludes downgraded static-only trials from task setupSeconds metrics", () => {
+  const corpus = makeSyntheticCorpus({ appCount: 1 });
+  const runs = makeSyntheticRuns(corpus);
+  for (const trial of runs.trials) {
+    if (trial.arm === "direct" && trial.taskLabel === "app-01-clean") {
+      Object.assign(trial, {
+        staticOnly: true,
+        verifiedAccessLayer: false,
+        expectationSeconds: 999,
+        fixtureSeconds: 999,
+      });
+    }
+  }
+  const summary = aggregateAccessTrials(corpus, runs);
+  assert.equal(summary.arms.direct.tasks.counts.downgradedStaticOrUnverified, 1);
+  assert.equal(summary.arms.direct.tasks.setupSeconds.expectation.max, 20);
+  assert.equal(summary.arms.direct.tasks.setupSeconds.fixture.max, 15);
+  assert.equal(summary.arms.direct.tasks.setupSeconds.total.max, 35);
+});
+
+test("never leaks unvalidated unexpected field keys in validation errors or CLI stderr", () => {
+  const sentinelKey = "sk_live_UNVALIDATED_LEAK_SENTINEL_98765";
+  const corpus = makeSyntheticCorpus({ appCount: 1 });
+  const corpusCheck = validateCorpus({ ...corpus, [sentinelKey]: true });
+  assert.equal(corpusCheck.ok, false);
+  assert.doesNotMatch(corpusCheck.errors.join("\n"), new RegExp(sentinelKey));
+
+  const validCorpus = makeSyntheticCorpus({ appCount: 1 });
+  const validCorpusCheck = validateCorpus(validCorpus);
+  const runs = makeSyntheticRuns(validCorpus);
+  runs.trials[0] = { ...runs.trials[0], [sentinelKey]: "secret" };
+  const runsCheck = validateRuns(runs, validCorpusCheck);
+  assert.equal(runsCheck.ok, false);
+  assert.doesNotMatch(runsCheck.errors.join("\n"), new RegExp(sentinelKey));
+
+  const dir = mkdtempSync(join(tmpdir(), "luregate-access-trials-leak-"));
+  try {
+    const corpusPath = join(dir, "corpus.json");
+    const runsPath = join(dir, "runs.json");
+    writeFileSync(corpusPath, JSON.stringify(validCorpus));
+    writeFileSync(runsPath, JSON.stringify(runs));
+    let out = "";
+    let err = "";
+    const code = runCli(
+      ["--corpus", corpusPath, "--runs", runsPath],
+      { out: (s) => (out += s), err: (s) => (err += s) },
+    );
+    assert.equal(code, 2);
+    assert.equal(out, "");
+    assert.doesNotMatch(err, new RegExp(sentinelKey));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
