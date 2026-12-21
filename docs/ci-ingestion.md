@@ -106,8 +106,25 @@ Run the acceptance suite offline:
 ```bash
 npm run build
 npm run typecheck
-node --test scripts/json-schemas.test.mjs packages/core/dist/**/*.test.js packages/cli/dist/check.test.js
+node --test scripts/json-schemas.test.mjs scripts/verify-ci-exports.test.mjs packages/core/dist/**/*.test.js packages/cli/dist/check.test.js
 ```
+
+Use [`scripts/verify-ci-exports.mjs`](../scripts/verify-ci-exports.mjs) to verify single-execution offline CLI exports (`--sarif-out`, `--gitlab-sast-out`, and optional `--markdown-out` / `--json-out`) and simulate DefectDojo-style reimport deduplication:
+
+```bash
+node scripts/verify-ci-exports.mjs \
+  --sarif luregate.sarif \
+  --gitlab gl-sast-report.json \
+  --previous-sarif baseline.sarif \
+  --previous-gitlab baseline-gitlab.json \
+  --markdown report.md \
+  --report-json report.json \
+  --json
+```
+
+Optional `--expect-stable` fails with exit code `1` if baseline and current fingerprints differ. The verifier runs strictly offline with zero network calls, refuses symlinks and malformed JSON (exit `2`), and fails closed (exit `1`) without echoing matched secret values on schema failures, cross-format or JSON-report fingerprint mismatches, unredacted secret patterns, or unexpected fingerprint drift.
+
+[`scripts/verify-ci-exports.test.mjs`](../scripts/verify-ci-exports.test.mjs) runs the built CLI (`luregate check --offline`) against temporary synthetic fixtures to verify single-execution multi-format export, cross-checkout fingerprint stability, DefectDojo reimport transitions (`deduplicated`, `opened`, `closed`), and fail-closed rejection of tampered fingerprints, secret leaks, symlinks, and invalid JSON.
 
 [`packages/core/src/ci-ingestion.test.ts`](../packages/core/src/ci-ingestion.test.ts) verifies:
 
