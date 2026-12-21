@@ -122,26 +122,49 @@ variables are inlined at build time: redeploy after changing `LUREGATE_DECOY_ORI
 Milestone 6 requires **separate runtime compatibility tests for native Edge support**. This page
 separates what has been verified from what has not.
 
+### Compatibility Matrix
+
+| Runtime / Suite | Status | What Is Verified | What Remains Pending |
+| --- | --- | --- | --- |
+| **Node.js Web Fetch** (`kits/edge/edge-kits.test.mjs`) | **Verified** | Static portability across all 3 `.mjs` kit sources: zero `node:*` imports, zero bare Node built-in imports (`fs`, `http`, `https`, `path`, `crypto`, `child_process`, etc.), zero `process.env` / `process.*` / `globalThis.process` / `global.*` reads, zero `Buffer` references, zero `require(`, zero `__dirname`/`__filename`, zero `console.*` logging, zero `eval`/`new Function`, relative imports only, frozen exports. Functional parity across `cloudflare-worker.mjs`, `vercel-edge-middleware.mjs`, and `luregate-edge.mjs`: private/metrics `403` + `no-store` (case, slashes, percent-encoding, dot segments, malformed encoding, HTTP methods), `Cache-Control: no-store` & `Set-Cookie` removal across `200`/`204`/`301`/`302`/`307`/`308`/`403`/`404`/`429`/`500`/`503`, `502`/`504` timeout/abort/error handling with no leaked internal URLs/headers/tokens, spoofed forwarding headers & all 9 hop-by-hop headers, oversized/traversal/slash-confusion paths, disabled/unset `decoyOrigin` fail-closed routing, streaming bodies, and `passthrough` hook behavior. | Does not exercise native Edge runtime sandboxes, TLS/origin egress, framework adapters, or platform limits. |
+| **Local Cloudflare `workerd`** (`kits/edge/workerd-test/workerd.test.mjs`) | **Optional suite passed on `2026-12-20`** (isolated; not in root `npm test`) | Verbatim `cloudflare-worker.mjs` + `luregate-edge.mjs` under local `workerd` `1.20261217.1` against mock loopback origins with no external egress (11/11 passing; see details below). | Not re-run during Node.js Web Fetch checks; does not cover hosted Wrangler deployment, real hostnames, TLS, or Cloudflare Tunnels. |
+| **Cloudflare Workers hosted** (`wrangler dev`, `wrangler deploy`) | **Unverified — not yet been executed** | None. | Real hostname route binding, origin reachability behind `fetch(request)`, Tunnel / private network access to Decoy, platform CPU/wall-time limits, service bindings (not implemented). |
+| **Vercel Edge Runtime** (Next.js `middleware.js`) | **Unverified — not yet been executed** | None. | Build-time `process.env` inlining in user wrapper, `NextResponse.next()` via `passthrough`, `matcher` coverage for case/duplicate-slash variants, header guards, timeout and body streaming on Vercel Edge. |
+| **Deno Deploy** | **Unverified — not yet been executed** | None. | No entry point is shipped; a thin wrapper plus the full compatibility matrix would be required before any claim. |
+
 ### Tested — Node.js simulated Web-Fetch runtime
 
 [`edge-kits.test.mjs`](../kits/edge/edge-kits.test.mjs) runs on Node.js (`undici` `Request`/`Response`,
-`fetch` injected per invocation). It covers, for **both** entry points:
+`fetch` injected per invocation). It covers `cloudflare-worker.mjs`, `vercel-edge-middleware.mjs`, and
+the shared routing core `luregate-edge.mjs` directly:
 
-- static checks on every kit source: valid ES module, no `node:` import, no `process.env`/`process.*`,
-  no `Buffer`, no `require(`, no `__dirname`/`__filename`, relative imports only;
-- `403` + `Cache-Control: no-store` + zero upstream calls for every private route (casing, trailing
-  slash, duplicate slashes, percent-encoding, dot segments, subpaths, GET/POST/HEAD);
+- static portability checks on every non-test `.mjs` kit source (discovered dynamically): valid ES module,
+  no `node:*` or bare Node built-in import (`fs`, `http`, `path`, `crypto`, `child_process`, etc.), no
+  `process.env`/`process.*`/`globalThis.process`/`global.*` reads, no `Buffer`, no `require(`, no
+  `__dirname`/`__filename`, no `console.*` logging, no `eval`/`new Function`, relative imports only,
+  and frozen exported constants with shared re-export identity;
+- `403` + `Cache-Control: no-store` + zero upstream calls for every private and metrics route (casing,
+  trailing slash, duplicate slashes, percent-encoding, dot segments, subpaths, malformed encoding,
+  GET/POST/HEAD/OPTIONS);
 - exact stripping of the 8 sensitive headers (including lowercase duplicates), preservation of other
-  headers, `X-Luregate-Public-Proxy: 1` overwriting client-supplied values, transport headers dropped;
-- `/decoy/*` forwarded only to the Decoy origin with method, query, body and `redirect: "manual"`;
-  every other path passed through with cookies and `Authorization` intact;
-- `504` on timeout (abort signal observed by the upstream), `502` on network failure and on
-  missing/malformed Decoy origin, `502`/`504` bodies exactly `{"error":"..."}` with no internal host,
-  no secret and no stack trace;
-- `Set-Cookie` (multi-value) removed and `Cache-Control: no-store` enforced on `200`, `403` and `503`
-  Decoy responses with bodies intact; unrelated upstream headers preserved;
-- business application availability and header integrity during a Decoy outage, with and without
-  `appOrigin`; `passthrough` hook delegation for the Vercel factory.
+  headers, `X-Luregate-Public-Proxy: 1` overwriting spoofed client values, all 9 hop-by-hop/transport
+  headers dropped on Decoy and `appOrigin` requests, spoofed forwarding/URL headers unable to redirect
+  externally or bypass private route blocking, and oversized/deep-traversal/slash-confusion paths handled
+  safely without crashing;
+- `/decoy/*` forwarded only to the Decoy origin with method, case-sensitive percent-encoded paths,
+  query, streaming `ReadableStream` bodies (`duplex: "half"`), and `redirect: "manual"`; every other
+  path passed through with cookies and `Authorization` intact;
+- `504` on timeout (live `AbortSignal` observed aborting) and `502` on network/type errors or
+  disabled/missing/malformed Decoy origin (`undefined`, `null`, `""`, `"   "`, invalid URLs), with
+  `Cache-Control: no-store` and exact `{"error":"..."}` bodies leaking no internal host, header, token,
+  error class or stack trace;
+- `Set-Cookie` (multi-value) removed and `Cache-Control: no-store` enforced on `200`, `204`, `301`,
+  `302`, `307`, `308`, `403`, `404`, `429`, `500`, and `503` (Decoy kill-switch) responses with bodies
+  and `Retry-After`/`Location` preserved; unrelated upstream headers preserved;
+- business application availability and header integrity during a Decoy outage or disabled Decoy
+  config (no separate boolean kill-switch exists in the kit; disabling is done by unsetting
+  `decoyOrigin` / `LUREGATE_DECOY_ORIGIN`), with and without `appOrigin`; `passthrough` hook delegation
+  and options snapshotting for the Vercel factory.
 
 ### Tested — local Cloudflare `workerd` runtime
 

@@ -1,22 +1,28 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import cloudflareWorker from "./cloudflare-worker.mjs";
+import cloudflareWorker, {
+  handleLuregateEdgeRequest as cloudflareHandleRequest,
+} from "./cloudflare-worker.mjs";
 import {
   DEFAULT_DECOY_TIMEOUT_MS,
   MAX_DECOY_TIMEOUT_MS,
   PRIVATE_ROUTE_PATTERNS,
   PUBLIC_PROXY_MARKER_HEADER,
   SENSITIVE_REQUEST_HEADERS,
+  handleLuregateEdgeRequest,
   isPrivateRoute,
   normalizePathname,
   resolveTimeoutMs,
 } from "./luregate-edge.mjs";
-import { createLuregateEdgeMiddleware } from "./vercel-edge-middleware.mjs";
+import {
+  createLuregateEdgeMiddleware,
+  handleLuregateEdgeRequest as vercelHandleRequest,
+} from "./vercel-edge-middleware.mjs";
 
 const kitDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(kitDir, "..", "..");
@@ -41,6 +47,67 @@ const STRIPPED_HEADERS = [
 ];
 
 const KIT_SOURCES = ["luregate-edge.mjs", "cloudflare-worker.mjs", "vercel-edge-middleware.mjs"];
+
+const NODE_BUILTIN_MODULES = new Set([
+  "assert",
+  "async_hooks",
+  "buffer",
+  "child_process",
+  "cluster",
+  "console",
+  "constants",
+  "crypto",
+  "dgram",
+  "diagnostics_channel",
+  "dns",
+  "domain",
+  "events",
+  "fs",
+  "http",
+  "http2",
+  "https",
+  "inspector",
+  "module",
+  "net",
+  "os",
+  "path",
+  "perf_hooks",
+  "process",
+  "punycode",
+  "querystring",
+  "readline",
+  "repl",
+  "stream",
+  "string_decoder",
+  "timers",
+  "tls",
+  "trace_events",
+  "tty",
+  "url",
+  "util",
+  "v8",
+  "vm",
+  "wasi",
+  "worker_threads",
+  "zlib",
+]);
+
+// Exact transport/hop-by-hop headers stripped by luregate-edge.mjs.
+const HOP_BY_HOP_HEADERS = [
+  "host",
+  "connection",
+  "keep-alive",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "proxy-connection",
+  "content-length",
+];
+
+function stripJsComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+}
 
 function readKit(name) {
   return readFileSync(join(kitDir, name), "utf8");
@@ -133,6 +200,11 @@ const SUBJECTS = [
     invoke: (request, config, fetchImpl) =>
       withGlobalFetch(fetchImpl, () => createLuregateEdgeMiddleware(config)(request)),
   },
+  {
+    name: "Shared routing core (handleLuregateEdgeRequest)",
+    invoke: (request, config, fetchImpl) =>
+      withGlobalFetch(fetchImpl, () => handleLuregateEdgeRequest(request, config)),
+  },
 ];
 
 async function run(subject, { path, init, config = {}, route }) {
@@ -182,6 +254,32 @@ const PRIVATE_PATHS = [
   "/decoy/%2E%2E/health",
 ];
 
+const METRICS_PRIVATE_PATHS = [
+  "/metrics",
+  "/metrics/",
+  "/METRICS",
+  "/METRICS/",
+  "/metrics/prom",
+  "/%6detrics",
+  "/m%65trics",
+  "/%6d%65%74%72%69%63%73/",
+  "/%2Fmetrics",
+  "/decoy/metrics",
+  "/decoy/metrics/",
+  "/DECOY/METRICS/",
+  "/DEC%4FY/MET%52ICS",
+  "/decoy/%6detrics",
+  "/decoy/metrics%2F",
+  "/decoy/metrics%2Fsub",
+  "/decoy/x/../metrics",
+  "/decoy/%2E%2E/metrics",
+  "/decoy//metrics//",
+  "/metrics/%E0%A4%A",
+  "/decoy/metrics/%zz",
+];
+
+const DISABLED_DECOY_ORIGINS = [undefined, null, "", "   "];
+
 const DECOY_PATHS = [
   ["/decoy/beacon", `${DECOY_ORIGIN}/decoy/beacon`],
   ["/decoy/beacon?probe=1&x=2", `${DECOY_ORIGIN}/decoy/beacon?probe=1&x=2`],
@@ -217,6 +315,51 @@ describe("Edge kits — static Web Fetch API guarantees", () => {
       assert.equal(check.status, 0, `${file}: node --check failed:\n${check.stderr}`);
     });
   }
+
+  test("KIT_SOURCES covers every non-test .mjs module in kits/edge/", () => {
+    const discovered = readdirSync(kitDir)
+      .filter((name) => name.endsWith(".mjs") && !name.endsWith(".test.mjs"))
+      .sort();
+    assert.deepEqual(discovered, [...KIT_SOURCES].sort());
+  });
+
+  for (const file of KIT_SOURCES) {
+    test(`${file} has zero bare Node built-in imports, process.env reads, Buffer refs, logging, or eval`, () => {
+      const source = readKit(file);
+      const code = stripJsComments(source);
+
+      const specifiers = [
+        ...code.matchAll(/\bimport\s+(?:[^"';]*?\s+from\s+)?["']([^"']+)["']/g),
+        ...code.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g),
+        ...code.matchAll(/\bexport\s+[^;]*?\s+from\s+["']([^"']+)["']/g),
+        ...code.matchAll(/\brequire\s*\(\s*["']([^"']+)["']\s*\)/g),
+      ].map((match) => match[1]);
+
+      for (const specifier of specifiers) {
+        assert.equal(specifier.startsWith("node:"), false, `${file}: forbidden node: import "${specifier}"`);
+        const rootName = specifier.split("/")[0];
+        assert.equal(
+          NODE_BUILTIN_MODULES.has(rootName),
+          false,
+          `${file}: forbidden Node built-in import "${specifier}"`,
+        );
+      }
+
+      assert.doesNotMatch(code, /\bprocess(?:\s*\?\.|\s*\.|\s*\[)/, `${file}: reads process.* / process.env`);
+      assert.doesNotMatch(code, /\bglobalThis\s*\.\s*process\b/, `${file}: reads globalThis.process`);
+      assert.doesNotMatch(code, /\bglobal\s*\./, `${file}: reads Node global.*`);
+      assert.doesNotMatch(code, /\bBuffer\b/, `${file}: references Buffer`);
+      assert.doesNotMatch(code, /\bconsole\s*\./, `${file}: writes to console (must log nothing)`);
+      assert.doesNotMatch(code, /\beval\s*\(|\bnew\s+Function\s*\(/, `${file}: uses dynamic code generation`);
+    });
+  }
+
+  test("exported constants are frozen and both entry files re-export the shared core", () => {
+    assert.equal(Object.isFrozen(SENSITIVE_REQUEST_HEADERS), true);
+    assert.equal(Object.isFrozen(PRIVATE_ROUTE_PATTERNS), true);
+    assert.equal(cloudflareHandleRequest, handleLuregateEdgeRequest);
+    assert.equal(vercelHandleRequest, handleLuregateEdgeRequest);
+  });
 
   test("core constants mirror the Nginx/Traefik/Caddy kits exactly", () => {
     assert.deepEqual(
@@ -264,12 +407,23 @@ describe("Edge kits — static Web Fetch API guarantees", () => {
 
   test("resolveTimeoutMs defaults to 5000 ms, accepts env strings and clamps", () => {
     assert.equal(resolveTimeoutMs(undefined), 5000);
+    assert.equal(resolveTimeoutMs(null), 5000);
     assert.equal(resolveTimeoutMs(""), 5000);
     assert.equal(resolveTimeoutMs("garbage"), 5000);
+    assert.equal(resolveTimeoutMs("0"), 5000);
+    assert.equal(resolveTimeoutMs(0), 5000);
     assert.equal(resolveTimeoutMs(-5), 5000);
+    assert.equal(resolveTimeoutMs("-10"), 5000);
+    assert.equal(resolveTimeoutMs("NaN"), 5000);
+    assert.equal(resolveTimeoutMs(Number.NaN), 5000);
+    assert.equal(resolveTimeoutMs("Infinity"), 5000);
+    assert.equal(resolveTimeoutMs(Number.POSITIVE_INFINITY), 5000);
+    assert.equal(resolveTimeoutMs(1), 1);
     assert.equal(resolveTimeoutMs("250"), 250);
     assert.equal(resolveTimeoutMs(1234.9), 1234);
+    assert.equal(resolveTimeoutMs("30000"), MAX_DECOY_TIMEOUT_MS);
     assert.equal(resolveTimeoutMs("999999"), MAX_DECOY_TIMEOUT_MS);
+    assert.equal(resolveTimeoutMs(MAX_DECOY_TIMEOUT_MS + 1), MAX_DECOY_TIMEOUT_MS);
   });
 
   test("README and docs exist and document deployment, removal and the untested native runtimes", () => {
@@ -290,6 +444,9 @@ describe("Edge kits — static Web Fetch API guarantees", () => {
       assert.match(text, /not yet been executed/, `${label}: must state that native runtime tests were not executed`);
       assert.match(text, /Node\.js/, `${label}: must state that tests run on Node.js only`);
     }
+    assert.match(docs, /Compatibility Matrix/i, "docs/edge-routing.md: must include a compatibility matrix");
+    assert.match(docs, /process\.env/, "docs/edge-routing.md: must list static portability checks");
+    assert.match(docs, /Buffer/, "docs/edge-routing.md: must list Buffer portability check");
     assert.equal(statSync(join(kitDir, "README.md")).size > 0, true);
   });
 });
@@ -422,14 +579,17 @@ for (const subject of SUBJECTS) {
     });
 
     test("fails closed with 502 when the Decoy origin is missing or malformed", async () => {
-      for (const decoyOrigin of [undefined, "", "not a url", "ftp://decoy.example", "http://decoy.example/base", "http://user:pw@decoy.example"]) {
+      for (const decoyOrigin of [undefined, "", "not a url", "ftp://decoy.example", "javascript:alert(1)", "data:text/plain,x", "http://decoy.example/base", "http://decoy.example?x=1", "http://decoy.example#frag", "http://user:pw@decoy.example"]) {
         const { response, body, calls } = await run(subject, {
           path: "/decoy/beacon",
           config: { decoyOrigin },
         });
         assert.equal(response.status, 502, `origin ${String(decoyOrigin)}`);
+        assert.equal(response.headers.get("cache-control"), "no-store", `origin ${String(decoyOrigin)}`);
+        assert.equal(response.headers.get("content-type"), "application/json", `origin ${String(decoyOrigin)}`);
         assert.equal(body, '{"error":"Bad gateway"}', `origin ${String(decoyOrigin)}`);
         assert.equal(calls.length, 0, `origin ${String(decoyOrigin)} must not hit any upstream`);
+        assertNoInternalLeak(response, body);
       }
     });
 
@@ -521,6 +681,284 @@ for (const subject of SUBJECTS) {
       await run(subject, { path: "/decoy/beacon" });
       assert.equal(globalThis.fetch, original);
     });
+
+    test("denies private metrics variants (case, trailing slash, percent-encoding, malformed encoding, methods) with 403 + no-store", async () => {
+      for (const path of METRICS_PRIVATE_PATHS) {
+        for (const method of ["GET", "POST", "HEAD", "OPTIONS"]) {
+          const { response, body, calls } = await run(subject, {
+            path,
+            init: method === "POST" ? { method, body: "{}" } : { method },
+          });
+          assert.equal(response.status, 403, `${method} ${path} must be 403`);
+          assert.equal(response.headers.get("cache-control"), "no-store", `${method} ${path}`);
+          assert.equal(response.headers.get("content-type"), "application/json", `${method} ${path}`);
+          if (method !== "HEAD") {
+            assert.equal(body, '{"error":"Forbidden"}', `${method} ${path}`);
+          }
+          assert.equal(calls.length, 0, `${method} ${path} must not call any upstream`);
+        }
+      }
+    });
+
+    test("forces Cache-Control: no-store and strips Set-Cookie on redirects, 204, and error responses from Decoy", async () => {
+      for (const status of [301, 302, 307, 308]) {
+        const { response, calls } = await run(subject, {
+          path: "/decoy/beacon",
+          route: routeByOrigin({
+            decoy: () =>
+              decoyResponse(status, "", {
+                location: "https://external.example/redirect",
+                "cache-control": "public, max-age=86400",
+              }),
+          }),
+        });
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].redirect, "manual", `status ${status} must not be followed`);
+        assert.equal(response.status, status);
+        assert.equal(response.headers.get("location"), "https://external.example/redirect");
+        assert.equal(response.headers.get("cache-control"), "no-store", `status ${status}`);
+        assert.equal(response.headers.get("set-cookie"), null, `status ${status}`);
+      }
+
+      const empty = await run(subject, {
+        path: "/decoy/beacon",
+        route: routeByOrigin({
+          decoy: () => {
+            const headers = new Headers({ "cache-control": "public, max-age=600" });
+            headers.append("set-cookie", "canary=1; Path=/");
+            return new Response(null, { status: 204, headers });
+          },
+        }),
+      });
+      assert.equal(empty.response.status, 204);
+      assert.equal(empty.response.headers.get("cache-control"), "no-store");
+      assert.equal(empty.response.headers.get("set-cookie"), null);
+
+      for (const status of [404, 429, 500]) {
+        const { response, body } = await run(subject, {
+          path: "/decoy/beacon",
+          route: routeByOrigin({
+            decoy: () => new Response(`{"status":${status}}`, { status, headers: { "content-type": "application/json" } }),
+          }),
+        });
+        assert.equal(response.status, status);
+        assert.equal(body, `{"status":${status}}`);
+        assert.equal(response.headers.get("cache-control"), "no-store", `status ${status}`);
+      }
+    });
+
+    test("upstream TypeError and secret-bearing abort failures fail closed without leaking URLs, headers, or tokens", async () => {
+      const secretToken = `Bearer ${SYNTHETIC_SECRET}`;
+      const typeErr = await run(subject, {
+        path: "/decoy/beacon",
+        route: routeByOrigin({
+          decoy: () =>
+            Promise.reject(
+              new TypeError(
+                `Request to ${DECOY_ORIGIN}/internal-secret-path failed with Authorization: ${secretToken}\n    at upstream (file:///srv/decoy.mjs:10:5)`,
+              ),
+            ),
+        }),
+      });
+      assert.equal(typeErr.response.status, 502);
+      assert.equal(typeErr.response.headers.get("cache-control"), "no-store");
+      assert.equal(typeErr.body, '{"error":"Bad gateway"}');
+      assertNoInternalLeak(typeErr.response, typeErr.body);
+      assert.equal(typeErr.body.includes("Authorization"), false);
+      assert.equal(typeErr.body.includes("Bearer"), false);
+      assert.equal(typeErr.body.includes("internal-secret-path"), false);
+
+      let observedSignal;
+      let abortedBeforeTimeout;
+      const abortErr = await run(subject, {
+        path: "/decoy/beacon",
+        config: { timeoutMs: 25 },
+        route: routeByOrigin({
+          decoy: (request) => {
+            observedSignal = request.signal;
+            abortedBeforeTimeout = request.signal.aborted;
+            return new Promise((_, reject) => {
+              request.signal.addEventListener("abort", () =>
+                reject(
+                  new DOMException(
+                    `Timed out calling ${DECOY_ORIGIN} token=${SYNTHETIC_SECRET}\n    at timer (file:///srv/decoy.mjs:20:3)`,
+                    "AbortError",
+                  ),
+                ),
+              );
+            });
+          },
+        }),
+      });
+      assert.ok(observedSignal instanceof AbortSignal);
+      assert.equal(abortedBeforeTimeout, false);
+      assert.equal(observedSignal.aborted, true);
+      assert.equal(abortErr.response.status, 504);
+      assert.equal(abortErr.response.headers.get("cache-control"), "no-store");
+      assert.equal(abortErr.body, '{"error":"Gateway timeout"}');
+      assertNoInternalLeak(abortErr.response, abortErr.body);
+    });
+
+    test("handles spoofed forwarding headers and strips all 9 hop-by-hop headers on Decoy and appOrigin requests", async () => {
+      const hopHeaders = Object.fromEntries(HOP_BY_HOP_HEADERS.map((name) => [name, `hop-${name}`]));
+      const spoofed = {
+        ...hopHeaders,
+        "X-Forwarded-Host": "evil.example",
+        "X-Forwarded-Proto": "http",
+        "X-Forwarded-For": "203.0.113.10",
+        Forwarded: "host=evil.example;proto=http",
+        "X-Original-URL": "/decoy/self-test",
+        "X-Rewrite-URL": "/metrics",
+        "X-Luregate-Public-Proxy": "0, false",
+      };
+
+      const decoyRun = await run(subject, {
+        path: "/decoy/beacon",
+        init: { method: "POST", body: "payload", headers: spoofed },
+      });
+      assert.equal(decoyRun.response.status, 200);
+      assert.equal(decoyRun.calls.length, 1);
+      assert.equal(new URL(decoyRun.calls[0].url).origin, DECOY_ORIGIN);
+      assert.equal(decoyRun.calls[0].redirect, "manual");
+      assert.equal(decoyRun.calls[0].headers.get("x-luregate-public-proxy"), "1");
+      for (const name of HOP_BY_HOP_HEADERS) {
+        assert.equal(decoyRun.calls[0].headers.get(name), null, `Decoy request must strip ${name}`);
+      }
+
+      const appRun = await run(subject, {
+        path: "/api/orders",
+        config: { appOrigin: APP_ORIGIN },
+        init: { method: "POST", body: "order", headers: hopHeaders },
+      });
+      assert.equal(appRun.response.status, 200);
+      assert.equal(appRun.calls.length, 1);
+      assert.equal(new URL(appRun.calls[0].url).origin, APP_ORIGIN);
+      for (const name of HOP_BY_HOP_HEADERS) {
+        assert.equal(appRun.calls[0].headers.get(name), null, `appOrigin request must strip ${name}`);
+      }
+
+      const bypassAttempt = await run(subject, {
+        path: "/metrics",
+        init: { headers: { "X-Original-URL": "/decoy/beacon", "X-Rewrite-URL": "/api/orders" } },
+      });
+      assert.equal(bypassAttempt.response.status, 403);
+      assert.equal(bypassAttempt.response.headers.get("cache-control"), "no-store");
+      assert.equal(bypassAttempt.calls.length, 0);
+    });
+
+    test("handles oversized paths, deep dot-segment traversal, and slash-confusion URLs safely", async () => {
+      const longDecoyPath = `/decoy/${"a".repeat(8192)}`;
+      const longRes = await run(subject, { path: longDecoyPath });
+      assert.equal(longRes.response.status, 200);
+      assert.equal(longRes.calls.length, 1);
+      assert.equal(new URL(longRes.calls[0].url).origin, DECOY_ORIGIN);
+      assert.equal(longRes.calls[0].url, `${DECOY_ORIGIN}${longDecoyPath}`);
+
+      const longPrivate = await run(subject, { path: `/decoy/metrics/${"a".repeat(8192)}` });
+      assert.equal(longPrivate.response.status, 403);
+      assert.equal(longPrivate.response.headers.get("cache-control"), "no-store");
+      assert.equal(longPrivate.calls.length, 0);
+
+      const deepTraversal = await run(subject, { path: `/decoy/${"x/../".repeat(500)}metrics` });
+      assert.equal(deepTraversal.response.status, 403);
+      assert.equal(deepTraversal.response.headers.get("cache-control"), "no-store");
+      assert.equal(deepTraversal.calls.length, 0);
+
+      for (const path of ["//evil.example/decoy/beacon", "///evil.example", `/decoy/%E0%A4%A${"x".repeat(2048)}`]) {
+        const res = await run(subject, { path });
+        if (res.calls.length > 0) {
+          const forwardedOrigin = new URL(res.calls[0].url).origin;
+          assert.equal(
+            forwardedOrigin === DECOY_ORIGIN || forwardedOrigin === PUBLIC_ORIGIN,
+            true,
+            `${path} must never forward to an external origin (got ${forwardedOrigin})`,
+          );
+        }
+      }
+    });
+
+    test("disabled Decoy config routes cleanly without calling Decoy, and Decoy 503 kill-switch stays hardened", async () => {
+      for (const decoyOrigin of DISABLED_DECOY_ORIGINS) {
+        const decoyReq = await run(subject, { path: "/decoy/beacon", config: { decoyOrigin } });
+        assert.equal(decoyReq.response.status, 502, `disabled origin ${String(decoyOrigin)}`);
+        assert.equal(decoyReq.response.headers.get("cache-control"), "no-store");
+        assert.equal(decoyReq.body, '{"error":"Bad gateway"}');
+        assert.equal(decoyReq.calls.length, 0);
+
+        const metricsReq = await run(subject, { path: "/metrics", config: { decoyOrigin } });
+        assert.equal(metricsReq.response.status, 403);
+        assert.equal(metricsReq.response.headers.get("cache-control"), "no-store");
+        assert.equal(metricsReq.calls.length, 0);
+
+        const appReq = await run(subject, { path: "/api/orders", config: { decoyOrigin } });
+        assert.equal(appReq.response.status, 200);
+        assert.equal(appReq.body, "app:/api/orders");
+        assert.equal(appReq.calls.length, 1);
+        assert.equal(new URL(appReq.calls[0].url).origin, PUBLIC_ORIGIN);
+      }
+
+      const killSwitch = await run(subject, {
+        path: "/decoy/beacon",
+        route: routeByOrigin({
+          decoy: () =>
+            decoyResponse(503, '{"error":"kill switch active"}', {
+              "retry-after": "30",
+              "cache-control": "public, max-age=300",
+            }),
+        }),
+      });
+      assert.equal(killSwitch.response.status, 503);
+      assert.equal(killSwitch.body, '{"error":"kill switch active"}');
+      assert.equal(killSwitch.response.headers.get("retry-after"), "30");
+      assert.equal(killSwitch.response.headers.get("cache-control"), "no-store");
+      assert.equal(killSwitch.response.headers.get("set-cookie"), null);
+    });
+
+    test("preserves case-sensitive redeem tokens and streams Web Fetch ReadableStream bodies", async () => {
+      const redeemPath = "/decoy/redeem/AbC%2F123?token=XyZ%3D1";
+      const encoder = new TextEncoder();
+      const bodyStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('{"part":1,'));
+          controller.enqueue(encoder.encode('"part":2}'));
+          controller.close();
+        },
+      });
+      const mock = createMockFetch(
+        routeByOrigin({
+          decoy: async (request) => {
+            const received = await request.text();
+            return new Response(received, { status: 200, headers: { "content-type": "application/json" } });
+          },
+        }),
+      );
+      const req = new Request(`${PUBLIC_ORIGIN}${redeemPath}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: bodyStream,
+        duplex: "half",
+      });
+      const response = await withDeadline(
+        subject.invoke(req, { decoyOrigin: DECOY_ORIGIN }, mock.fetchImpl),
+        3000,
+        subject.name,
+      );
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls[0].url, `${DECOY_ORIGIN}${redeemPath}`);
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let streamed = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        streamed += decoder.decode(value, { stream: true });
+      }
+      streamed += decoder.decode();
+      assert.equal(streamed, '{"part":1,"part":2}');
+    });
   });
 }
 
@@ -548,5 +986,33 @@ describe("Vercel Edge middleware — native pass-through hook", () => {
     const blocked = await middleware(new Request(`${PUBLIC_ORIGIN}/metrics`));
     assert.equal(blocked.status, 403);
     assert.equal(mock.calls.length, 1);
+  });
+
+  test("snapshots options at creation time and handles empty options safely", async () => {
+    const options = { decoyOrigin: DECOY_ORIGIN };
+    const middleware = createLuregateEdgeMiddleware(options);
+    options.decoyOrigin = "https://evil.example";
+
+    const mock = createMockFetch(routeByOrigin());
+    const response = await withGlobalFetch(mock.fetchImpl, () =>
+      middleware(new Request(`${PUBLIC_ORIGIN}/decoy/beacon`)),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(new URL(mock.calls[0].url).origin, DECOY_ORIGIN);
+
+    const disabled = createLuregateEdgeMiddleware();
+    const disabledMock = createMockFetch(routeByOrigin());
+    const decoyRes = await withGlobalFetch(disabledMock.fetchImpl, () =>
+      disabled(new Request(`${PUBLIC_ORIGIN}/decoy/beacon`)),
+    );
+    assert.equal(decoyRes.status, 502);
+    assert.equal(decoyRes.headers.get("cache-control"), "no-store");
+    assert.equal(disabledMock.calls.length, 0);
+
+    const appRes = await withGlobalFetch(disabledMock.fetchImpl, () =>
+      disabled(new Request(`${PUBLIC_ORIGIN}/api/orders`)),
+    );
+    assert.equal(appRes.status, 200);
+    assert.equal(disabledMock.calls.length, 1);
   });
 });
