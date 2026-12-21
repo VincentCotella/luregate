@@ -5,6 +5,7 @@
 set -euo pipefail
 
 SCRIPT_NAME="invoice-vm-smoke.sh"
+INCLUDE_TENANT_WRITES=0
 VM_MEMORY_MB="${VM_MEMORY_MB:-1500}"
 VM_CPUS="${VM_CPUS:-2}"
 VM_TIMEOUT_SEC="${VM_TIMEOUT_SEC:-120}"
@@ -15,11 +16,17 @@ MAX_TIMEOUT_SEC=300
 
 usage() {
   cat <<'EOF'
-Usage: scripts/invoice-vm-smoke.sh [--help]
+Usage: scripts/invoice-vm-smoke.sh [--include-tenant-writes] [--help]
 
 Replays the synthetic `luregate compare --demo invoices` workflow inside a
 disposable local QEMU x86_64 VM with `-nic none`, `-nodefaults`, no disks,
 no shared folders, and a strictly allowlisted temporary initramfs.
+
+Options:
+  --include-tenant-writes  Also copy only write-cases.mjs and write-cases.test.mjs
+                           from examples/demo-tenants and run the four synthetic
+                           PostgreSQL policy variants inside the isolated guest
+  --help, -h               Show this help text
 
 Prerequisites (no sudo, no downloads, no global installs):
   - Linux x86_64 host
@@ -49,6 +56,9 @@ is_pos_int() {
 
 while (( $# > 0 )); do
   case "$1" in
+    --include-tenant-writes)
+      INCLUDE_TENANT_WRITES=1
+      ;;
     --help|-h)
       usage
       exit 0
@@ -94,6 +104,14 @@ for rel in \
   examples/demo-invoices/supabase/seed.sql; do
   [[ -f "$REPO_ROOT/$rel" ]] || die "missing checkout file: $rel (run npm ci --ignore-scripts --offline && npm run build)"
 done
+
+if (( INCLUDE_TENANT_WRITES == 1 )); then
+  for rel in \
+    examples/demo-tenants/write-cases.mjs \
+    examples/demo-tenants/write-cases.test.mjs; do
+    [[ -f "$REPO_ROOT/$rel" ]] || die "missing checkout file: $rel"
+  done
+fi
 
 # 3. Required host tools
 declare -A TOOL_PATHS=()
@@ -392,6 +410,14 @@ for rev in 01-broken-rls 02-deny-all-rls 03-fixed-rls; do
   done < <(find "$mig_dir" -maxdepth 1 -type f -name '*.sql' -print0)
 done
 
+if (( INCLUDE_TENANT_WRITES == 1 )); then
+  for tenant_file in \
+    examples/demo-tenants/write-cases.mjs \
+    examples/demo-tenants/write-cases.test.mjs; do
+    copy_file "$REPO_ROOT/$tenant_file" "workspace/$tenant_file" 0644
+  done
+fi
+
 # 10. Guest smoke runner (executed as non-root uid/gid 1000)
 cat >"$ROOTFS/usr/local/bin/run-smoke.mjs" <<'EOF'
 import { spawnSync } from "node:child_process";
@@ -401,8 +427,27 @@ import os from "node:os";
 
 const RESULT_MARKER = "__LG_VM_SMOKE_RESULT__";
 const CLI_PATH = "/workspace/packages/cli/dist/bin.js";
+const TENANT_WRITE_TEST_PATH = "/workspace/examples/demo-tenants/write-cases.test.mjs";
 const ALICE_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const EXPECTED_ENV_KEYS = ["HOME", "LANG", "LC_ALL", "NO_COLOR", "PATH", "PG_BIN_DIR", "TMPDIR"];
+const EXPECTED_TENANT_VARIANTS = [
+  {
+    key: "baseline",
+    name: "baseline policy passes all create, update, delete, and promotion cases",
+  },
+  {
+    key: "deny-still-mutates",
+    name: "faulty variant deny-still-mutates catches a refused write that still changed state",
+  },
+  {
+    key: "allow-no-effect",
+    name: "faulty variant allow-no-effect catches a reported success with no persistent change",
+  },
+  {
+    key: "self-promotion",
+    name: "faulty variant self-promotion catches a member promoting themselves to admin",
+  },
+];
 const FORBIDDEN_OUTPUT_TOKENS = [
   "FAC-ALICE-001",
   "FAC-BOB-001",
@@ -412,6 +457,27 @@ const FORBIDDEN_OUTPUT_TOKENS = [
   "authorization",
   "11111111-1111-1111-1111-111111111111",
   "22222222-2222-2222-2222-222222222222",
+];
+const TENANT_FORBIDDEN_TOKENS = [
+  "seed-a",
+  "seed-b",
+  "created-a",
+  "updated-a",
+  "forbidden-b",
+  "tampered-b",
+  "10000000-0000-4000-8000-000000000001",
+  "20000000-0000-4000-8000-000000000002",
+  "11111111-0000-4000-8000-000000000001",
+  "11111111-0000-4000-8000-000000000002",
+  "22222222-0000-4000-8000-000000000001",
+  "22222222-0000-4000-8000-000000000002",
+  "aaaaaaaa-0000-4000-8000-000000000001",
+  "bbbbbbbb-0000-4000-8000-000000000001",
+  "INSERT INTO",
+  "UPDATE public",
+  "DELETE FROM",
+  "ERROR:",
+  "row-level security",
 ];
 
 function checkIpv4RoutesEmpty() {
@@ -440,8 +506,162 @@ function probeExternalTcpBlocked() {
   });
 }
 
-function hasForbiddenToken(text) {
-  return FORBIDDEN_OUTPUT_TOKENS.some((token) => text.includes(token));
+function hasForbiddenToken(text, extraTokens = []) {
+  return FORBIDDEN_OUTPUT_TOKENS.some((token) => text.includes(token)) ||
+    extraTokens.some((token) => text.includes(token));
+}
+
+function parseTenantWriteTap(stdout) {
+  const clean = stdout.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r/g, "");
+  const lines = clean.split("\n");
+  const testResults = [];
+  const counts = {};
+  let plans = 0;
+  let planCount = null;
+  let parseError = false;
+
+  for (const line of lines) {
+    const planMatch = /^1\.\.(\d+)$/.exec(line);
+    if (planMatch) {
+      plans += 1;
+      planCount = Number(planMatch[1]);
+      continue;
+    }
+    const testMatch = /^(ok|not ok) (\d+) - (.+)$/.exec(line);
+    if (testMatch) {
+      const ok = testMatch[1] === "ok";
+      const rest = testMatch[3];
+      const directiveMatch = /^(.*?)(?:\s+#\s+(SKIP|TODO)(?:\b.*)?)?$/i.exec(rest);
+      if (!directiveMatch) {
+        parseError = true;
+        continue;
+      }
+      const name = directiveMatch[1].trim();
+      const directive = directiveMatch[2] ? directiveMatch[2].toUpperCase() : null;
+      testResults.push({ ok, name, directive });
+      continue;
+    }
+    const countMatch = /^# (tests|pass|fail|cancelled|skipped|todo) (\d+)$/.exec(line);
+    if (countMatch) {
+      if (Object.hasOwn(counts, countMatch[1])) parseError = true;
+      counts[countMatch[1]] = Number(countMatch[2]);
+    }
+  }
+
+  const requiredCountKeys = ["tests", "pass", "fail", "cancelled", "skipped", "todo"];
+  const hasCounts = requiredCountKeys.every((key) => Number.isInteger(counts[key]));
+  const variants = {};
+  let variantsPassed = 0;
+  let variantsSkipped = 0;
+
+  for (const expected of EXPECTED_TENANT_VARIANTS) {
+    const matches = testResults.filter((t) => t.name === expected.name);
+    if (matches.length === 0) {
+      variants[expected.key] = "missing";
+    } else if (matches.length > 1) {
+      variants[expected.key] = "duplicate";
+    } else {
+      const item = matches[0];
+      if (!item.ok) {
+        variants[expected.key] = "fail";
+      } else if (item.directive === "SKIP") {
+        variants[expected.key] = "skip";
+        variantsSkipped += 1;
+      } else if (item.directive === "TODO") {
+        variants[expected.key] = "todo";
+      } else {
+        variants[expected.key] = "pass";
+        variantsPassed += 1;
+      }
+    }
+  }
+
+  const allOtherOk = testResults.every((t) => t.ok && t.directive !== "TODO");
+  const validTap =
+    !parseError &&
+    plans === 1 &&
+    planCount === testResults.length &&
+    planCount >= EXPECTED_TENANT_VARIANTS.length &&
+    hasCounts &&
+    counts.tests === planCount &&
+    counts.fail === 0 &&
+    counts.cancelled === 0 &&
+    counts.todo === 0 &&
+    counts.pass + counts.skipped === counts.tests &&
+    allOtherOk;
+
+  return {
+    validTap,
+    total: hasCounts ? counts.tests : null,
+    passed: hasCounts ? counts.pass : null,
+    failed: hasCounts ? counts.fail : null,
+    cancelled: hasCounts ? counts.cancelled : null,
+    skipped: hasCounts ? counts.skipped : null,
+    todo: hasCounts ? counts.todo : null,
+    expectedVariants: EXPECTED_TENANT_VARIANTS.length,
+    variantsPassed,
+    variantsSkipped,
+    variants,
+  };
+}
+
+function runTenantWrites() {
+  const res = spawnSync(
+    process.execPath,
+    ["--test", "--test-reporter=tap", TENANT_WRITE_TEST_PATH],
+    {
+      cwd: "/workspace",
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 90_000,
+    },
+  );
+  if (res.error) {
+    return {
+      ok: false,
+      exitCode: null,
+      errorCode: "SPAWN_ERROR",
+      expectedVariants: EXPECTED_TENANT_VARIANTS.length,
+      variantsPassed: 0,
+      variantsSkipped: 0,
+      redactionClean: true,
+    };
+  }
+  const stdoutNoDurations = (res.stdout || "").replace(/^\s*duration_ms:.*$/gm, "");
+  const redactionClean = !hasForbiddenToken(stdoutNoDurations + (res.stderr || ""), TENANT_FORBIDDEN_TOKENS);
+  if (!redactionClean) {
+    return {
+      ok: false,
+      exitCode: res.status,
+      errorCode: "REDACTION_LEAK",
+      expectedVariants: EXPECTED_TENANT_VARIANTS.length,
+      variantsPassed: 0,
+      variantsSkipped: 0,
+      redactionClean: false,
+    };
+  }
+  const parsed = parseTenantWriteTap(res.stdout || "");
+  const ok =
+    res.status === 0 &&
+    parsed.validTap &&
+    parsed.variantsPassed === EXPECTED_TENANT_VARIANTS.length &&
+    parsed.variantsSkipped === 0;
+  return {
+    ok,
+    exitCode: res.status,
+    total: parsed.total,
+    passed: parsed.passed,
+    failed: parsed.failed,
+    cancelled: parsed.cancelled,
+    skipped: parsed.skipped,
+    todo: parsed.todo,
+    expectedVariants: parsed.expectedVariants,
+    variantsPassed: parsed.variantsPassed,
+    variantsSkipped: parsed.variantsSkipped,
+    variants: parsed.variants,
+    redactionClean: true,
+    errorCode: ok ? null : res.status !== 0 ? "TEST_FAILURE" : "VARIANT_VERIFICATION_FAILED",
+  };
 }
 
 function findChange(comparison, identityId, layer) {
@@ -489,6 +709,14 @@ function runCompare(baseScenario, headScenario) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length === 1 && args[0] !== "--include-tenant-writes")) {
+    process.stdout.write(`${RESULT_MARKER}${JSON.stringify({ schemaVersion: "1.0", ok: false, errorCode: "INVALID_GUEST_ARGS" })}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const includeTenantWrites = args[0] === "--include-tenant-writes";
+
   const checks = {
     nonRootUid: typeof process.getuid === "function" && process.getuid() === 1000 && process.geteuid() === 1000,
     emptyGuestHome: readdirSync("/home/runner").length === 0,
@@ -583,6 +811,11 @@ async function main() {
     };
   }
 
+  let tenantWrites = null;
+  if (includeTenantWrites) {
+    tenantWrites = runTenantWrites();
+  }
+
   const ok =
     checks.nonRootUid &&
     checks.emptyGuestHome &&
@@ -591,7 +824,8 @@ async function main() {
     checks.noIpv4Routes &&
     checks.externalTcpBlocked &&
     checks.leakDetected &&
-    checks.fixVerified;
+    checks.fixVerified &&
+    (!includeTenantWrites || tenantWrites?.ok === true);
 
   const summary = {
     schemaVersion: "1.0",
@@ -610,6 +844,9 @@ async function main() {
       fix: fixSummary,
     },
   };
+  if (includeTenantWrites) {
+    summary.tenantWrites = tenantWrites;
+  }
 
   process.stdout.write(`${RESULT_MARKER}${JSON.stringify(summary)}\n`);
   process.exitCode = ok ? 0 : 1;
@@ -623,6 +860,11 @@ EOF
 chmod 0644 "$ROOTFS/usr/local/bin/run-smoke.mjs"
 
 # 11. Guest /init (PID 1)
+GUEST_RUNNER_ARGS=""
+if (( INCLUDE_TENANT_WRITES == 1 )); then
+  GUEST_RUNNER_ARGS=" --include-tenant-writes"
+fi
+
 cat >"$ROOTFS/init" <<EOF
 #!/usr/bin/bash
 set -eu
@@ -653,7 +895,7 @@ env -i \
   NO_COLOR=1 \
   PG_BIN_DIR=${GUEST_PG_BIN_DIR} \
   setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
-  /usr/bin/node /usr/local/bin/run-smoke.mjs
+  /usr/bin/node /usr/local/bin/run-smoke.mjs${GUEST_RUNNER_ARGS}
 SMOKE_STATUS=\$?
 set -e
 
@@ -702,8 +944,9 @@ set -e
 cat >"$WORKDIR/parse-report.mjs" <<'EOF'
 import { readFileSync } from "node:fs";
 
-const [, , logPath, qemuStatusRaw, accel, memMbRaw, cpusRaw, timeoutRaw, marker] = process.argv;
+const [, , logPath, qemuStatusRaw, accel, memMbRaw, cpusRaw, timeoutRaw, marker, includeTenantWritesRaw] = process.argv;
 const qemuStatus = Number(qemuStatusRaw);
+const includeTenantWrites = includeTenantWritesRaw === "1";
 const rawLog = readFileSync(logPath, "utf8");
 const cleanLog = rawLog.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r/g, "");
 const markerLine = cleanLog
@@ -720,7 +963,13 @@ if (markerLine) {
 }
 
 const timedOut = qemuStatus === 124;
-const ok = qemuStatus === 0 && guest !== null && guest.ok === true;
+const tenantWritesOk =
+  !includeTenantWrites ||
+  (guest?.tenantWrites?.ok === true &&
+    guest?.tenantWrites?.expectedVariants === 4 &&
+    guest?.tenantWrites?.variantsPassed === 4 &&
+    guest?.tenantWrites?.variantsSkipped === 0);
+const ok = qemuStatus === 0 && guest !== null && guest.ok === true && tenantWritesOk;
 
 const report = {
   schemaVersion: "1.0",
@@ -744,4 +993,4 @@ process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 process.exitCode = ok ? 0 : 1;
 EOF
 "${TOOL_PATHS[node]}" "$WORKDIR/parse-report.mjs" \
-  "$SERIAL_LOG" "$QEMU_STATUS" "$ACCEL" "$VM_MEMORY_MB" "$VM_CPUS" "$VM_TIMEOUT_SEC" "$RESULT_MARKER"
+  "$SERIAL_LOG" "$QEMU_STATUS" "$ACCEL" "$VM_MEMORY_MB" "$VM_CPUS" "$VM_TIMEOUT_SEC" "$RESULT_MARKER" "$INCLUDE_TENANT_WRITES"
