@@ -24,6 +24,26 @@ Reverse the two files to see the correction. Expect one lost row for Bob at the 
 node "$cli" rule compare --rule "$rule" --base "$out/head.json" --head "$out/base.json"
 ```
 
+## Emit Markdown or check for rule changes
+
+Pass `--markdown` (mutually exclusive with `--json`) to render a PR-ready Markdown summary table with the verdict header, an explicit `imported-observations` unverified-source warning, revision labels, HTTP/row deltas, and field violations. Dynamic values are redacted and table-escaped.
+
+```sh
+node "$cli" rule compare --rule "$rule" --base "$out/base.json" --head "$out/head.json" --markdown
+```
+
+Pass an optional `--head-rule <head-rule.json>` to compare the base rule against a candidate head rule using canonical SHA-256 digests. It uses the same path, symlink, size, and approval checks as `--rule`, rejecting drafts and invalid files with exit 2.
+
+```sh
+node "$cli" rule compare --rule "$rule" --head-rule "$out/head-rule.json" --base "$out/base.json" --head "$out/head.json" --markdown
+```
+
+Both `base` and `head` observations are always evaluated strictly against `--rule`, never `--head-rule`. When `--head-rule` is supplied, JSON output adds `ruleChanged` and a redacted `ruleChange` summary (`baseDigest`, `headDigest`, `headApproved`, `changedSections`); omitting `--head-rule` preserves the original JSON shape. If the rules differ:
+
+- A passing comparison under the base rule is downgraded to `incomplete` (exit 2) so passing observations cannot approve a changed rule.
+- A failing comparison under the base rule remains `fail` (exit 1).
+- Markdown output adds a `#### Proposed rule change — explicit review required` section.
+
 ## Bring a reviewed rule and synthetic data
 
 1. [Preview and approve a local read rule](access-rule.md#review-a-local-rule). Keep a trusted copy of that rule for both revisions. Review proposed expectation changes separately.
